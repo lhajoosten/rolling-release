@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.10.1
+
+### 🐛 Fixes
+
+- accept CRLF in published release notes ([#199](https://github.com/lhajoosten/rolling-release/pull/199)) by [@lhajoosten](https://github.com/lhajoosten)
+
+### 🔧 Internal maintenance
+
+- pilot the released source scanner ([#198](https://github.com/lhajoosten/rolling-release/pull/198)) by [@lhajoosten](https://github.com/lhajoosten)
+
+[Full changelog v0.10.0...v0.10.1](https://github.com/lhajoosten/rolling-release/compare/v0.10.0...v0.10.1)
+
 ## v0.10.0
 
 ### ✨ Features
