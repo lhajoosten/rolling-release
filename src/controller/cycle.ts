@@ -527,7 +527,8 @@ function matchingRelease(raw: unknown, tag: string, markdown: string) {
   if (
     data.tag_name !== tag ||
     data.name !== tag ||
-    data.body !== markdown ||
+    typeof data.body !== "string" ||
+    data.body.replaceAll("\r\n", "\n") !== markdown ||
     data.prerelease !== false ||
     data.draft !== false
   )
