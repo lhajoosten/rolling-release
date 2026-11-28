@@ -473,6 +473,11 @@ for (const imageEnabled of [true, false])
     await run("refresh");
     assert.equal(writes.filter((w) => w === "image").length, imageEnabled ? 1 : 0);
     assert.equal(object(release).body, pr.body);
+    const published = object(release);
+    const notesWithCrLf = String(published.body).replaceAll("\n", "\r\n");
+    assert.notEqual(notesWithCrLf, published.body);
+    // Editing a GitHub Release in the web UI can rewrite the line endings.
+    release = { ...published, body: notesWithCrLf };
     const final = writes.length;
     await run("promote");
     await run("publish");
@@ -481,6 +486,9 @@ for (const imageEnabled of [true, false])
     process.env.GITHUB_EVENT_NAME = "pull_request_target";
     trigger(44);
     await run("propose");
+    release = { ...published, body: notesWithCrLf + "Unreviewed change" };
+    await assert.rejects(run("propose"), /Conflicting GitHub Release v1\.3\.0/u);
+    release = { ...published, body: notesWithCrLf };
     assert.equal(writes.length, final);
     edited.title = "fix: retain export settings";
     edited.body = "Required action: Restart the export worker.";
