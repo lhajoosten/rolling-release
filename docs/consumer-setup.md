@@ -10,6 +10,14 @@ Set `RELEASE_LOG_WRITE_ENABLED=false` before installation, and manually dispatch
 
 Run the separate manual changelog backfill to reconstruct historical sections from stable tags and available PR metadata. Review its changelog-only PR. If another PR merges into `main` first, rerun backfill before merging so the proposal includes the current tree. A missing or ambiguous association blocks the rebuild and identifies the affected release.
 
+## Choose runners
+
+The reusable release quality and release cycle workflows accept a `runner` input containing a JSON GitHub Actions `runs-on` selector. Omit the input to run on `ubuntu-24.04`. An explicit empty string or invalid JSON fails runner selection.
+
+To opt in to self-hosted execution, pin both workflow calls to the same reviewed provider commit that supports the input. Pass a selector such as `'["self-hosted", "linux", "rolling-release-pr"]'` to the `proposal-check` call. Use a disposable runner for PR validation and a separate trusted runner for the `release` call. The release selector applies to proposal generation, promotion, publication, refresh and result reporting. Both runner types need a current Actions runner, Bash, Git, tar and network access to GitHub, the Node.js distribution and the npm registry. The workflows install their pinned Node.js and pnpm versions. Image publication also needs Docker with Buildx and access to GHCR.
+
+A job in the same workflow run can depend on the proposal check and require `needs.proposal-check.outputs.proposal-validated == 'true'`. The output is set after successful verification of the proposal. Keep the equivalent check required by branch protection before merging a release PR.
+
 ## Version files
 
 | Project | Managed files                                                                                                                                                                  |

@@ -3,6 +3,10 @@ name: Release promote
 on:
   workflow_call:
     inputs:
+      runner:
+        description: JSON runs-on selector for the trusted release runner
+        type: string
+        default: '"ubuntu-24.04"'
       retry-pr:
         description: Merged release PR number for a manual retry
         type: string
@@ -34,7 +38,7 @@ concurrency:
 
 jobs:
   promote:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(inputs.runner) }}
     timeout-minutes: 30
     permissions:
       actions: read

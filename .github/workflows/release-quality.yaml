@@ -2,7 +2,15 @@ name: Release quality
 
 on:
   workflow_call:
+    outputs:
+      proposal-validated:
+        description: Whether the release proposal check completed successfully
+        value: ${{ jobs.proposal.outputs.validated }}
     inputs:
+      runner:
+        description: JSON runs-on selector for the consumer proposal check
+        type: string
+        default: '"ubuntu-24.04"'
       bot:
         type: string
         required: false
@@ -64,8 +72,11 @@ jobs:
       github.event_name == 'pull_request' &&
       github.event.pull_request.head.ref == 'release/next' &&
       github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-24.04
+    # Provider-owned checks run on GitHub-hosted runners, including direct PR events with no inputs.
+    runs-on: ${{ fromJSON(github.repository_id == '1449550207' && '"ubuntu-24.04"' || inputs.runner) }}
     timeout-minutes: 15
+    outputs:
+      validated: ${{ steps.validate.outputs.validated }}
     steps:
       - name: Check out trusted base runtime
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -123,6 +134,7 @@ jobs:
           pnpm build
 
       - name: Verify proposal against current source and reviewed inputs
+        id: validate
         working-directory: source
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -131,4 +143,6 @@ jobs:
           ROLLING_RELEASE_REVIEW_RUNTIME: ${{ github.workspace }}/tool-reviewed
           ROLLING_RELEASE_REVIEW_SHA: ${{ steps.producer.outputs.sha }}
           ROLLING_RELEASE_REVIEW_HEAD: ${{ steps.producer.outputs.head }}
-        run: node "$GITHUB_WORKSPACE/tool/dist/src/cli.js" check-proposal
+        run: |
+          node "$GITHUB_WORKSPACE/tool/dist/src/cli.js" check-proposal &&
+            echo 'validated=true' >> "$GITHUB_OUTPUT"

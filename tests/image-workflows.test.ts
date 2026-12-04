@@ -135,6 +135,60 @@ void test("consumer caller delegates routing and keeps proposal checks read-only
   );
 });
 
+void test("consumer runner selectors cover the full reusable release path", async () => {
+  const jobs = [
+    ["release-cycle", "publication-result"],
+    ["release-propose", "propose"],
+    ["release-promote", "promote"],
+    ["release-publish", "publish"],
+    ["release-quality", "proposal"],
+  ] as const;
+  for (const [workflow, job] of jobs) {
+    const source = await readFile(
+      new URL(`../.github/workflows/${workflow}.yaml`, import.meta.url),
+      "utf8",
+    );
+    const document = parseDocument(source);
+    assert.deepEqual(document.errors, []);
+    assert.equal(
+      document.getIn(["on", "workflow_call", "inputs", "runner", "default"]),
+      '"ubuntu-24.04"',
+    );
+
+    if (workflow === "release-quality") {
+      assert.equal(
+        document.getIn(["jobs", job, "runs-on"]),
+        "${{ fromJSON(github.repository_id == '1449550207' && '\"ubuntu-24.04\"' || inputs.runner) }}",
+      );
+      for (const gate of ["container", "verify"])
+        assert.equal(document.getIn(["jobs", gate, "runs-on"]), "ubuntu-24.04");
+    } else {
+      assert.equal(document.getIn(["jobs", job, "runs-on"]), "${{ fromJSON(inputs.runner) }}");
+    }
+
+    if (workflow === "release-cycle")
+      for (const nested of ["propose", "promote", "publish", "refresh"])
+        assert.equal(document.getIn(["jobs", nested, "with", "runner"]), "${{ inputs.runner }}");
+  }
+});
+
+void test("the reusable check reports success only after proposal verification", async () => {
+  const source = await readFile(
+    new URL("../.github/workflows/release-quality.yaml", import.meta.url),
+    "utf8",
+  );
+  const document = parseDocument(source);
+  assert.equal(
+    document.getIn(["on", "workflow_call", "outputs", "proposal-validated", "value"]),
+    "${{ jobs.proposal.outputs.validated }}",
+  );
+  assert.equal(
+    document.getIn(["jobs", "proposal", "outputs", "validated"]),
+    "${{ steps.validate.outputs.validated }}",
+  );
+  assert.match(source, /check-proposal &&\n\s+echo 'validated=true' >> "\$GITHUB_OUTPUT"/u);
+});
+
 void test("provider channel requires exact landing rehearsal before minting credentials", async () => {
   const source = await readFile(
     new URL("../.github/workflows/release-cycle-caller.yaml", import.meta.url),
