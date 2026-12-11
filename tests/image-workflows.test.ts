@@ -89,9 +89,9 @@ void test("provider-only release and image gates use the exact landing while con
 });
 
 void test("provider PR workflows report all three checks required by main", async () => {
-  for (const [file, trigger, names] of [
-    ["release-quality.yaml", "pull_request", ["verify", "container"]],
-    ["pr-metadata.yml", "pull_request_target", ["metadata"]],
+  for (const [file, names] of [
+    ["release-quality.yaml", ["verify", "container"]],
+    ["pr-metadata.yml", ["metadata"]],
   ] as const) {
     const source = await readFile(new URL(`../.github/workflows/${file}`, import.meta.url), "utf8");
     const workflow = parseDocument(source);
@@ -100,7 +100,15 @@ void test("provider PR workflows report all three checks required by main", asyn
       assert.ok(workflow.hasIn(["jobs", name]), `Missing required job ${name}`);
       assert.equal(workflow.getIn(["jobs", name, "name"]) ?? name, name);
     }
-    assert.ok(workflow.hasIn(["on", trigger]), `Missing ${trigger} trigger`);
+    assert.ok(workflow.hasIn(["on", "pull_request"]), `Missing pull_request trigger in ${file}`);
+    if (file === "pr-metadata.yml") {
+      assert.equal(workflow.hasIn(["on", "pull_request_target"]), false);
+      assert.equal(
+        workflow.getIn(["jobs", "metadata", "steps", 0, "with", "ref"]),
+        "${{ github.event.pull_request.base.sha }}",
+      );
+      assert.equal(workflow.getIn(["permissions", "contents"]), "read");
+    }
   }
 });
 
