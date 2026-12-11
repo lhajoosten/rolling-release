@@ -429,7 +429,9 @@ async function registryConfig(image: string, configDigest: string, token: string
   if ([301, 302, 303, 307, 308].includes(response.status))
     response = await fetch(registryRedirect(response), { redirect: "error" });
   if (!response.ok) throw new Error("Registry image config unavailable");
-  return obj(JSON.parse(Buffer.from(await response.arrayBuffer()).toString("utf8")));
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  if (digestBytes(bytes) !== configDigest) throw new Error("Registry image config digest mismatch");
+  return obj(JSON.parse(Buffer.from(bytes).toString("utf8")));
 }
 
 function assertImageIdentity(configData: EvidenceObject, { repo, landing, version }: Evidence) {
@@ -444,7 +446,7 @@ function assertImageIdentity(configData: EvidenceObject, { repo, landing, versio
     throw new Error("Registry image identity mismatch");
 }
 
-async function verifiedImageDigest(e: Evidence) {
+export async function verifiedImageDigest(e: Evidence) {
   const image = e.repo.toLowerCase();
   const token = await registryToken(image);
   const manifest = await registryManifest(image, e.version, token);

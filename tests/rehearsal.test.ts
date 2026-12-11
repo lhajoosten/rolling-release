@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { readFile } from "node:fs/promises";
-import { parseEvidence, verifyEvidence } from "../scripts/verify-rehearsal.ts";
+import { parseEvidence, verifiedImageDigest, verifyEvidence } from "../scripts/verify-rehearsal.ts";
 
 const candidate = "a".repeat(40),
   previous = "b".repeat(40),
@@ -161,6 +162,43 @@ records.set(`contents/.github/workflows/rolling-release.yaml?ref=${"e".repeat(40
   content: Buffer.from(caller).toString("base64"),
 });
 const get = async (path: string) => records.get(path);
+const digest = (body: string) => `sha256:${createHash("sha256").update(body).digest("hex")}`;
+
+void test("registry config bytes must match the verified manifest digest", async (t) => {
+  const config = JSON.stringify({
+    os: "linux",
+    architecture: "amd64",
+    config: {
+      Labels: {
+        "org.opencontainers.image.source": `https://github.com/${repo}`,
+        "org.opencontainers.image.revision": landing,
+        "org.opencontainers.image.version": evidence.version.slice(1),
+      },
+    },
+  });
+  const configDigest = digest(config);
+  const manifest = JSON.stringify({ config: { digest: configDigest } });
+  let blob = config;
+  t.mock.method(globalThis, "fetch", async (input: string) => {
+    const url = new URL(input);
+    assert.equal(url.origin, "https://ghcr.io");
+    if (url.pathname === "/token") return Response.json({ token: "mock-registry-token" });
+    if (url.pathname === `/v2/${repo}/blobs/${configDigest}`) return new Response(blob);
+    assert.ok(
+      [
+        `/v2/${repo}/manifests/${evidence.version}`,
+        `/v2/${repo}/manifests/sha-${landing}`,
+      ].includes(url.pathname),
+    );
+    return new Response(manifest, { headers: { "docker-content-digest": digest(manifest) } });
+  });
+
+  const parsed = parseEvidence(evidence, repo, candidate);
+  assert.equal(await verifiedImageDigest(parsed), digest(manifest));
+  blob = `${config}\n`;
+  await assert.rejects(verifiedImageDigest(parsed), /image config digest mismatch/u);
+});
+
 void test("valid rehearsal evidence is bound to GitHub state and registry digest", async () => {
   await verifyEvidence(evidence, repo, candidate, get, imageDigest);
   await assert.rejects(
