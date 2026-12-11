@@ -2,12 +2,38 @@ import { jsonPropertyRange, record, VersionFilesError } from "./version-adapters
 import type { NpmLockPath } from "./version-paths.ts";
 import type { VersionPlan } from "./version-adapters.ts";
 
-export function updateNpmLockVersion(
+function rootPackageVersion(
   source: string,
   path: NpmLockPath,
+  lock: Record<string, unknown>,
   manifestVersion: string,
-  plan: VersionPlan,
-): string {
+  stale: string,
+): { start: number; end: number } | null {
+  if (lock.lockfileVersion === 1) return null;
+  {
+    const packages = jsonPropertyRange(source, "packages", path);
+    if (!packages || !record(lock.packages))
+      throw new VersionFilesError(
+        `${path} is missing the packages object. Regenerate and commit the lockfile before retrying.`,
+      );
+
+    const rootPackage = lock.packages[""];
+    const root = jsonPropertyRange(source.slice(packages.start, packages.end), "", path);
+    if (!root || !record(rootPackage) || rootPackage.version !== manifestVersion)
+      throw new VersionFilesError(stale);
+
+    const start = packages.start + root.start;
+    const version = jsonPropertyRange(
+      source.slice(start, packages.start + root.end),
+      "version",
+      path,
+    );
+    if (!version) throw new VersionFilesError(stale);
+    return { start: start + version.start, end: start + version.end };
+  }
+}
+
+function parseNpmLock(source: string, path: NpmLockPath): Record<string, unknown> {
   let lock: unknown;
   try {
     lock = JSON.parse(source);
@@ -29,32 +55,22 @@ export function updateNpmLockVersion(
       `${path} format 1 must not contain a packages object. Regenerate and commit the lockfile before retrying.`,
     );
 
+  return lock;
+}
+
+export function updateNpmLockVersion(
+  source: string,
+  path: NpmLockPath,
+  manifestVersion: string,
+  plan: VersionPlan,
+): string {
+  const lock = parseNpmLock(source, path);
+
   const stale = `${path} root version must match package.json. Regenerate and commit the lockfile before retrying.`;
   const rootVersion = jsonPropertyRange(source, "version", path);
   if (lock.version !== manifestVersion || !rootVersion) throw new VersionFilesError(stale);
 
-  let packageVersion: { start: number; end: number } | null = null;
-  if (lock.lockfileVersion !== 1) {
-    const packages = jsonPropertyRange(source, "packages", path);
-    if (!packages || !record(lock.packages))
-      throw new VersionFilesError(
-        `${path} is missing the packages object. Regenerate and commit the lockfile before retrying.`,
-      );
-
-    const rootPackage = lock.packages[""];
-    const root = jsonPropertyRange(source.slice(packages.start, packages.end), "", path);
-    if (!root || !record(rootPackage) || rootPackage.version !== manifestVersion)
-      throw new VersionFilesError(stale);
-
-    const start = packages.start + root.start;
-    const version = jsonPropertyRange(
-      source.slice(start, packages.start + root.end),
-      "version",
-      path,
-    );
-    if (!version) throw new VersionFilesError(stale);
-    packageVersion = { start: start + version.start, end: start + version.end };
-  }
+  const packageVersion = rootPackageVersion(source, path, lock, manifestVersion, stale);
 
   if (plan.nextVersion === null || plan.nextVersion === manifestVersion) return source;
 

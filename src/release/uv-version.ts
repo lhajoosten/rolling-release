@@ -23,25 +23,7 @@ function malformedLock(): VersionFilesError {
   );
 }
 
-export function updateUvLockVersion(
-  manifest: string,
-  source: string,
-  python: VersionFileUpdate,
-  plan: VersionPlan,
-): string {
-  // The caller has already validated the manifest's TOML and version.
-  const projectData = getStaticTOMLValue(parseTOML(manifest));
-  const project = projectData.project;
-  if (
-    !record(project) ||
-    typeof project.name !== "string" ||
-    !/^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$/iu.test(project.name) ||
-    project.version !== python.version
-  )
-    throw new VersionFilesError(
-      "uv.lock requires a root pyproject.toml with a static [project] name and version.",
-    );
-
+function validateUvSources(projectData: Record<string, unknown>, project: Record<string, unknown>) {
   const uv: unknown = record(projectData.tool) ? projectData.tool.uv : undefined;
   const sources: unknown = record(uv) ? uv.sources : undefined;
   if (
@@ -57,7 +39,28 @@ export function updateUvLockVersion(
     throw new VersionFilesError(
       "uv.lock release updates require a single root project without uv workspaces or local path dependencies. Review the project configuration before retrying.",
     );
+}
 
+function uvProject(manifest: string, python: VersionFileUpdate): string {
+  // The caller has already validated the manifest's TOML and version.
+  const projectData = getStaticTOMLValue(parseTOML(manifest));
+  const project = projectData.project;
+  if (
+    !record(project) ||
+    typeof project.name !== "string" ||
+    !/^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$/iu.test(project.name) ||
+    project.version !== python.version
+  )
+    throw new VersionFilesError(
+      "uv.lock requires a root pyproject.toml with a static [project] name and version.",
+    );
+
+  validateUvSources(projectData, project);
+
+  return project.name;
+}
+
+function parseUvLock(source: string) {
   let ast: ReturnType<typeof parseTOML>;
   try {
     ast = parseTOML(source);
@@ -81,32 +84,46 @@ export function updateUvLockVersion(
       "uv.lock workspace members are unsupported. Release updates require a single root project.",
     );
 
+  return { ast, lock };
+}
+
+function assertRemoteSource(kind: string | undefined, location: string) {
+  if (
+    (kind !== "registry" && kind !== "git" && kind !== "url") ||
+    !/^(?!file:)[a-z][a-z0-9+.-]*:\/\//iu.test(location)
+  ) {
+    throw new VersionFilesError(
+      "uv.lock contains a local or unsupported package source outside the matching root entry. Review workspace and path dependencies before retrying.",
+    );
+  }
+}
+
+function isRootSource(kind: string | undefined, location: string): boolean {
+  return (kind === "editable" || kind === "virtual") && location === ".";
+}
+
+function isRootPackage(entry: unknown, name: string): boolean {
+  if (!record(entry) || typeof entry.name !== "string" || !record(entry.source))
+    throw malformedLock();
+  const [kind, ...extra] = Object.keys(entry.source);
+  const location = kind === undefined ? undefined : entry.source[kind];
+  if (extra.length || typeof location !== "string") throw malformedLock();
+
+  if (isRootSource(kind, location) && normalizeName(entry.name) === name) {
+    return true;
+  }
+  assertRemoteSource(kind, location);
+  return false;
+}
+
+function rootPackageIndex(lock: Record<string, unknown>, projectName: string): number {
   const packages: unknown = lock.package;
   if (!Array.isArray(packages)) throw malformedLock();
 
-  const name = normalizeName(project.name);
+  const name = normalizeName(projectName);
   const roots: number[] = [];
   for (const [index, entry] of packages.entries()) {
-    if (!record(entry) || typeof entry.name !== "string" || !record(entry.source))
-      throw malformedLock();
-    const [kind, ...extra] = Object.keys(entry.source);
-    const location = kind === undefined ? undefined : entry.source[kind];
-    if (extra.length || typeof location !== "string") throw malformedLock();
-
-    if (
-      (kind === "editable" || kind === "virtual") &&
-      location === "." &&
-      normalizeName(entry.name) === name
-    ) {
-      roots.push(index);
-    } else if (
-      (kind !== "registry" && kind !== "git" && kind !== "url") ||
-      !/^(?!file:)[a-z][a-z0-9+.-]*:\/\//iu.test(location)
-    ) {
-      throw new VersionFilesError(
-        "uv.lock contains a local or unsupported package source outside the matching root entry. Review workspace and path dependencies before retrying.",
-      );
-    }
+    if (isRootPackage(entry, name)) roots.push(index);
   }
 
   const [index] = roots;
@@ -115,6 +132,10 @@ export function updateUvLockVersion(
       "uv.lock must contain exactly one matching root project entry with source virtual or editable at '.'. Regenerate and commit uv.lock before retrying.",
     );
 
+  return index;
+}
+
+function rootVersion(ast: ReturnType<typeof parseTOML>, index: number, python: VersionFileUpdate) {
   const table = ast.body[0].body.find(
     (node) =>
       node.type === "TOMLTable" &&
@@ -133,6 +154,23 @@ export function updateUvLockVersion(
     throw new VersionFilesError(
       "uv.lock root version disagrees with pyproject.toml. Regenerate and commit uv.lock before retrying.",
     );
+
+  return version;
+}
+
+export function updateUvLockVersion(
+  manifest: string,
+  source: string,
+  python: VersionFileUpdate,
+  plan: VersionPlan,
+): string {
+  const projectName = uvProject(manifest, python);
+
+  const { ast, lock } = parseUvLock(source);
+
+  const index = rootPackageIndex(lock, projectName);
+
+  const version = rootVersion(ast, index, python);
 
   if (plan.nextVersion === null || plan.nextVersion === version.value) return source;
 
