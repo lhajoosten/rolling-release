@@ -6,6 +6,8 @@ import { parseEvidence, verifyEvidence } from "../scripts/verify-rehearsal.ts";
 const candidate = "a".repeat(40),
   previous = "b".repeat(40),
   landing = "c".repeat(40),
+  oldLanding = "8".repeat(40),
+  triggerLanding = "9".repeat(40),
   imageDigest = "sha256:" + "d".repeat(64),
   repo = "acme/test";
 const evidence = {
@@ -44,7 +46,7 @@ const evidence = {
   },
 };
 const ref = (id: number) => String(id).repeat(40);
-const contents = (producer: string) => ({
+const contents = (producer: string, source = landing) => ({
   encoding: "base64",
   content: Buffer.from(
     JSON.stringify({
@@ -52,7 +54,7 @@ const contents = (producer: string) => ({
       repository: repo,
       branch: "main",
       version: "1.2.3",
-      source: landing,
+      source,
     }),
   ).toString("base64"),
 });
@@ -67,15 +69,15 @@ const pull = (id: number) => ({
 });
 const records = new Map<string, unknown>([
   ["pulls/1", pull(1)],
-  ["pulls/2", pull(2)],
+  ["pulls/2", { ...pull(2), merge_commit_sha: oldLanding }],
   ["pulls/3", pull(3)],
-  ["pulls/4", pull(4)],
+  ["pulls/4", { ...pull(4), merge_commit_sha: triggerLanding }],
   ["pulls/5", { ...pull(5), merge_commit_sha: "e".repeat(40) }],
   [`compare/${landing}...${"e".repeat(40)}`, { status: "ahead" }],
   ["pulls/3/commits?per_page=100", [{ sha: ref(3) }]],
   [`contents/.rolling-release/review.json?ref=${ref(1)}`, contents(candidate)],
   [`contents/.rolling-release/review.json?ref=${ref(2)}`, contents(previous)],
-  [`contents/.rolling-release/review.json?ref=${ref(3)}`, contents(candidate)],
+  [`contents/.rolling-release/review.json?ref=${ref(3)}`, contents(candidate, triggerLanding)],
   ["git/ref/tags/v1.2.3", { object: { type: "commit", sha: landing } }],
   [
     "releases/tags/v1.2.3",
@@ -83,14 +85,14 @@ const records = new Map<string, unknown>([
   ],
   ...(
     [
-      [11, "failure", 1, "pull_request_target", "release / publish / publish"],
+      [11, "failure", 1, "push", "release / publish / publish", landing],
       [12, "success", 1, "workflow_dispatch", "release / publish / publish"],
-      [13, "success", 2, "pull_request_target", "release / publish / publish"],
-      [14, "success", 4, "pull_request_target", "release / propose / propose"],
+      [13, "success", 2, "push", "release / publish / publish", oldLanding],
+      [14, "success", 4, "push", "release / propose / propose", triggerLanding],
       [15, "success", 3, "pull_request", "proposal-check / proposal"],
       [16, "failure", 3, "pull_request", "proposal-check / proposal"],
     ] as const
-  ).flatMap(([id, conclusion, pr, event, name]) => [
+  ).flatMap(([id, conclusion, pr, event, name, pushed]) => [
     [
       `actions/runs/${id}`,
       {
@@ -98,9 +100,9 @@ const records = new Map<string, unknown>([
         status: "completed",
         conclusion,
         event,
-        head_sha: event === "workflow_dispatch" ? "e".repeat(40) : ref(pr),
-        head_branch: event === "workflow_dispatch" ? "main" : "release/next",
-        display_title: `release:${pr}`,
+        head_sha: pushed ?? (event === "workflow_dispatch" ? "e".repeat(40) : ref(pr)),
+        head_branch: event === "pull_request" ? "release/next" : "main",
+        display_title: `release:${pushed ?? pr}`,
         path: ".github/workflows/rolling-release.yaml",
         pull_requests: [],
         referenced_workflows: [
@@ -120,10 +122,11 @@ const records = new Map<string, unknown>([
 const caller = (
   await readFile(new URL("../examples/release-cycle.yaml", import.meta.url), "utf8")
 ).replaceAll("@consumer-v1", "@consumer-rehearsal-v1");
-records.set(`contents/.github/workflows/rolling-release.yaml?ref=${landing}`, {
-  encoding: "base64",
-  content: Buffer.from(caller).toString("base64"),
-});
+for (const commit of [landing, oldLanding, triggerLanding])
+  records.set(`contents/.github/workflows/rolling-release.yaml?ref=${commit}`, {
+    encoding: "base64",
+    content: Buffer.from(caller).toString("base64"),
+  });
 const pinHead = "f".repeat(40);
 records.set("actions/runs/17", {
   id: 17,
@@ -169,6 +172,19 @@ void test("valid rehearsal evidence is bound to GitHub state and registry digest
     /landing/u,
   );
   await assert.rejects(verifyEvidence(evidence, repo, previous, get, imageDigest), /identity/u);
+  const publication = records.get("actions/runs/11");
+  assert.ok(publication && typeof publication === "object");
+  await assert.rejects(
+    verifyEvidence(
+      evidence,
+      repo,
+      candidate,
+      async (path) =>
+        path === "actions/runs/11" ? { ...publication, head_sha: triggerLanding } : get(path),
+      imageDigest,
+    ),
+    /event head mismatch/u,
+  );
   await assert.rejects(
     verifyEvidence(
       evidence,

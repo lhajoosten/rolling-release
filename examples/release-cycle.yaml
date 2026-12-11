@@ -1,11 +1,12 @@
 # Copy into .github/workflows/rolling-release.yaml after reviewing settings and provider ref.
 name: Rolling Release
-run-name: release:${{ github.event.pull_request.number || inputs.retry-pr || 'preview' }}
+run-name: release:${{ github.event.pull_request.number || inputs.retry-pr || (github.event_name == 'push' && github.sha) || 'preview' }}
 on:
   pull_request:
+    branches: [main]
     types: [opened, synchronize, reopened, edited, ready_for_review]
-  pull_request_target:
-    types: [closed]
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       retry-pr:

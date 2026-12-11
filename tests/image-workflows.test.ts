@@ -119,7 +119,8 @@ void test("consumer caller delegates routing and keeps proposal checks read-only
   assert.deepEqual(caller.errors, []);
   assert.ok(caller.hasIn(["on", "workflow_dispatch", "inputs", "retry-pr"]));
   assert.ok(caller.hasIn(["on", "pull_request"]));
-  assert.ok(caller.hasIn(["on", "pull_request_target"]));
+  assert.equal(caller.getIn(["on", "push", "branches", 0]), "main");
+  assert.equal(caller.hasIn(["on", "pull_request_target"]), false);
   assert.equal(caller.getIn(["jobs", "proposal-check", "permissions", "contents"]), "read");
   assert.equal(caller.hasIn(["jobs", "proposal-check", "secrets"]), false);
   assert.match(
@@ -130,6 +131,19 @@ void test("consumer caller delegates routing and keeps proposal checks read-only
     await readFile(new URL("../.github/workflows/release-cycle.yaml", import.meta.url), "utf8"),
   );
   assert.deepEqual(provider.errors, []);
+  const classify = provider.getIn(["jobs", "classify-push", "if"]);
+  assert.match(String(classify), /github\.ref_protected/u);
+  assert.match(String(classify), /inputs\.write-enabled != 'false'/u);
+  assert.equal(provider.getIn(["permissions", "pull-requests"]), "read");
+  assert.equal(provider.hasIn(["jobs", "classify-push", "secrets"]), false);
+  for (const job of ["propose", "promote"]) {
+    assert.equal(provider.getIn(["jobs", job, "needs"]), "classify-push");
+    assert.ok(
+      String(provider.getIn(["jobs", job, "if"])).includes(
+        `needs.classify-push.outputs.kind == '${job}'`,
+      ),
+    );
+  }
   assert.match(String(provider.getIn(["jobs", "propose", "if"])), /inputs\.retry-pr == ''/u);
   assert.match(
     String(provider.getIn(["jobs", "promote", "if"])),
@@ -148,6 +162,10 @@ void test("provider channel requires exact landing rehearsal before minting cred
     new URL("../.github/workflows/release-cycle-caller.yaml", import.meta.url),
     "utf8",
   );
+  const caller = parseDocument(source);
+  assert.ok(caller.hasIn(["on", "push", "branches"]));
+  assert.equal(caller.hasIn(["on", "pull_request_target"]), false);
+  assert.match(source, /LANDING: \$\{\{ github\.sha \}\}/u);
   assert.match(source, /rolling-release-compatibility\.yaml/u);
   assert.match(source, /"full:" \+ \$sha/u);
   assert.match(source, /needs\.release\.outputs\.published == 'true'/u);

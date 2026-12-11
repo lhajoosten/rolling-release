@@ -33,12 +33,39 @@ permissions:
   pull-requests: read
 
 jobs:
+  classify-push:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected && inputs.write-enabled != 'false' && inputs.retry-pr == ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      kind: ${{ steps.route.outputs.kind }}
+    steps:
+      - name: Check out the trusted workflow runtime
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Identify the exact merged pull request
+        id: route
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          ROLLING_RELEASE_BOT: ${{ inputs.bot }}
+        run: node scripts/route-release-push.ts
+
   propose:
+    needs: classify-push
     if: >-
+      !cancelled() && (
       (github.event_name == 'workflow_dispatch' && inputs.retry-pr == '') ||
+      (github.event_name == 'push' && needs.classify-push.outputs.kind == 'propose') ||
       (github.event_name == 'pull_request_target' && github.event.pull_request.merged &&
        github.event.pull_request.base.ref == github.event.repository.default_branch &&
-       (github.event.pull_request.head.ref != 'release/next' || github.event.pull_request.head.repo.full_name != github.repository || github.event.pull_request.user.login != inputs.bot) && inputs.write-enabled != 'false')
+       (github.event.pull_request.head.ref != 'release/next' || github.event.pull_request.head.repo.full_name != github.repository || github.event.pull_request.user.login != inputs.bot) && inputs.write-enabled != 'false'))
     permissions:
       contents: write
       pull-requests: write
@@ -52,9 +79,11 @@ jobs:
       app-private-key: ${{ secrets.app-private-key }}
 
   promote:
+    needs: classify-push
     if: >-
-      inputs.write-enabled != 'false' &&
+      !cancelled() && inputs.write-enabled != 'false' &&
       ((github.event_name == 'workflow_dispatch' && inputs.retry-pr != '' && github.ref == 'refs/heads/main' && github.ref_protected) ||
+       (github.event_name == 'push' && needs.classify-push.outputs.kind == 'promote') ||
        (github.event_name == 'pull_request_target' && github.event.pull_request.merged &&
         github.event.pull_request.base.ref == github.event.repository.default_branch &&
         github.event.pull_request.head.ref == 'release/next' && github.event.pull_request.head.repo.full_name == github.repository &&

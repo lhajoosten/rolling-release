@@ -1,4 +1,6 @@
 import { releaseEventNumber } from "../src/controller/event.ts";
+import { mergedPushPull } from "../src/controller/push.ts";
+import { Remote } from "../src/controller/remote.ts";
 import { githubCommitSignature, verifiedAppCommit } from "../src/controller/commit-verification.ts";
 import { isFullGitObjectId } from "../src/git.ts";
 import { execFile } from "node:child_process";
@@ -39,9 +41,13 @@ async function main() {
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u.test(repo) || !bot || !token)
     throw new Error("Repository, bot and read token are required.");
   const event = object(JSON.parse(await readFile(process.env.GITHUB_EVENT_PATH ?? "", "utf8")));
-  const number = process.env.ROLLING_RELEASE_RETRY_PR
-    ? releaseEventNumber(event)
-    : object(event.pull_request).number;
+  const pushed = process.env.GITHUB_EVENT_NAME === "push";
+  const pushPull = pushed ? await mergedPushPull(new Remote(repo, token, bot), event) : null;
+  const number = pushed
+    ? pushPull?.number
+    : process.env.ROLLING_RELEASE_RETRY_PR
+      ? releaseEventNumber(event)
+      : object(event.pull_request).number;
   if (typeof number !== "number" || !Number.isSafeInteger(number) || number <= 0)
     throw new Error("Expected a pull request event.");
   async function get(path: string) {
@@ -53,7 +59,7 @@ async function main() {
     if (!response.ok) throw new Error(`GitHub evidence read failed (${response.status}).`);
     return object(await response.json());
   }
-  const pull = await get(`pulls/${number}`);
+  const pull = pushPull ?? (await get(`pulls/${number}`));
   const head = object(pull.head);
   const base = object(pull.base);
   const author = object(pull.user);

@@ -1,9 +1,9 @@
 # Copy into .github/workflows/rolling-release.yaml after reviewing settings and provider ref.
 name: Rolling Release
-run-name: release:${{ github.event.pull_request.number || inputs.retry-pr || 'preview' }}
+run-name: release:${{ inputs.retry-pr || (github.event_name == 'push' && github.sha) || 'preview' }}
 on:
-  pull_request_target:
-    types: [closed]
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       retry-pr:
@@ -17,7 +17,6 @@ permissions:
 
 jobs:
   release:
-    if: github.event_name != 'pull_request'
     permissions:
       actions: read
       contents: write
@@ -36,7 +35,10 @@ jobs:
 
   consumer-channel:
     needs: release
-    if: always() && !cancelled() && needs.release.outputs.published == 'true' && github.event.pull_request.merged && github.event.pull_request.base.ref == github.event.repository.default_branch && github.event.pull_request.head.ref == 'release/next' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == vars.ROLLING_RELEASE_BOT && vars.RELEASE_LOG_WRITE_ENABLED != 'false' && github.event_name == 'pull_request_target' && github.repository_id == '1449550207' && vars.CONSUMER_PROMOTION_ENABLED == 'true'
+    if: >-
+      !cancelled() && needs.release.outputs.published == 'true' &&
+      github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected &&
+      github.repository_id == '1449550207' && vars.CONSUMER_PROMOTION_ENABLED == 'true'
     permissions:
       contents: read
       actions: read
@@ -48,7 +50,7 @@ jobs:
       - name: Require successful full rehearsal for the exact landing
         env:
           GH_TOKEN: ${{ secrets.CONSUMER_REHEARSAL_READ_TOKEN || github.token }}
-          LANDING: ${{ github.event.pull_request.merge_commit_sha }}
+          LANDING: ${{ github.sha }}
           REHEARSAL_REPOSITORY: ${{ vars.CONSUMER_REHEARSAL_REPOSITORY }}
         run: |
           [[ "$LANDING" =~ ^[a-f0-9]{40}$ && "$REHEARSAL_REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || exit 1
@@ -65,7 +67,7 @@ jobs:
       - name: Advance the existing protected channel after verified publication
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
-          LANDING: ${{ github.event.pull_request.merge_commit_sha }}
+          LANDING: ${{ github.sha }}
         run: |
           [[ "$LANDING" =~ ^[a-f0-9]{40}$ ]]
           base="repos/$GITHUB_REPOSITORY"

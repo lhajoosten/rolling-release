@@ -178,26 +178,29 @@ export async function verifyEvidence(
     await readFile(new URL("../examples/release-cycle.yaml", import.meta.url), "utf8")
   ).replaceAll("@consumer-v1", "@consumer-rehearsal-v1");
   for (const [runId, conclusion, event, jobName, pr] of [
-    [e.publication, "failure", "pull_request_target", "release / publish / publish", e.releasePr],
+    [e.publication, "failure", "push", "release / publish / publish", e.releasePr],
     [e.retry, "success", "workflow_dispatch", "release / publish / publish", e.releasePr],
-    [e.oldReplay, "success", "pull_request_target", "release / publish / publish", e.oldPr],
+    [e.oldReplay, "success", "push", "release / publish / publish", e.oldPr],
     [e.freshCheck, "success", "pull_request", "proposal-check / proposal", e.newPr],
     [e.alteredCheck, "failure", "pull_request", "proposal-check / proposal", e.newPr],
-    [
-      e.newProposal,
-      "success",
-      "pull_request_target",
-      "release / propose / propose",
-      e.newTriggerPr,
-    ],
+    [e.newProposal, "success", "push", "release / propose / propose", e.newTriggerPr],
   ] as const) {
+    const associated =
+      pr === e.releasePr
+        ? released.pull
+        : pr === e.oldPr
+          ? old.pull
+          : pr === e.newPr
+            ? next.pull
+            : trigger;
+    const runIdentity = event === "push" ? str(associated.merge_commit_sha, sha) : pr;
     const run = obj(await get(`actions/runs/${runId}`));
     if (
       run.id !== runId ||
       run.status !== "completed" ||
       run.conclusion !== conclusion ||
       run.event !== event ||
-      run.display_title !== `release:${pr}` ||
+      run.display_title !== `release:${runIdentity}` ||
       !(
         run.path === ".github/workflows/rolling-release.yaml" ||
         String(run.path).startsWith(".github/workflows/rolling-release.yaml@")
@@ -212,19 +215,9 @@ export async function verifyEvidence(
     )
       throw new Error("Rehearsal run identity mismatch");
     const runHead = str(run.head_sha, sha);
-    const associated =
-      pr === e.releasePr
-        ? released.pull
-        : pr === e.oldPr
-          ? old.pull
-          : pr === e.newPr
-            ? next.pull
-            : trigger;
     if (
-      event === "pull_request_target" &&
-      (runHead !== obj(associated.head).sha ||
-        run.head_branch !== obj(associated.head).ref ||
-        associated.merged !== true)
+      event === "push" &&
+      (runHead !== runIdentity || run.head_branch !== "main" || associated.merged !== true)
     )
       throw new Error("Rehearsal event head mismatch");
     if (event === "pull_request" && (runHead !== e.newHead || run.head_branch !== "release/next"))
