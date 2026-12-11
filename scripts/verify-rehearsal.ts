@@ -403,7 +403,7 @@ function registryManifest(image: string, version: string, token: string) {
   });
 }
 
-function imageDigest(bytes: Uint8Array) {
+function digestBytes(bytes: Uint8Array) {
   return `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
 }
 
@@ -450,14 +450,14 @@ async function verifiedImageDigest(e: Evidence) {
   const manifest = await registryManifest(image, e.version, token);
   if (!manifest.ok) throw new Error("Registry manifest unavailable");
   const bytes = new Uint8Array(await manifest.arrayBuffer());
-  const hash = imageDigest(bytes);
+  const hash = digestBytes(bytes);
   if (manifest.headers.get("docker-content-digest") !== hash)
     throw new Error("Registry digest header mismatch");
 
   const retained = await registryManifest(image, `sha-${e.landing}`, token);
   if (!retained.ok) throw new Error("Retained candidate image unavailable");
   const retainedBytes = new Uint8Array(await retained.arrayBuffer());
-  if (imageDigest(retainedBytes) !== hash || retained.headers.get("docker-content-digest") !== hash)
+  if (digestBytes(retainedBytes) !== hash || retained.headers.get("docker-content-digest") !== hash)
     throw new Error("Retained candidate digest mismatch");
 
   const configDigest = str(

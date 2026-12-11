@@ -226,7 +226,7 @@ function updateManifestDependencies(
   for (const [name, value] of localRanges(
     deps,
     workspace,
-    (name) => `Invalid local dependency ${name}.`,
+    (dependency) => `Invalid local dependency ${dependency}.`,
   ))
     section = replaceProperty(section, name, JSON.stringify(value), path);
   return source.slice(0, field.start) + section + source.slice(field.end);
@@ -278,7 +278,7 @@ function updateLockDependencies(entry: JsonObject, workspace: Workspace, label: 
     for (const [name, version] of localRanges(
       deps,
       workspace,
-      (name) => `Invalid ${label} local dependency ${name}.`,
+      (dependency) => `Invalid ${label} local dependency ${dependency}.`,
     ))
       deps[name] = version;
   }
