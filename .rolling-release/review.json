@@ -1,34 +1,40 @@
 {
   "schema": 1,
-  "producer": "8015dccf94397adb86a30ac6659f6c1bc0cca9f7",
+  "producer": "518326f38c3e67aa7b8dcf377e3a8a2dc178959b",
   "repository": "lhajoosten/rolling-release",
   "branch": "main",
-  "baseline": "3d8396d8b20db120b44a97d4e917dfe6e8d80760",
-  "source": "8015dccf94397adb86a30ac6659f6c1bc0cca9f7",
-  "previousVersion": "0.10.0",
+  "baseline": "374cd9c43636af7a4529e57a9915da025d96cf49",
+  "source": "518326f38c3e67aa7b8dcf377e3a8a2dc178959b",
+  "previousVersion": "0.10.1",
   "changes": [
     {
-      "number": 198,
-      "title": "ci(lint-gate): pilot the released source scanner",
+      "number": 201,
+      "title": "fix(release): support SHA-256 consumers and repository configuration",
       "author": "lhajoosten",
       "requiredAction": null
     },
     {
-      "number": 199,
-      "title": "fix(release): accept CRLF in published release notes",
+      "number": 202,
+      "title": "refactor(release): reduce annotated complexity and migrate configuration",
+      "author": "lhajoosten",
+      "requiredAction": null
+    },
+    {
+      "number": 203,
+      "title": "fix(release): trigger the release cycle from protected main pushes",
       "author": "lhajoosten",
       "requiredAction": null
     }
   ],
-  "version": "0.10.1",
+  "version": "0.10.2",
   "files": [
     {
       "path": "CHANGELOG.md",
-      "sha256": "72e685e988411f436db81a4749c9a9529ae03dd4c893343d54c8c93030be84d9"
+      "sha256": "c25cc49f53037169de387a2490db7a19febed8bf95833605212a1d0023a697c4"
     },
     {
       "path": "package.json",
-      "sha256": "06167e71388b73ee9c0d2eba5b4294a26356bfaa50c4cd0a33d3c090955b5e46"
+      "sha256": "3b8e7d8c0418a175d3644b086807cc9fc1afc8017cfc6348f84a4d8f9ef5f520"
     }
   ]
 }
