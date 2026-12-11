@@ -1,40 +1,34 @@
 {
   "schema": 1,
-  "producer": "518326f38c3e67aa7b8dcf377e3a8a2dc178959b",
+  "producer": "d163b53b78078f5be714fa2fa4a28c9fc0a26808",
   "repository": "lhajoosten/rolling-release",
   "branch": "main",
-  "baseline": "374cd9c43636af7a4529e57a9915da025d96cf49",
-  "source": "518326f38c3e67aa7b8dcf377e3a8a2dc178959b",
-  "previousVersion": "0.10.1",
+  "baseline": "3424699763853243c2f6ebed667087692a603629",
+  "source": "d163b53b78078f5be714fa2fa4a28c9fc0a26808",
+  "previousVersion": "0.10.2",
   "changes": [
     {
-      "number": 201,
-      "title": "fix(release): support SHA-256 consumers and repository configuration",
+      "number": 205,
+      "title": "ci(lint): enforce strict checks with Lint Gate v0.5.0",
       "author": "lhajoosten",
       "requiredAction": null
     },
     {
-      "number": 202,
-      "title": "refactor(release): reduce annotated complexity and migrate configuration",
-      "author": "lhajoosten",
-      "requiredAction": null
-    },
-    {
-      "number": 203,
-      "title": "fix(release): trigger the release cycle from protected main pushes",
+      "number": 207,
+      "title": "fix(release): verify earlier landings in overlapping merge histories",
       "author": "lhajoosten",
       "requiredAction": null
     }
   ],
-  "version": "0.10.2",
+  "version": "0.10.3",
   "files": [
     {
       "path": "CHANGELOG.md",
-      "sha256": "c25cc49f53037169de387a2490db7a19febed8bf95833605212a1d0023a697c4"
+      "sha256": "5e58deb4db704d4daa5fbfc213e790224103ad21ba45ffb7d7d90ce9f99511a8"
     },
     {
       "path": "package.json",
-      "sha256": "3b8e7d8c0418a175d3644b086807cc9fc1afc8017cfc6348f84a4d8f9ef5f520"
+      "sha256": "c3f25ff7098c21ed772b36fdabccf9bb3bd07b260575b3ec8ad49953fdf85086"
     }
   ]
 }
