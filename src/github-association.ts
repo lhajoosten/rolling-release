@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+
 import { inspectCommit, inspectCommitTreeSha, inspectPendingRelease } from "./git.ts";
 import type { GitCommitEvidence, PendingReleaseInspection } from "./git.ts";
 import { GitHubReadError, readGitHubJson } from "./github.ts";
@@ -255,6 +257,18 @@ function captureStackBase(value: unknown, ref: string): StackBase {
   return { ref, sha: value.base.sha };
 }
 
+function optionalBase(value: unknown, ref: string) {
+  if (!record(value) || !record(value.base) || value.base.sha === undefined) return undefined;
+  return captureStackBase(value, ref);
+}
+
+function githubTime(value: string) {
+  const time = Date.parse(value);
+  if (!Number.isFinite(time)) return Number.NaN;
+  const iso = new Date(time).toISOString();
+  return value === iso || value === iso.replace(".000Z", "Z") ? time : Number.NaN;
+}
+
 function captureCommit(value: unknown): PullRequestCommitEvidence {
   if (
     !record(value) ||
@@ -407,8 +421,8 @@ export async function collectMergedPullRequests(
     const detail = (await get(`/pulls/${item.number}`)).data;
     const pull = capturePull(detail, request.repository, request.releaseBranch, item.number);
     pulls.set(item.number, pull);
-    if (record(detail) && record(detail.base) && isSha(detail.base.sha))
-      releasePullBases.set(item.number, { ref: item.branch, sha: detail.base.sha });
+    const base = optionalBase(detail, item.branch);
+    if (base) releasePullBases.set(item.number, base);
     return pull;
   }
   async function candidates(commitSha: string): Promise<readonly number[]> {
@@ -1007,6 +1021,28 @@ export async function collectMergedPullRequests(
   }
   await verifyOverlappingMerges();
 
+  async function stableMetadata(pull: CapturedPullRequest, base: StackBase | undefined) {
+    async function readMetadata() {
+      const branch = base?.ref ?? request.releaseBranch;
+      const value = (await get(`/pulls/${pull.number}`)).data;
+      const current = capturePull(value, request.repository, branch, pull.number);
+      if (optionalBase(value, branch)?.sha !== base?.sha) return null;
+      return current;
+    }
+
+    const current = await readMetadata();
+    if (!current || !isDeepStrictEqual({ ...current, updatedAt: pull.updatedAt }, pull))
+      return false;
+    if (current.updatedAt === pull.updatedAt) return true;
+
+    // GitHub can advance updated_at without changing release inputs. Confirm
+    // that exact observation once, retaining the original captured evidence.
+    return (
+      githubTime(current.updatedAt) > githubTime(pull.updatedAt) &&
+      isDeepStrictEqual(await readMetadata(), current)
+    );
+  }
+
   async function verifyStackMetadata() {
     for (const member of result) {
       const {
@@ -1020,12 +1056,7 @@ export async function collectMergedPullRequests(
       } = member;
       const base = stackBase ?? squashStack?.base;
       if (!base) continue;
-      const value = (await get(`/pulls/${pull.number}`)).data;
-      const final = capturePull(value, request.repository, base.ref, pull.number);
-      if (
-        JSON.stringify(final) !== JSON.stringify(pull) ||
-        JSON.stringify(captureStackBase(value, base.ref)) !== JSON.stringify(base)
-      )
+      if (!(await stableMetadata(pull, base)))
         throw new PullRequestAssociationError(
           "metadata-changed",
           `PR #${pull.number} stack landing ${pull.mergeCommitSha}: stack metadata changed during collection.`,
@@ -1037,14 +1068,7 @@ export async function collectMergedPullRequests(
   async function verifyReleaseMetadata() {
     for (const pull of pulls.values()) {
       if (result.some((member) => member.number === pull.number && member.stackBase)) continue;
-      const value = (await get(`/pulls/${pull.number}`)).data;
-      const final = capturePull(value, request.repository, request.releaseBranch, pull.number);
-      if (
-        JSON.stringify(final) !== JSON.stringify(pull) ||
-        (overlappingMerges.has(pull.number) &&
-          captureStackBase(value, request.releaseBranch).sha !==
-            releasePullBases.get(pull.number)?.sha)
-      )
+      if (!(await stableMetadata(pull, releasePullBases.get(pull.number))))
         throw new PullRequestAssociationError(
           "metadata-changed",
           `PR #${pull.number} metadata changed during collection; retry explicitly rather than mixing snapshots.`,

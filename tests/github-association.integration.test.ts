@@ -1204,16 +1204,107 @@ void test("transport and timeout errors remain actionable and sanitized", async 
   });
 });
 
-void test("changed PR metadata is detected instead of mixing input snapshots", async (context) => {
-  const fixture = await linear(context);
+const advanced = { updated_at: "2026-11-08T10:01:00Z" };
+
+function changePull(
+  api: ReturnType<typeof http>,
+  number: number,
+  change: Record<string, unknown>,
+  confirmation = change,
+) {
+  const pull = api.pulls.get(number);
+  assert.ok(pull);
   let reads = 0;
-  fixture.api.overrides.set("/pulls/1", () =>
-    Response.json({ ...fixture.metadata, body: ++reads === 1 ? "captured" : "edited" }),
+  api.overrides.set(`/pulls/${number}`, () => {
+    reads++;
+    if (reads === 1) return Response.json(pull);
+    return Response.json({ ...pull, ...(reads === 2 ? change : confirmation) });
+  });
+  return () => reads;
+}
+
+void test("confirms timestamp-only updates without changing captured release evidence", async (context) => {
+  const { api, request } = await linear(context);
+  const expected = await collectMergedPullRequests(request, api.read);
+  const reads = changePull(api, 1, advanced);
+  assert.deepEqual(await collectMergedPullRequests(request, api.read), expected);
+  assert.equal(reads(), 3);
+
+  const membershipReads = changePull(api, 1, advanced);
+  const membership = await collectMergedPullRequests(
+    { ...request, membershipOnly: true },
+    api.read,
   );
-  await assert.rejects(
-    collectMergedPullRequests(fixture.request, fixture.api.read),
-    hasCode("metadata-changed"),
-  );
+  assert.equal(membership.pullRequests[0]?.updatedAt, "");
+  assert.equal(membershipReads(), 2);
+});
+
+void test("confirms timestamp-only updates for overlapping merges and stack members", async (context) => {
+  const overlap = await overlappingMerges(context);
+  const stack = await individuallySquashedStack(context);
+  for (const { api, request, number } of [
+    { ...overlap, number: 5 },
+    { ...stack, number: 2 },
+  ]) {
+    const expected = await collectMergedPullRequests(request, api.read);
+    const reads = changePull(api, number, advanced);
+    assert.deepEqual(await collectMergedPullRequests(request, api.read), expected);
+    assert.equal(reads(), 3);
+    const base = api.pulls.get(number)?.base;
+    assert.ok(base && typeof base === "object");
+    const changedBase = changePull(api, number, advanced, {
+      ...advanced,
+      base: { ...base, sha: "f".repeat(40) },
+    });
+    await assert.rejects(collectMergedPullRequests(request, api.read), hasCode("metadata-changed"));
+    assert.equal(changedBase(), 3);
+  }
+});
+
+void test("changed PR metadata fails immediately even with a newer timestamp", async (context) => {
+  const { api, request, base } = await linear(context);
+  for (const change of [
+    { body: "edited" },
+    { ...advanced, body: "Required action: migrate." },
+    { ...advanced, title: "fix: revised" },
+    { ...advanced, user: { id: 11, type: "User", login: "edited" } },
+    { ...advanced, commits: 2 },
+    { ...advanced, merge_commit_sha: base },
+    { ...advanced, head: { sha: base, ref: "feature", repo: { id: 2 } } },
+    { updated_at: "2026-11-08T09:00:00Z" },
+    { updated_at: "invalid" },
+    { updated_at: "2027-02-31T10:01:00Z" },
+  ]) {
+    const reads = changePull(api, 1, change);
+    await assert.rejects(collectMergedPullRequests(request, api.read), hasCode("metadata-changed"));
+    assert.equal(reads(), 2);
+  }
+});
+
+void test("timestamp confirmation must stabilize on exactly the second snapshot", async (context) => {
+  const { api, request } = await linear(context);
+  for (const confirmation of [
+    { updated_at: "2026-11-08T10:02:00Z" },
+    { ...advanced, title: "fix: revised" },
+    { ...advanced, body: "edited" },
+  ]) {
+    const reads = changePull(api, 1, advanced, confirmation);
+    await assert.rejects(collectMergedPullRequests(request, api.read), hasCode("metadata-changed"));
+    assert.equal(reads(), 3);
+  }
+});
+
+void test("failed timestamp confirmation cannot authorize the original snapshot", async (context) => {
+  const { api, request, metadata } = await linear(context);
+  let reads = 0;
+  api.overrides.set("/pulls/1", () => {
+    reads++;
+    if (reads === 1) return Response.json(metadata);
+    if (reads === 2) return Response.json({ ...metadata, ...advanced });
+    return new Response(null, { status: 403 });
+  });
+  await assert.rejects(collectMergedPullRequests(request, api.read), hasCode("github-read-failed"));
+  assert.equal(reads, 3);
 });
 
 void test("oversized PR histories fail rather than accept the endpoint's 250-commit truncation", async (context) => {
