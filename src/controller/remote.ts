@@ -1,5 +1,6 @@
 import { githubCommitSignature, verifiedAppCommit } from "./commit-verification.ts";
 import { GitHubReadError, requestGitHubJson } from "../github.ts";
+import { isFullGitObjectId } from "../git.ts";
 
 export function object(value: unknown): Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value))
@@ -8,8 +9,7 @@ export function object(value: unknown): Record<string, unknown> {
 }
 
 export function sha(value: unknown): string {
-  if (typeof value !== "string" || !/^[a-f0-9]{40}$/u.test(value))
-    throw new Error("Invalid Git object ID");
+  if (!isFullGitObjectId(value)) throw new Error("Invalid Git object ID");
   return value;
 }
 

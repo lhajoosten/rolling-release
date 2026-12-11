@@ -1,3 +1,5 @@
+import { isFullGitObjectId } from "../git.ts";
+
 function object(value: unknown): Record<string, unknown> | null {
   return typeof value === "object" && value !== null && !Array.isArray(value)
     ? Object.fromEntries(Object.entries(value))
@@ -17,7 +19,7 @@ export async function verifiedAppCommit(
   const committer = object(commit?.committer);
   const details = object(commit?.commit);
   if (
-    !/^[a-f0-9]{40}$/u.test(head) ||
+    !isFullGitObjectId(head) ||
     commit?.sha !== head ||
     author?.login !== bot ||
     author.type !== "Bot" ||
@@ -52,7 +54,7 @@ export async function githubCommitSignature(repository: string, head: string, to
     extra ||
     !/^[\w.-]+$/u.test(owner) ||
     !/^[\w.-]+$/u.test(name) ||
-    !/^[a-f0-9]{40}$/u.test(head)
+    !isFullGitObjectId(head)
   )
     throw new Error("Invalid signature query identity");
   const response = await fetch("https://api.github.com/graphql", {

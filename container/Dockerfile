@@ -7,7 +7,7 @@ COPY src/ ./src/
 RUN pnpm install --frozen-lockfile --ignore-scripts && pnpm build && pnpm prune --prod --ignore-scripts
 
 FROM node:26.13.1-alpine3.24@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5
-RUN apk add --no-cache git libcrypto3=3.5.9-r1 libssl3=3.5.9-r1 zlib=1.4-r0 \
+RUN apk add --no-cache git libcrypto3=3.5.10-r0 libssl3=3.5.10-r0 zlib=1.4-r0 \
     && rm -rf /usr/local/lib/node_modules/npm /opt/yarn-* \
     && rm -f /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/yarn /usr/local/bin/yarnpkg
 WORKDIR /app

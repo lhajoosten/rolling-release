@@ -18,8 +18,13 @@ function objectAssignHead(pull: Record<string, unknown>, sha: string) {
   pull.head = { ...object(pull.head), sha };
 }
 
-for (const imageEnabled of [true, false])
-  void test(`consumer release cycle recovers publication with image enabled: ${imageEnabled}`, async (t) => {
+for (const [objectFormat, imageEnabled] of [
+  ["sha1", true],
+  ["sha1", false],
+  ["sha256", true],
+  ["sha256", false],
+] as const)
+  void test(`${objectFormat} consumer release cycle recovers publication with image enabled: ${imageEnabled}`, async (t) => {
     const root = mkdtempSync(join(tmpdir(), "release-cycle-"));
     const event = join(root, "event");
     t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -56,12 +61,22 @@ for (const imageEnabled of [true, false])
         env: { ...process.env, ...(index ? { GIT_INDEX_FILE: index } : {}) },
         stdio: ["pipe", "pipe", "pipe"],
       }).trim();
-    git(["init", "-q", "-b", "main"]);
+    git(["init", "-q", "--object-format=" + objectFormat, "-b", "main"]);
     git(["config", "user.name", "Fixture"]);
     git(["config", "user.email", "test@example.invalid"]);
     git(["commit", "--allow-empty", "-qm", "Start"]);
     const start = git(["rev-parse", "HEAD"]);
-    process.env.ROLLING_RELEASE_START_SHA = start;
+    if (objectFormat === "sha256") {
+      mkdirSync(join(root, ".rolling-release"));
+      writeFileSync(
+        join(root, ".rolling-release", "config.json"),
+        JSON.stringify({ startSha: start, publishImage: imageEnabled }),
+      );
+      git(["add", ".rolling-release/config.json"]);
+      process.env.ROLLING_RELEASE_IMAGE_ENABLED = "";
+    } else {
+      process.env.ROLLING_RELEASE_START_SHA = start;
+    }
     const old = "# Changelog\n\n## v1.2.3\n\n- Previously released text.\n";
     writeFileSync(join(root, "CHANGELOG.md"), old);
     writeFileSync(

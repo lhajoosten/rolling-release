@@ -13,6 +13,7 @@ import { type Remote, object, sha } from "./remote.ts";
 import { ancestor, blob, git, stableHistory } from "./local.ts";
 import { createReview, serializeReview } from "./review.ts";
 import { reviewFunctions } from "./producer.ts";
+import { readReleaseConfig } from "./config.ts";
 import { publishImage } from "../registry/publish.ts";
 
 const branch = "release/next";
@@ -103,7 +104,7 @@ function captured(value: unknown): Change[] {
 }
 async function boundary(root: string, source: string, reviewedStart?: string) {
   const prior = (await stableHistory(root, source)).at(-1);
-  const baseline = prior?.commit ?? reviewedStart ?? sha(process.env.ROLLING_RELEASE_START_SHA);
+  const baseline = prior?.commit ?? sha(reviewedStart);
   if (!(await ancestor(root, baseline, source)))
     throw new Error("Reviewed release boundary must be an ancestor of the source");
   return { baseline, previousVersion: prior?.version ?? null };
@@ -231,7 +232,7 @@ async function verifyHead(root: string, remote: Remote, head: string, existingNo
     throw new Error("Unexpected generated file set on the proposal");
   for (const [path, bytes] of files) {
     const data = Buffer.from(bytes);
-    const id = createHash("sha1")
+    const id = createHash(source.length === 64 ? "sha256" : "sha1")
       .update("blob " + data.length + "\0")
       .update(data)
       .digest("hex");
@@ -410,7 +411,12 @@ export async function propose(
   const source = sha((await git(root, "rev-parse", "HEAD")).trim());
   if ((await remote.ref("heads/main")) !== source)
     throw new Error("Main advanced before planning; retry");
-  const { baseline, previousVersion } = await boundary(root, source);
+  const config = await readReleaseConfig(root, source);
+  const { baseline, previousVersion } = await boundary(
+    root,
+    source,
+    process.env.ROLLING_RELEASE_START_SHA || config.startSha,
+  );
   if (previousVersion && (await remote.tag("v" + previousVersion)) !== baseline)
     throw new Error("Baseline tag changed");
   const changes = await readChanges(root, remote.repository, baseline, source);
@@ -437,6 +443,16 @@ export async function propose(
     console.log(JSON.stringify({ kind: "pending", changes }));
     return;
   }
+  const imageSetting =
+    process.env.ROLLING_RELEASE_IMAGE_ENABLED || String(config.publishImage ?? true);
+  if (imageSetting !== "true" && imageSetting !== "false")
+    throw new Error("ROLLING_RELEASE_IMAGE_ENABLED must be true or false");
+  if (
+    imageSetting === "false" &&
+    (remote.repository.toLowerCase() === "lhajoosten/rolling-release" ||
+      process.env.GITHUB_REPOSITORY_ID === "1449550207")
+  )
+    throw new Error("The provider must publish its release image");
   let old = null;
   if (pr) {
     await ensureProposalHead(root, remote, pr.pull);
@@ -469,15 +485,6 @@ export async function propose(
     }
   }
   const files = await generated(root, source, plan.version, previousVersion, plan.markdown);
-  const imageSetting = process.env.ROLLING_RELEASE_IMAGE_ENABLED ?? "";
-  if (!["", "true", "false"].includes(imageSetting))
-    throw new Error("ROLLING_RELEASE_IMAGE_ENABLED must be true or false");
-  if (
-    imageSetting === "false" &&
-    (remote.repository.toLowerCase() === "lhajoosten/rolling-release" ||
-      process.env.GITHUB_REPOSITORY_ID === "1449550207")
-  )
-    throw new Error("The provider must publish its release image");
   const record = createReview({
     ...(imageSetting === "false" ? { publishImage: false as const } : {}),
     producer: sha(process.env.ROLLING_RELEASE_PRODUCER_SHA),

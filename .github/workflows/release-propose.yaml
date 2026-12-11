@@ -22,7 +22,7 @@ on:
         default: ""
       image-enabled:
         type: string
-        default: "true"
+        default: ""
       app-id:
         description: GitHub App ID for repository writes
         type: string

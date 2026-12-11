@@ -20,7 +20,7 @@ on:
         default: ""
       image-enabled:
         type: string
-        default: "true"
+        default: ""
       app-id:
         type: string
         required: true
