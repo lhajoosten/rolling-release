@@ -119,7 +119,7 @@ export async function verifyHistoricalRelease(
     throw new Error("Historical proposal includes unexpected changes.");
   for (const [path, digest] of expected) {
     const entry = await git(root, "ls-tree", "-z", head, "--", path);
-    if (!/^100644 blob [a-f0-9]{40}\t/u.test(entry))
+    if (!/^100644 blob (?:[a-f0-9]{40}|[a-f0-9]{64})\t/u.test(entry))
       throw new Error(`Historical output is not an ordinary file: ${path}`);
     const text = await blob(root, head, path);
     if (text === null || createHash("sha256").update(text).digest("hex") !== digest)

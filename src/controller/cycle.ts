@@ -231,7 +231,7 @@ async function verifyHead(root: string, remote: Remote, head: string, existingNo
     throw new Error("Unexpected generated file set on the proposal");
   for (const [path, bytes] of files) {
     const data = Buffer.from(bytes);
-    const id = createHash("sha1")
+    const id = createHash(source.length === 64 ? "sha256" : "sha1")
       .update("blob " + data.length + "\0")
       .update(data)
       .digest("hex");

@@ -1,5 +1,6 @@
 import { releaseEventNumber } from "../src/controller/event.ts";
 import { githubCommitSignature, verifiedAppCommit } from "../src/controller/commit-verification.ts";
+import { isFullGitObjectId } from "../src/git.ts";
 import { execFile } from "node:child_process";
 import { appendFile, readFile } from "node:fs/promises";
 import { promisify } from "node:util";
@@ -66,8 +67,7 @@ async function main() {
     object(head.repo).full_name !== repo ||
     base.ref !== "main" ||
     object(base.repo).full_name !== repo ||
-    typeof headSha !== "string" ||
-    !fullSha.test(headSha)
+    !isFullGitObjectId(headSha)
   )
     throw new Error("Expected a bot-owned release proposal in this repository.");
   const commit = await get(`commits/${headSha}`);
@@ -95,10 +95,7 @@ async function main() {
     review.producer,
   );
   if (!process.env.GITHUB_OUTPUT) throw new Error("Missing workflow output destination.");
-  const landing =
-    typeof pull.merge_commit_sha === "string" && fullSha.test(pull.merge_commit_sha)
-      ? pull.merge_commit_sha
-      : "";
+  const landing = isFullGitObjectId(pull.merge_commit_sha) ? pull.merge_commit_sha : "";
   if (process.env.ROLLING_RELEASE_RETRY_PR && !landing) throw new Error("Missing release landing.");
   await appendFile(
     process.env.GITHUB_OUTPUT,

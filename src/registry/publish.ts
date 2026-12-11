@@ -1,4 +1,4 @@
-import { gitEnvironment } from "../git.ts";
+import { gitEnvironment, isFullGitObjectId } from "../git.ts";
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
@@ -62,7 +62,7 @@ export async function publishImage(
   if (
     !/^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.-]*$/u.test(repository) ||
     !/^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u.test(version) ||
-    !/^[a-f0-9]{40}$/u.test(landing)
+    !isFullGitObjectId(landing)
   )
     throw new Error("Invalid image publication identity.");
   const token = process.env.GHCR_TOKEN;
