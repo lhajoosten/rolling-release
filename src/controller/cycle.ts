@@ -14,6 +14,7 @@ import { ancestor, blob, changedPaths, git, stableHistory } from "./local.ts";
 import { createReview, serializeReview } from "./review.ts";
 import { reviewFunctions } from "./producer.ts";
 import { readReleaseConfig } from "./config.ts";
+import { mergedPushPull } from "./push.ts";
 import { publishImage } from "../registry/publish.ts";
 
 const branch = "release/next";
@@ -440,6 +441,11 @@ export async function verifyLanded(
 
 async function eventPull(remote: Remote) {
   const event = object(JSON.parse(await readFile(process.env.GITHUB_EVENT_PATH ?? "", "utf8")));
+  if (process.env.GITHUB_EVENT_NAME === "push") {
+    const pull = await mergedPushPull(remote, event);
+    if (!pull) throw new Error("Expected a merged PR for the push landing");
+    return pull;
+  }
   const number = releaseEventNumber(event);
   const pull = object(await remote.request("pulls/" + number));
   if (

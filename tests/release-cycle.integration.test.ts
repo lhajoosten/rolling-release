@@ -43,8 +43,10 @@ for (const [objectFormat, imageEnabled] of [
       ROLLING_RELEASE_START_SHA: "",
       ROLLING_RELEASE_IMAGE_ENABLED: String(imageEnabled),
       ROLLING_RELEASE_RETRY_PR: "",
-      GITHUB_EVENT_NAME: "pull_request_target",
+      GITHUB_EVENT_NAME: objectFormat === "sha256" ? "push" : "pull_request_target",
       GITHUB_REF: "refs/heads/main",
+      GITHUB_REF_PROTECTED: "true",
+      GITHUB_SHA: "",
     };
     for (const [key, value] of Object.entries(variables)) {
       const previous = process.env[key];
@@ -366,8 +368,24 @@ for (const [objectFormat, imageEnabled] of [
     t.after(() => {
       globalThis.fetch = priorFetch;
     });
-    const trigger = (number: number) =>
-      writeFileSync(event, JSON.stringify({ action: "closed", pull_request: { number } }));
+    const trigger = (number: number) => {
+      if (process.env.GITHUB_EVENT_NAME !== "push") {
+        writeFileSync(event, JSON.stringify({ action: "closed", pull_request: { number } }));
+        return;
+      }
+      const after = String(prs.get(number)?.merge_commit_sha);
+      process.env.GITHUB_SHA = after;
+      writeFileSync(
+        event,
+        JSON.stringify({
+          ref: "refs/heads/main",
+          after,
+          created: false,
+          deleted: false,
+          forced: false,
+        }),
+      );
+    };
     const original = land(41, "feat(export): add CSV export", "alice", "export", "main", base);
     trigger(41);
     await run("preview");
@@ -458,7 +476,7 @@ for (const [objectFormat, imageEnabled] of [
     trigger(Number(pr.number));
     const normalLanding = pr.merge_commit_sha;
     pr.merge_commit_sha = main;
-    await assert.rejects(run("promote"), /landing differs/u);
+    await assert.rejects(run("promote"), /landing differs|Expected a merged PR for the push/u);
     pr.merge_commit_sha = normalLanding;
     refs.set("tags/v1.3.0", base);
     await assert.rejects(run("promote"), /Conflicting tag/u);
@@ -494,11 +512,12 @@ for (const [objectFormat, imageEnabled] of [
     // Editing a GitHub Release in the web UI can rewrite the line endings.
     release = { ...published, body: notesWithCrLf };
     const final = writes.length;
+    process.env.ROLLING_RELEASE_RETRY_PR = "";
+    process.env.GITHUB_EVENT_NAME = objectFormat === "sha256" ? "push" : "pull_request_target";
+    trigger(Number(pr.number));
     await run("promote");
     await run("publish");
     assert.equal(writes.length, final);
-    process.env.ROLLING_RELEASE_RETRY_PR = "";
-    process.env.GITHUB_EVENT_NAME = "pull_request_target";
     trigger(44);
     await run("propose");
     release = { ...published, body: notesWithCrLf + "Unreviewed change" };
