@@ -599,6 +599,222 @@ void test("merge histories retain side-branch and structural merge evidence as o
   assert.equal(api.calls.filter((call) => call.path === "/pulls/1").length, 2);
 });
 
+async function overlappingMerges(context: TestContext) {
+  const directory = await repository(context);
+  const base = await createCommit(directory, "chore: bootstrap");
+  const tree = await commitTree(directory, base);
+  const commit = (title: string, ...parents: string[]) =>
+    git(directory, ["commit-tree", tree, "-m", title, ...parents.flatMap((p) => ["-p", p])]);
+
+  // PR #20 lands first. PR #5 merges its branch, while PR #6 branched from it.
+  const first = await commit("fix: first change", base);
+  const shared = await commit("fix: shared change", first);
+  const earlier = await commit("Merge #20", base, shared);
+  const side = await commit("feat: side branch", base);
+  const head = await commit("Merge dependency", side, shared);
+  const landing = await commit("Merge #5", earlier, head);
+  const tip = await commit("feat: continuation", shared);
+  const source = await commit("Merge #6", landing, tip);
+
+  const api = http();
+  const refs = { base: { ref: "main", sha: base, repo: { id: 1, full_name: "example/project" } } };
+  const prior = pullFixture(20, earlier, shared, 2, refs);
+  const current = pullFixture(5, landing, head, 4, refs);
+  const last = pullFixture(6, source, tip, 3, refs);
+  const evidence = await Promise.all(
+    [first, shared, side, head].map((sha) => original(directory, sha)),
+  );
+  api.pulls.set(20, prior);
+  api.pulls.set(5, current);
+  api.pulls.set(6, last);
+  api.originals.set(20, evidence.slice(0, 2));
+  api.originals.set(5, evidence);
+  api.originals.set(6, [...evidence.slice(0, 2), await original(directory, tip)]);
+  for (const sha of [first, shared, earlier]) api.links.set(sha, [prior]);
+  for (const sha of [side, head, landing]) api.links.set(sha, [current]);
+  for (const sha of [tip, source]) api.links.set(sha, [last]);
+
+  const range = await inspectPendingRelease(
+    directory,
+    { kind: "bootstrap", commitSha: base },
+    source,
+  );
+  const request = {
+    repository: "example/project",
+    releaseBranch: "main",
+    localRepository: directory,
+    range,
+    token,
+  };
+  return {
+    api,
+    request,
+    evidence,
+    current,
+    prior,
+    first,
+    shared,
+    earlier,
+    side,
+    head,
+    landing,
+    tip,
+    source,
+  };
+}
+
+void test("keeps overlapping original histories but assigns each landing exactly once", async (context) => {
+  const f = await overlappingMerges(context);
+  for (const membershipOnly of [false, true]) {
+    const result = await collectMergedPullRequests({ ...f.request, membershipOnly }, f.api.read);
+    assert.deepEqual(
+      result.pullRequests.map((pull) => ({
+        number: pull.number,
+        original: pull.originalCommits.map((commit) => commit.sha),
+        landed: pull.landedCommits.map((commit) => commit.sha),
+      })),
+      [
+        {
+          number: 5,
+          original: [f.first, f.shared, f.side, f.head],
+          landed: [f.side, f.head, f.landing].toSorted(),
+        },
+        { number: 6, original: [f.first, f.shared, f.tip], landed: [f.tip, f.source].toSorted() },
+        {
+          number: 20,
+          original: [f.first, f.shared],
+          landed: [f.first, f.shared, f.earlier].toSorted(),
+        },
+      ],
+    );
+  }
+});
+
+void test("rejects unrelated, incomplete or contradictory original history despite an earlier owner", async (context) => {
+  const f = await overlappingMerges(context);
+  const unrelated = await original(f.request.localRepository, f.earlier);
+  for (const originals of [
+    [unrelated, ...f.evidence],
+    f.evidence.slice(1),
+    f.evidence.filter((commit) => commit.sha !== f.side),
+    [{ ...f.evidence[0], parents: [] }, ...f.evidence.slice(1)],
+    [{ ...f.evidence[0], commit: { message: "other change" } }, ...f.evidence.slice(1)],
+  ]) {
+    f.api.pulls.set(5, { ...f.current, commits: originals.length });
+    f.api.originals.set(5, originals);
+    await assert.rejects(
+      collectMergedPullRequests(f.request, f.api.read),
+      hasCode("incomplete-evidence"),
+    );
+  }
+});
+
+void test("rejects contradictory parents or messages from the earlier owner of an overlap", async (context) => {
+  const f = await overlappingMerges(context);
+  const [first, shared] = f.evidence;
+  assert.ok(first && shared);
+  for (const contradictory of [
+    { ...shared, parents: [{ sha: f.side }] },
+    { ...shared, commit: { message: "other change" } },
+  ]) {
+    f.api.originals.set(20, [first, contradictory]);
+    for (const membershipOnly of [false, true]) {
+      await assert.rejects(
+        collectMergedPullRequests({ ...f.request, membershipOnly }, f.api.read),
+        {
+          code: "incomplete-evidence",
+          message: `PR #20 has contradictory original evidence for commit ${f.shared}.`,
+        },
+      );
+    }
+  }
+});
+
+void test("accepts a verified earlier squash without a matching original ID", async (context) => {
+  const { directory, base, source, request, api } = await linear(context);
+  const landed = await original(directory, source);
+  const rewritten = { ...landed, sha: "a".repeat(40) };
+  const prior = pullFixture(1, source, rewritten.sha);
+  api.pulls.set(1, prior);
+  api.originals.set(1, [rewritten]);
+  api.links.set(source, [prior]);
+
+  await git(directory, ["switch", "-c", "dependent"]);
+  const tip = await createCommit(directory, "fix: revise exports");
+  await git(directory, ["switch", "main"]);
+  await git(directory, ["merge", "--no-ff", "dependent", "-m", "Merge dependent PR"]);
+  const merge = await git(directory, ["rev-parse", "HEAD"]);
+  const current = pullFixture(2, merge, tip, 2, {
+    base: { ref: "main", sha: base, repo: { id: 1, full_name: "example/project" } },
+  });
+  api.pulls.set(2, current);
+  api.originals.set(2, [landed, await original(directory, tip)]);
+  api.links.set(tip, [current]);
+  api.links.set(merge, [current]);
+
+  const range = await inspectPendingRelease(directory, request.range.baseline, merge);
+  const result = await collectMergedPullRequests({ ...request, range }, api.read);
+  assert.deepEqual(
+    result.pullRequests.map((pull) => pull.landedCommits.map(({ sha }) => sha)),
+    [[source], [tip, merge].toSorted()],
+  );
+});
+
+void test("requires unique earlier ownership within the same release range", async (context) => {
+  const f = await overlappingMerges(context);
+  f.api.pulls.set(5, {
+    ...f.current,
+    base: {
+      ref: "main",
+      sha: f.request.range.baseline.commitSha,
+      repo: { id: 2, full_name: "example/project" },
+    },
+  });
+  await assert.rejects(
+    collectMergedPullRequests(f.request, f.api.read),
+    /earlier verified landing/u,
+  );
+  f.api.pulls.set(5, f.current);
+  f.api.links.set(f.shared, [f.prior, f.current]);
+  await assert.rejects(
+    collectMergedPullRequests(f.request, f.api.read),
+    hasCode("ambiguous-association"),
+  );
+  f.api.links.delete(f.shared);
+  await assert.rejects(
+    collectMergedPullRequests(f.request, f.api.read),
+    hasCode("incomplete-evidence"),
+  );
+  const range = await inspectPendingRelease(
+    f.request.localRepository,
+    { kind: "bootstrap", commitSha: f.earlier },
+    f.source,
+  );
+  await assert.rejects(
+    collectMergedPullRequests({ ...f.request, range }, f.api.read),
+    hasCode("incomplete-evidence"),
+  );
+});
+
+void test("rechecks the original base used to prove an overlap", async (context) => {
+  const f = await overlappingMerges(context);
+  let captures = 0;
+  f.api.overrides.set("/pulls/5", () =>
+    Response.json(
+      ++captures === 1
+        ? f.current
+        : {
+            ...f.current,
+            base: { ref: "main", sha: f.earlier, repo: { id: 1, full_name: "example/project" } },
+          },
+    ),
+  );
+  await assert.rejects(
+    collectMergedPullRequests(f.request, f.api.read),
+    hasCode("metadata-changed"),
+  );
+});
+
 // Upkeep #4 links 398cdc2 to the feature branch. Upkeep #5 lands that stack on main,
 // before the fixed cutoff at #6. Recreate the topology with synthetic commits.
 async function rebase(context: TestContext) {

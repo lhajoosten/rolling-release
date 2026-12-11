@@ -16,7 +16,11 @@ export type {
 } from "./snapshot/association.ts";
 
 import type { StackBase } from "./snapshot/association.ts";
-import { stackedLandingOwners, validateSquashStackMember } from "./snapshot/stacked-landing.ts";
+import {
+  ancestors,
+  stackedLandingOwners,
+  validateSquashStackMember,
+} from "./snapshot/stacked-landing.ts";
 
 function isReserved(branch: string) {
   return (
@@ -663,6 +667,7 @@ export async function collectMergedPullRequests(
 
   const result: AssociatedPullRequest[] = [];
   const owners = new Map<string, number>();
+  const overlappingMerges = new Set<number>();
   async function collectSharedLanding(pull: CapturedPullRequest, landing: GitCommitEvidence) {
     for (const member of await stack(pull, landing)) {
       if (member.authorType === "Bot" && isReserved(member.headRef))
@@ -700,14 +705,16 @@ export async function collectMergedPullRequests(
     const evidence: GitCommitEvidence[] = [];
     for (const commitSha of footprint.commitShas) evidence.push(await local(commitSha));
 
-    const introduced = footprint.commitShas.filter((sha) => sha !== landing.sha).toSorted();
-    if (
-      JSON.stringify(introduced) !== JSON.stringify(original.map((commit) => commit.sha).toSorted())
-    )
+    const introduced = footprint.commitShas.filter((sha) => sha !== landing.sha);
+    const originals = new Set(original.map((commit) => commit.sha));
+    if (!introduced.includes(head) || introduced.some((sha) => !originals.has(sha)))
       throw new PullRequestAssociationError(
         "incomplete-evidence",
         `PR #${pull.number} original commits do not account for the complete merge footprint.`,
       );
+    // PR number order need not match landing order. Check any extras only once every
+    // commit in the release range has a unique owner and the local graph is complete.
+    if (originals.size !== introduced.length) overlappingMerges.add(pull.number);
     return evidence;
   }
   async function linearLanding(
@@ -919,7 +926,88 @@ export async function collectMergedPullRequests(
       );
   }
 
-  async function verifyCapturedMetadata() {
+  function verifyOriginal(number: number, original: PullRequestCommitEvidence) {
+    const git = commits.get(original.sha);
+    if (
+      !git ||
+      git.message.trimEnd() !== original.message.trimEnd() ||
+      JSON.stringify(git.parentShas) !== JSON.stringify(original.parentShas)
+    )
+      incomplete(`PR #${number} has contradictory original evidence for commit ${original.sha}.`);
+  }
+
+  async function verifyOverlappingMerges() {
+    if (!overlappingMerges.size) return;
+    const history = await firstParentHistory();
+    if (history.at(-1)?.parentShas[0] !== verified.baseline.commitSha)
+      incomplete("Overlapping merge verification requires a first-parent release boundary.");
+
+    const branch = [...history.map(({ sha }) => sha), verified.baseline.commitSha];
+    const releasePullsByNumber = new Map(
+      result.filter(({ number }) => pulls.has(number)).map((pull) => [pull.number, pull]),
+    );
+
+    function originalRange(pull: AssociatedPullRequest) {
+      const base = releasePullBases.get(pull.number);
+      const landingIndex = branch.indexOf(pull.mergeCommitSha);
+      const baseIndex = base ? branch.indexOf(base.sha) : -1;
+      if (!base || landingIndex < 0 || baseIndex <= landingIndex)
+        incomplete(`PR #${pull.number} lacks an earlier base on the release branch.`);
+
+      // GitHub may retain the original base even after a dependency lands on main.
+      // Reconstruct base..head and the intervening landings on the first-parent chain.
+      const excluded = ancestors(base.sha, commits);
+      const expected = new Set(
+        [...ancestors(pull.headSha, commits)].filter(
+          (sha) => inRange.has(sha) && !excluded.has(sha),
+        ),
+      );
+      const earlier = new Set(branch.slice(landingIndex + 1, baseIndex));
+      return { expected, earlier };
+    }
+
+    function verifyEarlierOwner(
+      pull: AssociatedPullRequest,
+      sha: string,
+      earlier: ReadonlySet<string>,
+    ) {
+      const owner = owners.get(sha);
+      if (owner === pull.number) return;
+      const prior = owner === undefined ? undefined : releasePullsByNumber.get(owner);
+      if (
+        !prior ||
+        prior.baseRepositoryId !== pull.baseRepositoryId ||
+        associations.get(sha)?.[0] !== prior.number ||
+        !earlier.has(prior.mergeCommitSha)
+      )
+        incomplete(`PR #${pull.number} lacks an earlier verified landing for commit ${sha}.`);
+
+      // Rewritten landings may have different original IDs. Any matching record
+      // must independently agree with the same local Git object.
+      const shared = prior.originalCommits.find((commit) => commit.sha === sha);
+      if (shared) verifyOriginal(prior.number, shared);
+    }
+
+    function verifyMerge(pull: AssociatedPullRequest) {
+      const { expected, earlier } = originalRange(pull);
+      for (const original of pull.originalCommits) {
+        const { sha } = original;
+        if (!expected.delete(sha))
+          incomplete(`PR #${pull.number} claims commit ${sha} outside its original history.`);
+        verifyOriginal(pull.number, original);
+        verifyEarlierOwner(pull, sha, earlier);
+      }
+      if (expected.size)
+        incomplete(`PR #${pull.number} omits original commit ${expected.values().next().value}.`);
+    }
+
+    for (const pull of result) {
+      if (overlappingMerges.has(pull.number)) verifyMerge(pull);
+    }
+  }
+  await verifyOverlappingMerges();
+
+  async function verifyStackMetadata() {
     for (const member of result) {
       const {
         stackBase,
@@ -943,23 +1031,27 @@ export async function collectMergedPullRequests(
           `PR #${pull.number} stack landing ${pull.mergeCommitSha}: stack metadata changed during collection.`,
         );
     }
+  }
+  await verifyStackMetadata();
 
+  async function verifyReleaseMetadata() {
     for (const pull of pulls.values()) {
       if (result.some((member) => member.number === pull.number && member.stackBase)) continue;
-      const final = capturePull(
-        (await get(`/pulls/${pull.number}`)).data,
-        request.repository,
-        request.releaseBranch,
-        pull.number,
-      );
-      if (JSON.stringify(final) !== JSON.stringify(pull))
+      const value = (await get(`/pulls/${pull.number}`)).data;
+      const final = capturePull(value, request.repository, request.releaseBranch, pull.number);
+      if (
+        JSON.stringify(final) !== JSON.stringify(pull) ||
+        (overlappingMerges.has(pull.number) &&
+          captureStackBase(value, request.releaseBranch).sha !==
+            releasePullBases.get(pull.number)?.sha)
+      )
         throw new PullRequestAssociationError(
           "metadata-changed",
           `PR #${pull.number} metadata changed during collection; retry explicitly rather than mixing snapshots.`,
         );
     }
   }
-  await verifyCapturedMetadata();
+  await verifyReleaseMetadata();
 
   return {
     repository: request.repository,

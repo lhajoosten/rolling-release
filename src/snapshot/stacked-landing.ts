@@ -6,7 +6,10 @@ type StackPull = Pick<
   "number" | "headRef" | "headSha" | "headRepositoryId" | "baseRepositoryId" | "originalCommits"
 > & { readonly stackBase: StackBase };
 
-function ancestors(start: string, graph: ReadonlyMap<string, GitCommitEvidence>): Set<string> {
+export function ancestors(
+  start: string,
+  graph: ReadonlyMap<string, GitCommitEvidence>,
+): Set<string> {
   const seen = new Set<string>();
   const pending = [start];
   while (pending.length) {
