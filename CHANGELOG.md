@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.10.2
+
+### 🐛 Fixes
+
+- support SHA-256 consumers and repository configuration ([#201](https://github.com/lhajoosten/rolling-release/pull/201)) by [@lhajoosten](https://github.com/lhajoosten)
+- trigger the release cycle from protected main pushes ([#203](https://github.com/lhajoosten/rolling-release/pull/203)) by [@lhajoosten](https://github.com/lhajoosten)
+
+### 🔧 Internal maintenance
+
+- reduce annotated complexity and migrate configuration ([#202](https://github.com/lhajoosten/rolling-release/pull/202)) by [@lhajoosten](https://github.com/lhajoosten)
+
+[Full changelog v0.10.1...v0.10.2](https://github.com/lhajoosten/rolling-release/compare/v0.10.1...v0.10.2)
+
 ## v0.10.1
 
 ### 🐛 Fixes
