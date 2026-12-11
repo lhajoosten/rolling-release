@@ -1,7 +1,20 @@
 {
-  "mode": "report-only",
-  "limits": { "rust": 12, "typescript": 10, "tsx": 12, "python": 12 },
-  "duplication": {},
-  "include": ["src/**"],
-  "exclude": ["**/node_modules/**", "**/.worktrees/**", "**/.pnpm-store/**"]
+  "mode": "strict",
+  "allow_empty": false,
+  "include": ["src/**", "scripts/**"],
+  "exclude": ["**/node_modules/**", "**/.worktrees/**", "**/.pnpm-store/**"],
+  "limits": { "typescript": 10, "tsx": 10 },
+  "cognitive_limits": { "typescript": 12, "tsx": 12 },
+  "callable_line_limits": { "typescript": 50, "tsx": 50 },
+  "duplication": { "minimum_tokens": 50 },
+  "finally_exit": true,
+  "empty_handler": true,
+  "severities": {
+    "cyclomatic-complexity": "error",
+    "cognitive-complexity": "error",
+    "callable-lines": "error",
+    "source-duplication": "error",
+    "finally-exit": "error",
+    "empty-handler": "error"
+  }
 }
