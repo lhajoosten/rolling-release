@@ -10,7 +10,7 @@ import { planRelease, type Change } from "../release/core.ts";
 import { planVersionFiles } from "../release/version-files.ts";
 import { readChanges, releaseMembers } from "./history.ts";
 import { type Remote, object, sha } from "./remote.ts";
-import { ancestor, blob, git, stableHistory } from "./local.ts";
+import { ancestor, blob, changedPaths, git, stableHistory } from "./local.ts";
 import { createReview, serializeReview } from "./review.ts";
 import { reviewFunctions } from "./producer.ts";
 import { readReleaseConfig } from "./config.ts";
@@ -110,20 +110,35 @@ async function boundary(root: string, source: string, reviewedStart?: string) {
   return { baseline, previousVersion: prior?.version ?? null };
 }
 
-// The first parent of every bot-generated head is the main commit used for its plan.
+interface ReviewedHead {
+  root: string;
+  head: string;
+  source: string;
+  repository: string;
+  baseline: string;
+  previousVersion: string | null;
+  changes: Change[];
+  record: Record<string, unknown>;
+}
+
+function validateReviewedImage(reviewedImage: unknown, repository: string) {
+  if (reviewedImage !== undefined && reviewedImage !== false)
+    throw new Error("Invalid reviewed image publication setting");
+  if (
+    reviewedImage === false &&
+    (repository.toLowerCase() === "lhajoosten/rolling-release" ||
+      process.env.GITHUB_REPOSITORY_ID === "1449550207")
+  )
+    throw new Error("The provider must publish its release image");
+}
+
+// The first parent of every bot-generated head contains the source used for its plan.
 async function verifyHead(root: string, remote: Remote, head: string, existingNotes?: unknown) {
   const source = sha((await git(root, "rev-parse", sha(head) + "^1")).trim());
   const text = await blob(root, head, recordPath);
   if (!text) throw new Error("Missing reviewed release inputs");
   const record = object(JSON.parse(text));
-  if (record.publishImage !== undefined && record.publishImage !== false)
-    throw new Error("Invalid reviewed image publication setting");
-  if (
-    record.publishImage === false &&
-    (remote.repository.toLowerCase() === "lhajoosten/rolling-release" ||
-      process.env.GITHUB_REPOSITORY_ID === "1449550207")
-  )
-    throw new Error("The provider must publish its release image");
+  validateReviewedImage(record.publishImage, remote.repository);
   const { baseline, previousVersion } = await boundary(root, source, sha(record.baseline));
   const changes = captured(record.changes);
   if (!(await remote.verifiedAppCommit(head)))
@@ -131,79 +146,116 @@ async function verifyHead(root: string, remote: Remote, head: string, existingNo
   const numbers = await releaseMembers(root, remote.repository, baseline, source);
   if (JSON.stringify(numbers) !== JSON.stringify(changes.map((change) => change.number)))
     throw new Error("Reviewed membership differs from verified Git landings");
-  // Refresh and historical recognition inspect a signed proposal without reauthorizing it.
-  // The immutable tree records the producer's actual output across provider upgrades.
-  if (typeof existingNotes === "string") {
+  const evidence = {
+    root,
+    head,
+    source,
+    repository: remote.repository,
+    baseline,
+    previousVersion,
+    changes,
+    record,
+  };
+  if (typeof existingNotes === "string") return readHistoricalHead(evidence, existingNotes);
+  return replayReviewedHead(evidence);
+}
+
+function isReviewedFilePath(path: string) {
+  return (
+    /^(?:(?:[^/\\\0]+\/)*(?:package\.json|Cargo\.toml|pyproject\.toml)|CHANGELOG\.md|Cargo\.lock|package-lock\.json|npm-shrinkwrap\.json|uv\.lock|poetry\.lock|bun\.lock|pnpm-lock\.yaml)$/u.test(
+      path,
+    ) &&
+    !path.split("/").some((part) => part === "." || part === ".." || part.toLowerCase() === ".git")
+  );
+}
+
+function readReviewedFile(value: unknown) {
+  const { path, sha256 } = object(value);
+  if (
+    typeof path !== "string" ||
+    typeof sha256 !== "string" ||
+    !/^[a-f0-9]{64}$/u.test(sha256) ||
+    !isReviewedFilePath(path)
+  )
+    throw new Error("Invalid reviewed file metadata");
+  return { path, sha256 };
+}
+
+function readHistoricalIdentity(evidence: ReviewedHead) {
+  const { record, repository, source, baseline, previousVersion } = evidence;
+  if (
+    record.schema !== 1 ||
+    record.repository !== repository ||
+    record.branch !== "main" ||
+    record.source !== source ||
+    record.baseline !== baseline ||
+    record.previousVersion !== previousVersion
+  )
+    throw new Error("Invalid reviewed proposal identity");
+  if (
+    typeof record.version !== "string" ||
+    !/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u.test(record.version) ||
+    !Array.isArray(record.files)
+  )
+    throw new Error("Invalid reviewed proposal identity");
+  return { version: record.version, files: record.files.map(readReviewedFile) };
+}
+
+async function verifyHistoricalTree(
+  { root, head, source }: ReviewedHead,
+  files: ReturnType<typeof readReviewedFile>[],
+) {
+  const actual = (await changedPaths(root, source, head)).toSorted();
+  const expected = [recordPath, ...files.map((file) => file.path)].toSorted();
+  if (JSON.stringify(actual) !== JSON.stringify(expected) || !expected.includes("CHANGELOG.md"))
+    throw new Error("Reviewed file set changed");
+  for (const file of files) {
+    const content = await blob(root, head, file.path);
     if (
-      record.schema !== 1 ||
-      record.repository !== remote.repository ||
-      record.branch !== "main" ||
-      record.source !== source ||
-      record.baseline !== baseline ||
-      record.previousVersion !== previousVersion ||
-      typeof record.version !== "string" ||
-      !/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u.test(record.version) ||
-      !Array.isArray(record.files)
+      content === null ||
+      createHash("sha256").update(content).digest("hex") !== file.sha256 ||
+      !(await git(root, "ls-tree", head, "--", file.path)).startsWith("100644 blob ")
     )
-      throw new Error("Invalid reviewed proposal identity");
-    const files = record.files.map((value) => {
-      const item = object(value);
-      if (
-        typeof item.path !== "string" ||
-        typeof item.sha256 !== "string" ||
-        !/^[a-f0-9]{64}$/u.test(item.sha256) ||
-        !/^(?:(?:[^/\\\0]+\/)*(?:package\.json|Cargo\.toml|pyproject\.toml)|CHANGELOG\.md|Cargo\.lock|package-lock\.json|npm-shrinkwrap\.json|uv\.lock|poetry\.lock|bun\.lock|pnpm-lock\.yaml)$/u.test(
-          item.path,
-        ) ||
-        item.path.split("/").some((p) => p === "." || p === ".." || p.toLowerCase() === ".git")
-      )
-        throw new Error("Invalid reviewed file metadata");
-      return { path: item.path, sha256: item.sha256 };
-    });
-    const actual = (await git(root, "diff", "--no-renames", "--name-only", "-z", source, head))
-      .split("\0")
-      .filter(Boolean)
-      .toSorted();
-    const expected = [recordPath, ...files.map((f) => f.path)].toSorted();
-    if (JSON.stringify(actual) !== JSON.stringify(expected) || !expected.includes("CHANGELOG.md"))
-      throw new Error("Reviewed file set changed");
-    for (const file of files) {
-      const content = await blob(root, head, file.path);
-      if (
-        content === null ||
-        createHash("sha256").update(content).digest("hex") !== file.sha256 ||
-        !(await git(root, "ls-tree", head, "--", file.path)).startsWith("100644 blob ")
-      )
-        throw new Error("Reviewed file changed: " + file.path);
-    }
-    if (
-      !existingNotes.startsWith("## v" + record.version + "\n") ||
-      (await blob(root, head, "CHANGELOG.md")) !==
-        prependRelease(await blob(root, source, "CHANGELOG.md"), existingNotes)
-    )
-      throw new Error("Proposal text differs from its generated head");
-    return {
-      schema: 1 as const,
-      producer: sha(record.producer),
-      ...(record.publishImage === false ? { publishImage: false as const } : {}),
-      repository: remote.repository,
-      branch: "main",
-      baseline,
-      source,
-      previousVersion,
-      changes,
-      version: record.version,
-      markdown: existingNotes,
-      files,
-    };
+      throw new Error("Reviewed file changed: " + file.path);
   }
+}
+
+// Refresh and historical recognition inspect the signed tree without reauthorizing it.
+async function readHistoricalHead(evidence: ReviewedHead, notes: string) {
+  const { root, head, source, repository, baseline, previousVersion, changes, record } = evidence;
+  const { version, files } = readHistoricalIdentity(evidence);
+  await verifyHistoricalTree(evidence, files);
+  if (
+    !notes.startsWith("## v" + version + "\n") ||
+    (await blob(root, head, "CHANGELOG.md")) !==
+      prependRelease(await blob(root, source, "CHANGELOG.md"), notes)
+  )
+    throw new Error("Proposal text differs from its generated head");
+  return {
+    schema: 1 as const,
+    producer: sha(record.producer),
+    ...(record.publishImage === false ? { publishImage: false as const } : {}),
+    repository,
+    branch: "main",
+    baseline,
+    source,
+    previousVersion,
+    changes,
+    version,
+    markdown: notes,
+    files,
+  };
+}
+
+async function replayReviewedHead(evidence: ReviewedHead) {
+  const { root, head, source, repository, baseline, previousVersion, changes, record } = evidence;
   if (
     process.env.ROLLING_RELEASE_REVIEW_HEAD &&
     sha(process.env.ROLLING_RELEASE_REVIEW_HEAD) !== head
   )
     throw new Error("Release PR head changed after producer selection");
   const runtime = await reviewFunctions(sha(record.producer));
-  const plan = runtime.planRelease({ repository: remote.repository, previousVersion, changes });
+  const plan = runtime.planRelease({ repository, previousVersion, changes });
   if (plan.kind !== "release") throw new Error("Pending changes cannot authorize publication");
   const files = await generated(
     root,
@@ -216,7 +268,7 @@ async function verifyHead(root: string, remote: Remote, head: string, existingNo
   const review = runtime.verifyReview(record, {
     producer: sha(record.producer),
     ...(record.publishImage === false ? { publishImage: false as const } : {}),
-    repository: remote.repository,
+    repository,
     branch: "main",
     baseline,
     source,
@@ -225,14 +277,23 @@ async function verifyHead(root: string, remote: Remote, head: string, existingNo
     files,
   });
   files.set(recordPath, runtime.serializeReview(review));
-  const changed = (await git(root, "diff", "--no-renames", "--name-only", "-z", source, head))
-    .split("\0")
-    .filter(Boolean);
+  await verifyGeneratedTree(root, source, head, files);
+  return review;
+}
+
+async function verifyGeneratedTree(
+  root: string,
+  source: string,
+  head: string,
+  files: ReadonlyMap<string, string | Uint8Array>,
+) {
+  const changed = await changedPaths(root, source, head);
   if (changed.length !== files.size || changed.some((path) => !files.has(path)))
     throw new Error("Unexpected generated file set on the proposal");
+  const algorithm = source.length === 64 ? "sha256" : "sha1";
   for (const [path, bytes] of files) {
     const data = Buffer.from(bytes);
-    const id = createHash(source.length === 64 ? "sha256" : "sha1")
+    const id = createHash(algorithm)
       .update("blob " + data.length + "\0")
       .update(data)
       .digest("hex");
@@ -240,7 +301,6 @@ async function verifyHead(root: string, remote: Remote, head: string, existingNo
     if (entry !== "100644 blob " + id + "\t" + path + "\0")
       throw new Error("Changed reviewed file: " + path);
   }
-  return review;
 }
 // Recover the generated section from the signed tree, then validate it with verifyHead.
 async function headNotes(root: string, head: string) {

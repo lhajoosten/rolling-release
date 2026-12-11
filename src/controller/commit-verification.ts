@@ -6,6 +6,40 @@ function object(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
+function isAppAuthor(commit: Record<string, unknown>, head: string, bot: string) {
+  const author = object(commit.author);
+  const details = object(commit.commit);
+  return (
+    commit.sha === head &&
+    author?.login === bot &&
+    author.type === "Bot" &&
+    object(details?.verification)?.verified === true
+  );
+}
+
+function isGitHubSignature(node: Record<string, unknown>, head: string) {
+  const signature = object(node.signature);
+  return (
+    node.oid === head &&
+    signature?.isValid === true &&
+    signature.wasSignedByGitHub === true &&
+    object(signature.signer)?.login === "web-flow"
+  );
+}
+
+function verifiedWebFlowSignature(evidence: unknown, head: string, repositoryName: string) {
+  const result = object(evidence);
+  const data = object(result?.data);
+  const repository = object(data?.repository);
+  if (result?.errors || typeof repository?.nameWithOwner !== "string") return false;
+  const node = object(repository.object);
+  return (
+    repository.nameWithOwner.toLowerCase() === repositoryName.toLowerCase() &&
+    node !== null &&
+    isGitHubSignature(node, head)
+  );
+}
+
 /** Verify the exact App-authored commit, including GitHub's signature for web-flow commits. */
 export async function verifiedAppCommit(
   evidence: unknown,
@@ -15,34 +49,13 @@ export async function verifiedAppCommit(
   repositoryName: string,
 ): Promise<boolean> {
   const commit = object(evidence);
-  const author = object(commit?.author);
-  const committer = object(commit?.committer);
-  const details = object(commit?.commit);
-  if (
-    !isFullGitObjectId(head) ||
-    commit?.sha !== head ||
-    author?.login !== bot ||
-    author.type !== "Bot" ||
-    object(details?.verification)?.verified !== true
-  )
+  if (!isFullGitObjectId(head) || !commit || !isAppAuthor(commit, head, bot)) return false;
+  const committer = object(commit.committer);
+  if (!committer) return false;
+  if (committer.login === bot && committer.type === "Bot") return true;
+  if (committer.login !== "web-flow" || committer.type !== "User" || committer.id !== 19864447)
     return false;
-  if (committer?.login === bot && committer.type === "Bot") return true;
-  if (committer?.login !== "web-flow" || committer.type !== "User" || committer.id !== 19864447)
-    return false;
-  const result = object(await githubSignature());
-  const data = object(result?.data);
-  const repository = object(data?.repository);
-  const node = object(repository?.object);
-  const signature = object(node?.signature);
-  return (
-    !result?.errors &&
-    typeof repository?.nameWithOwner === "string" &&
-    repository.nameWithOwner.toLowerCase() === repositoryName.toLowerCase() &&
-    node?.oid === head &&
-    signature?.isValid === true &&
-    signature.wasSignedByGitHub === true &&
-    object(signature.signer)?.login === "web-flow"
-  );
+  return verifiedWebFlowSignature(await githubSignature(), head, repositoryName);
 }
 
 /** Query only the named repository and exact object ID; never interpolate values into the query. */
