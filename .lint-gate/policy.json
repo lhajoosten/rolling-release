@@ -9,6 +9,21 @@
   "duplication": { "minimum_tokens": 50 },
   "finally_exit": true,
   "empty_handler": true,
+  "architecture": {
+    "roots": ["src/release/core.ts"],
+    "rules": {
+      "forbidden": [
+        {
+          "name": "release-core-no-io-dependencies",
+          "severity": "error",
+          "from": { "path": "^src/release/core\\.ts$" },
+          "to": {
+            "path": "^(src/(controller/|registry/|git\\.ts$|github(-association)?\\.ts$)|(node:)?(fs|child_process|http|https|net|tls)(/|$))"
+          }
+        }
+      ]
+    }
+  },
   "severities": {
     "cyclomatic-complexity": "error",
     "cognitive-complexity": "error",
