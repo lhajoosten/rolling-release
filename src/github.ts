@@ -52,13 +52,10 @@ export function readGitHubJson(
   return requestGitHubJson(url, token, { method: "GET" }, read, signal);
 }
 
-export async function requestGitHubJson(
+function validatedRequestBody(
   url: string,
-  token: string,
-  request: { readonly method: "GET" | "POST" | "PATCH"; readonly body?: unknown },
-  read: GitHubRead = fetch,
-  signal?: AbortSignal,
-): Promise<{ data: unknown; next: boolean }> {
+  request: { readonly body?: unknown },
+): string | undefined {
   const target = new URL(url);
   if (
     target.origin !== "https://api.github.com" ||
@@ -71,23 +68,60 @@ export async function requestGitHubJson(
   const body = request.body === undefined ? undefined : JSON.stringify(request.body);
   if (body !== undefined && Buffer.byteLength(body, "utf8") > 16 * 1024 * 1024)
     throw new GitHubReadError("GitHub request exceeds the 16 MiB safety limit.");
+  return body;
+}
+
+function requestOptions(
+  token: string,
+  request: { readonly method: "GET" | "POST" | "PATCH" },
+  body: string | undefined,
+  signal?: AbortSignal,
+): RequestInit {
+  return {
+    method: request.method,
+    ...(body === undefined ? {} : { body }),
+    redirect: "error",
+    signal: signal
+      ? AbortSignal.any([signal, AbortSignal.timeout(10_000)])
+      : AbortSignal.timeout(10_000),
+    headers: {
+      Accept: "application/vnd.github+json",
+      ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+      Authorization: `Bearer ${token}`,
+      "X-GitHub-Api-Version": "2022-11-28",
+      "User-Agent": "release-log-pr-readiness",
+    },
+  };
+}
+
+async function rejectUnsuccessfulResponse(response: Response, method: "GET" | "POST" | "PATCH") {
+  await response.body?.cancel();
+  const operation = method === "GET" ? "read" : "write";
+  if ([403, 429].includes(response.status)) {
+    throw new GitHubReadError(
+      `GitHub ${operation} rejected (HTTP ${response.status}). Check ${operation} permissions or rate limits and retry after the limit resets.`,
+      response.status,
+    );
+  }
+  throw new GitHubReadError(
+    method === "GET"
+      ? `GitHub read failed (HTTP ${response.status}). Check repository/PR read access and retry; no metadata was accepted.`
+      : `GitHub write failed (HTTP ${response.status}); reconcile remote branch/PR state before retrying.`,
+    response.status,
+  );
+}
+
+export async function requestGitHubJson(
+  url: string,
+  token: string,
+  request: { readonly method: "GET" | "POST" | "PATCH"; readonly body?: unknown },
+  read: GitHubRead = fetch,
+  signal?: AbortSignal,
+): Promise<{ data: unknown; next: boolean }> {
+  const body = validatedRequestBody(url, request);
   let response: Response;
   try {
-    response = await read(url, {
-      method: request.method,
-      ...(body === undefined ? {} : { body }),
-      redirect: "error",
-      signal: signal
-        ? AbortSignal.any([signal, AbortSignal.timeout(10_000)])
-        : AbortSignal.timeout(10_000),
-      headers: {
-        Accept: "application/vnd.github+json",
-        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
-        Authorization: `Bearer ${token}`,
-        "X-GitHub-Api-Version": "2022-11-28",
-        "User-Agent": "release-log-pr-readiness",
-      },
-    });
+    response = await read(url, requestOptions(token, request, body, signal));
   } catch {
     throw new GitHubReadError(
       request.method === "GET"
@@ -95,21 +129,7 @@ export async function requestGitHubJson(
         : "GitHub write failed or timed out; reconcile remote branch/PR state before retrying. Redirects are not followed.",
     );
   }
-  if (!response.ok) {
-    await response.body?.cancel();
-    if ([403, 429].includes(response.status)) {
-      throw new GitHubReadError(
-        `GitHub ${request.method === "GET" ? "read" : "write"} rejected (HTTP ${response.status}). Check ${request.method === "GET" ? "read" : "write"} permissions or rate limits and retry after the limit resets.`,
-        response.status,
-      );
-    }
-    throw new GitHubReadError(
-      request.method === "GET"
-        ? `GitHub read failed (HTTP ${response.status}). Check repository/PR read access and retry; no metadata was accepted.`
-        : `GitHub write failed (HTTP ${response.status}); reconcile remote branch/PR state before retrying.`,
-      response.status,
-    );
-  }
+  if (!response.ok) await rejectUnsuccessfulResponse(response, request.method);
   let data: unknown;
   try {
     data = await readJson(response);

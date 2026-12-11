@@ -3,14 +3,7 @@ import { ancestor, blob, changedPaths, git } from "./local.ts";
 import { ensureProposalHead } from "./cycle.ts";
 import { object, sha, type Remote } from "./remote.ts";
 
-/** Recognize a historical release-log proposal from its reviewed evidence. */
-export async function verifyHistoricalRelease(
-  root: string,
-  remote: Remote,
-  pull: Record<string, unknown>,
-): Promise<string> {
-  if (!remote.owned(pull, "release-log/main") || pull.merged !== true || pull.state !== "closed")
-    throw new Error("Historical release is not a merged proposal owned by the configured App.");
+function historicalMarker(pull: Record<string, unknown>) {
   const match =
     typeof pull.title === "string"
       ? /^chore\(release\): prepare v((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))$/u.exec(
@@ -29,10 +22,18 @@ export async function verifyHistoricalRelease(
   } catch {
     throw new Error("Historical proposal record is malformed.");
   }
-  const landing = sha(pull.merge_commit_sha),
-    head = await ensureProposalHead(root, remote, pull);
-  const source = sha(marker.sourceSha),
-    tag = `v${version}`;
+  return { version, marker };
+}
+
+async function verifyHistoricalTag(
+  root: string,
+  remote: Remote,
+  pull: Record<string, unknown>,
+  landing: string,
+  head: string,
+  version: string,
+  tag: string,
+) {
   // The publisher's quality gate failed for this landing, so it was never tagged or published.
   const cutoverIdentity =
     remote.repository === "lhajoosten/rolling-release" &&
@@ -50,6 +51,15 @@ export async function verifyHistoricalRelease(
     if (localTag !== landing || (await remote.tag(tag)) !== landing)
       throw new Error(`Historical tag ${tag} does not independently resolve to the landing.`);
   }
+}
+
+async function verifyHistoricalAncestry(
+  root: string,
+  remote: Remote,
+  landing: string,
+  head: string,
+  source: string,
+) {
   const main = await remote.ref("heads/main");
   if (!main || !(await ancestor(root, landing, main)))
     throw new Error("Historical release is outside main.");
@@ -64,6 +74,17 @@ export async function verifyHistoricalRelease(
       (await git(root, "rev-parse", `${landing}^{tree}`))
   )
     throw new Error("Historical release head, landing, parents or tree disagree.");
+}
+
+async function verifyHistoricalEvidence(
+  root: string,
+  remote: Remote,
+  pull: Record<string, unknown>,
+  marker: Record<string, unknown>,
+  landing: string,
+  head: string,
+  source: string,
+) {
   const commit = object(await remote.request(`commits/${head}`));
   if (commit.sha !== head || object(object(commit.commit).verification).verified !== true)
     throw new Error("Historical proposal head lacks a verified signature.");
@@ -78,6 +99,16 @@ export async function verifyHistoricalRelease(
     typeof marker.configurationId !== "string"
   )
     throw new Error("Historical proposal identity is inconsistent.");
+  await verifyHistoricalSnapshot(root, marker, landing, source, base.ref);
+}
+
+async function verifyHistoricalSnapshot(
+  root: string,
+  marker: Record<string, unknown>,
+  landing: string,
+  source: string,
+  branch: unknown,
+) {
   const snapshotText = await blob(root, landing, ".release-log/inputs.json");
   if (!snapshotText) throw new Error("Historical release snapshot is missing.");
   const snapshot = object(JSON.parse(snapshotText));
@@ -88,9 +119,24 @@ export async function verifyHistoricalRelease(
     snapshot.snapshotId !== marker.snapshotId ||
     snapshot.configurationId !== marker.configurationId ||
     range.sourceCommitSha !== source ||
-    input.releaseBranch !== base.ref
+    input.releaseBranch !== branch
   )
     throw new Error("Historical snapshot disagrees with the proposal.");
+}
+
+function validateHistoricalFile(path: unknown, digest: unknown): asserts path is string {
+  if (
+    typeof path !== "string" ||
+    typeof digest !== "string" ||
+    !/^[a-f0-9]{64}$/u.test(digest) ||
+    !/^(?:CHANGELOG\.md|\.release-log\/inputs\.json|package\.json|package-lock\.json|npm-shrinkwrap\.json|pyproject\.toml|uv\.lock|poetry\.lock|Cargo\.lock|Cargo\.toml|(?:[A-Za-z0-9_.-]+\/)+Cargo\.toml|\.github\/workflows\/rolling-release-caller\.yml)$/u.test(
+      path,
+    )
+  )
+    throw new Error("Historical proposal lists an unsupported generated path.");
+}
+
+function historicalFiles(marker: Record<string, unknown>) {
   if (!Array.isArray(marker.files) || marker.files.length === 0 || marker.files.length > 100)
     throw new Error("Historical generated file list is invalid.");
   const expected = new Map<string, string>();
@@ -98,20 +144,24 @@ export async function verifyHistoricalRelease(
     const file = object(raw),
       path = file.path,
       digest = file.sha256;
-    if (
-      typeof path !== "string" ||
-      typeof digest !== "string" ||
-      !/^[a-f0-9]{64}$/u.test(digest) ||
-      expected.has(path) ||
-      !/^(?:CHANGELOG\.md|\.release-log\/inputs\.json|package\.json|package-lock\.json|npm-shrinkwrap\.json|pyproject\.toml|uv\.lock|poetry\.lock|Cargo\.lock|Cargo\.toml|(?:[A-Za-z0-9_.-]+\/)+Cargo\.toml|\.github\/workflows\/rolling-release-caller\.yml)$/u.test(
-        path,
-      )
-    )
+    validateHistoricalFile(path, digest);
+    if (expected.has(path))
+      throw new Error("Historical proposal lists an unsupported generated path.");
+    if (typeof digest !== "string")
       throw new Error("Historical proposal lists an unsupported generated path.");
     expected.set(path, digest);
   }
   if (!expected.has("CHANGELOG.md") || !expected.has(".release-log/inputs.json"))
     throw new Error("Historical proposal omits generated evidence.");
+  return expected;
+}
+
+async function verifyHistoricalFiles(
+  root: string,
+  source: string,
+  head: string,
+  expected: Map<string, string>,
+) {
   const changed = await changedPaths(root, source, head);
   if (changed.length !== expected.size || changed.some((path) => !expected.has(path)))
     throw new Error("Historical proposal includes unexpected changes.");
@@ -123,5 +173,25 @@ export async function verifyHistoricalRelease(
     if (text === null || createHash("sha256").update(text).digest("hex") !== digest)
       throw new Error(`Historical output differs from reviewed evidence: ${path}`);
   }
+}
+
+/** Recognize a historical release-log proposal from its reviewed evidence. */
+export async function verifyHistoricalRelease(
+  root: string,
+  remote: Remote,
+  pull: Record<string, unknown>,
+): Promise<string> {
+  if (!remote.owned(pull, "release-log/main") || pull.merged !== true || pull.state !== "closed")
+    throw new Error("Historical release is not a merged proposal owned by the configured App.");
+  const { version, marker } = historicalMarker(pull);
+  const landing = sha(pull.merge_commit_sha),
+    head = await ensureProposalHead(root, remote, pull);
+  const source = sha(marker.sourceSha),
+    tag = `v${version}`;
+  await verifyHistoricalTag(root, remote, pull, landing, head, version, tag);
+  await verifyHistoricalAncestry(root, remote, landing, head, source);
+  await verifyHistoricalEvidence(root, remote, pull, marker, landing, head, source);
+  const expected = historicalFiles(marker);
+  await verifyHistoricalFiles(root, source, head, expected);
   return landing;
 }

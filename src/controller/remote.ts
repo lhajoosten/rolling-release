@@ -23,6 +23,43 @@ export function repoName(value: unknown): string {
   return value;
 }
 
+type ProposalConfirmation = {
+  branch: string;
+  number: number;
+  previous: string;
+  next: string;
+  expectedTitle: unknown;
+  expectedBody: unknown;
+  title: string;
+  body: string;
+  afterPatch: boolean;
+};
+
+type ProposalWrite = {
+  branch: string;
+  source: string;
+  previous: string | null;
+  number: number | null;
+  title: string;
+  files: ReadonlyMap<string, string | Uint8Array>;
+  body: string;
+  expectedBody?: unknown;
+  expectedTitle?: unknown;
+  recheck?: () => Promise<void>;
+};
+
+function confirmedProposal(
+  pull: Record<string, unknown>,
+  input: ProposalConfirmation,
+  head: string,
+) {
+  const oldText = pull.title === input.expectedTitle && pull.body === input.expectedBody;
+  const newText = pull.title === input.title && pull.body === input.body;
+  if (!oldText && !(input.afterPatch && newText))
+    throw new Error("Proposal was edited during refresh; preserve the edit for review");
+  return head === input.next && (input.afterPatch ? newText : oldText);
+}
+
 export class Remote {
   readonly repository: string;
   readonly bot: string;
@@ -145,31 +182,18 @@ export class Remote {
       object(base.repo).full_name === this.repository
     );
   }
-  private async confirmProposal(input: {
-    branch: string;
-    number: number;
-    previous: string;
-    next: string;
-    expectedTitle: unknown;
-    expectedBody: unknown;
-    title: string;
-    body: string;
-    afterPatch: boolean;
-  }) {
+  private async confirmProposal(input: ProposalConfirmation) {
     for (let attempt = 0; attempt < 6; attempt++) {
       const pull = object(await this.request("pulls/" + input.number));
       const head = sha(object(pull.head).sha);
-      const oldText = pull.title === input.expectedTitle && pull.body === input.expectedBody;
-      const newText = pull.title === input.title && pull.body === input.body;
       if (
         pull.number !== input.number ||
         pull.state !== "open" ||
         !this.owned(pull, input.branch) ||
-        (head !== input.previous && head !== input.next) ||
-        (!oldText && !(input.afterPatch && newText))
+        (head !== input.previous && head !== input.next)
       )
         throw new Error("Proposal was edited during refresh; preserve the edit for review");
-      if (head === input.next && (input.afterPatch ? newText : oldText)) return;
+      if (confirmedProposal(pull, input, head)) return;
       if (attempt < 5) await new Promise((resolve) => setTimeout(resolve, 200 * 2 ** attempt));
     }
     throw new Error("Proposal write was not confirmed");
@@ -200,36 +224,25 @@ export class Remote {
     await this.request("pulls/" + input.number, "PATCH", { title: input.title, body: input.body });
     await confirm(true);
   }
-  async writeProposal(input: {
-    branch: string;
-    source: string;
-    previous: string | null;
-    number: number | null;
-    title: string;
-    files: ReadonlyMap<string, string | Uint8Array>;
-    body: string;
-    expectedBody?: unknown;
-    expectedTitle?: unknown;
-    recheck?: () => Promise<void>;
-  }) {
-    const { branch, source, previous, number, title, files, body } = input;
-    const assertFresh = async () => {
-      if (
-        (await this.ref("heads/main")) !== source ||
-        (await this.ref("heads/" + branch)) !== previous
-      )
-        throw new Error("Main or the proposal changed; retry from fresh refs");
-      const open = await this.openProposal(branch);
-      if (
-        (open?.number ?? null) !== number ||
-        (open &&
-          (open.head !== previous ||
-            open.body !== input.expectedBody ||
-            open.title !== input.expectedTitle))
-      )
-        throw new Error("Proposal ownership or head changed");
-    };
-    await assertFresh();
+  private async assertFresh(input: ProposalWrite) {
+    const { branch, source, previous, number } = input;
+    if (
+      (await this.ref("heads/main")) !== source ||
+      (await this.ref("heads/" + branch)) !== previous
+    )
+      throw new Error("Main or the proposal changed; retry from fresh refs");
+    const open = await this.openProposal(branch);
+    if (
+      (open?.number ?? null) !== number ||
+      (open &&
+        (open.head !== previous ||
+          open.body !== input.expectedBody ||
+          open.title !== input.expectedTitle))
+    )
+      throw new Error("Proposal ownership or head changed");
+  }
+  private async createProposalCommit(input: ProposalWrite) {
+    const { source, previous, title, files } = input;
     const base = object(await this.request("git/commits/" + source));
     const tree = [];
     for (const [path, bytes] of files) {
@@ -256,8 +269,49 @@ export class Remote {
         parents: previous && previous !== source ? [source, previous] : [source],
       }),
     );
-    const next = sha(commit.sha);
-    await assertFresh();
+    return sha(commit.sha);
+  }
+  private async updateExistingProposal(
+    input: ProposalWrite,
+    next: string,
+    number: number,
+    previous: string | null,
+  ) {
+    const { branch, source, title, body } = input;
+    if (!previous) throw new Error("Existing proposal has no previous head");
+    await this.confirmProposal({
+      ...input,
+      expectedTitle: input.expectedTitle,
+      expectedBody: input.expectedBody,
+      number,
+      previous,
+      next,
+      afterPatch: false,
+    });
+    await this.updateProposalText({
+      branch,
+      source,
+      head: next,
+      number,
+      expectedTitle: input.expectedTitle,
+      expectedBody: input.expectedBody,
+      title,
+      body,
+      ...(input.recheck ? { recheck: input.recheck } : {}),
+    });
+  }
+  private async createProposalPull(input: ProposalWrite, next: string) {
+    const { branch, title, body } = input;
+    await this.request("pulls", "POST", { head: branch, base: "main", title, body });
+    const saved = await this.openProposal(branch);
+    if (!saved || saved.head !== next || saved.title !== title || saved.body !== body)
+      throw new Error("Proposal write was not confirmed");
+  }
+  async writeProposal(input: ProposalWrite) {
+    const { branch, previous, number } = input;
+    await this.assertFresh(input);
+    const next = await this.createProposalCommit(input);
+    await this.assertFresh(input);
     await input.recheck?.();
     if (previous)
       await this.request("git/refs/heads/" + branch, "PATCH", { sha: next, force: false });
@@ -265,38 +319,9 @@ export class Remote {
     if ((await this.ref("heads/" + branch)) !== next)
       throw new Error("Proposal head changed during update");
     if (number) {
-      if (!previous) throw new Error("Existing proposal has no previous head");
-      await this.confirmProposal({
-        ...input,
-        expectedTitle: input.expectedTitle,
-        expectedBody: input.expectedBody,
-        number,
-        previous,
-        next,
-        afterPatch: false,
-      });
-      await this.updateProposalText({
-        branch,
-        source,
-        head: next,
-        number,
-        expectedTitle: input.expectedTitle,
-        expectedBody: input.expectedBody,
-        title,
-        body,
-        ...(input.recheck ? { recheck: input.recheck } : {}),
-      });
+      await this.updateExistingProposal(input, next, number, previous);
       return;
     }
-    await this.request("pulls", "POST", { head: branch, base: "main", title, body });
-    const saved = await this.openProposal(branch);
-    if (
-      !saved ||
-      saved.head !== next ||
-      saved.title !== title ||
-      saved.body !== body ||
-      (number && saved.number !== number)
-    )
-      throw new Error("Proposal write was not confirmed");
+    await this.createProposalPull(input, next);
   }
 }

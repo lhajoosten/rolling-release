@@ -358,6 +358,24 @@ export async function ensureProposalHead(
     return head;
   }
 }
+function validProposalText(
+  pull: Record<string, unknown>,
+  review: Awaited<ReturnType<typeof verifyHead>>,
+) {
+  return pull.title === title(review.version) && pull.body === review.markdown;
+}
+
+async function verifyLandingTree(root: string, landing: string, head: string, source: string) {
+  const parents = (await git(root, "show", "-s", "--format=%P", landing)).trim().split(" ");
+  return (
+    parents[0] === source &&
+    parents.length <= 2 &&
+    (parents.length !== 2 || parents[1] === head) &&
+    (await git(root, "rev-parse", landing + "^{tree}")) ===
+      (await git(root, "rev-parse", head + "^{tree}"))
+  );
+}
+
 export async function checkProposal(root: string, remote: Remote) {
   const event = object(JSON.parse(await readFile(process.env.GITHUB_EVENT_PATH ?? "", "utf8")));
   const number = object(event.pull_request).number;
@@ -371,8 +389,7 @@ export async function checkProposal(root: string, remote: Remote) {
   if (
     review.source !== (await remote.ref("heads/main")) ||
     head !== (await remote.ref("heads/" + branch)) ||
-    pull.title !== title(review.version) ||
-    pull.body !== review.markdown
+    !validProposalText(pull, review)
   )
     throw new Error("Proposal is stale or differs from reviewed files");
 }
@@ -401,13 +418,8 @@ export async function verifyBackfillLanding(
   )
     throw new Error("Unverified backfill commit");
   const source = sha((await git(root, "rev-parse", head + "^1")).trim());
-  const parents = (await git(root, "show", "-s", "--format=%P", landing)).trim().split(" ");
   if (
-    parents[0] !== source ||
-    parents.length > 2 ||
-    (parents.length === 2 && parents[1] !== head) ||
-    (await git(root, "rev-parse", landing + "^{tree}")) !==
-      (await git(root, "rev-parse", head + "^{tree}")) ||
+    !(await verifyLandingTree(root, landing, head, source)) ||
     (await git(root, "diff", "--name-only", "-z", source, head)) !== "CHANGELOG.md\0"
   )
     throw new Error("Backfill landing must contain only the reviewed CHANGELOG.md");
@@ -424,14 +436,9 @@ export async function verifyLanded(
   const head = await ensureProposalHead(root, remote, pull),
     landing = sha(pull.merge_commit_sha);
   const review = await verifyHead(root, remote, head, historical ? pull.body : undefined);
-  const parents = (await git(root, "show", "-s", "--format=%P", landing)).trim().split(" ");
   if (
     pull.title !== title(review.version) ||
-    parents[0] !== review.source ||
-    parents.length > 2 ||
-    (parents.length === 2 && parents[1] !== head) ||
-    (await git(root, "rev-parse", landing + "^{tree}")) !==
-      (await git(root, "rev-parse", head + "^{tree}"))
+    !(await verifyLandingTree(root, landing, head, review.source))
   )
     throw new Error("Release landing differs from the reviewed source, head or tree");
   const main = await remote.ref("heads/main");
@@ -457,58 +464,44 @@ async function eventPull(remote: Remote) {
     throw new Error("Expected a merged PR into main");
   return pull;
 }
-export async function propose(
+async function shouldPlanProposal(
   root: string,
   remote: Remote,
   preview: boolean,
-  afterPublish = false,
+  afterPublish: boolean,
 ) {
-  if (!preview) {
-    const pull = await eventPull(remote);
-    if (remote.owned(pull, branch)) {
-      const { review, landing } = await verifyLanded(root, remote, pull, true);
-      if (!afterPublish) return;
-      const tag = "v" + review.version;
-      if ((await remote.tag(tag)) !== landing) throw new Error("Release has not been promoted");
-      matchingRelease(await remote.request("releases/tags/" + tag), tag, review.markdown);
-    } else if (afterPublish)
-      throw new Error("A post-publication refresh needs its merged release PR");
+  if (preview) return true;
+  const pull = await eventPull(remote);
+  if (!remote.owned(pull, branch)) {
+    if (afterPublish) throw new Error("A post-publication refresh needs its merged release PR");
+    return true;
   }
-  const source = sha((await git(root, "rev-parse", "HEAD")).trim());
-  if ((await remote.ref("heads/main")) !== source)
-    throw new Error("Main advanced before planning; retry");
-  const config = await readReleaseConfig(root, source);
-  const { baseline, previousVersion } = await boundary(
-    root,
-    source,
-    process.env.ROLLING_RELEASE_START_SHA || config.startSha,
-  );
-  if (previousVersion && (await remote.tag("v" + previousVersion)) !== baseline)
-    throw new Error("Baseline tag changed");
-  const changes = await readChanges(root, remote.repository, baseline, source);
-  const plan = planRelease({ repository: remote.repository, previousVersion, changes });
-  const pr = await remote.openProposal(branch);
-  const head = await remote.ref("heads/" + branch);
-  if (pr && pr.head !== head) throw new Error("Release proposal head changed");
-  if (!pr) {
-    const closed = await remote.lastClosed(branch);
-    if (head && (!closed || object(closed.head).sha !== head))
-      throw new Error("Orphaned release proposal branch");
-    if (closed) {
-      const { review, landing } = await verifyLanded(root, remote, closed, true);
-      const tag = "v" + review.version;
-      if ((await remote.tag(tag)) !== landing)
-        throw new Error("Previous release still awaits promotion");
-      const release = await remote.optional("releases/tags/" + tag);
-      if (release === null) throw new Error("Previous release still awaits publication");
-      matchingRelease(release, tag, review.markdown);
-    }
-  }
-  if (plan.kind === "pending") {
-    if (pr) throw new Error("Pending changes cannot authorize the existing release proposal");
-    console.log(JSON.stringify({ kind: "pending", changes }));
-    return;
-  }
+  const { review, landing } = await verifyLanded(root, remote, pull, true);
+  if (!afterPublish) return false;
+  const tag = "v" + review.version;
+  if ((await remote.tag(tag)) !== landing) throw new Error("Release has not been promoted");
+  matchingRelease(await remote.request("releases/tags/" + tag), tag, review.markdown);
+  return true;
+}
+
+async function verifyPreviousProposal(root: string, remote: Remote, head: string | null) {
+  const closed = await remote.lastClosed(branch);
+  if (head && (!closed || object(closed.head).sha !== head))
+    throw new Error("Orphaned release proposal branch");
+  if (!closed) return;
+  const { review, landing } = await verifyLanded(root, remote, closed, true);
+  const tag = "v" + review.version;
+  if ((await remote.tag(tag)) !== landing)
+    throw new Error("Previous release still awaits promotion");
+  const release = await remote.optional("releases/tags/" + tag);
+  if (release === null) throw new Error("Previous release still awaits publication");
+  matchingRelease(release, tag, review.markdown);
+}
+
+function imagePublicationSetting(
+  remote: Remote,
+  config: Awaited<ReturnType<typeof readReleaseConfig>>,
+) {
   const imageSetting =
     process.env.ROLLING_RELEASE_IMAGE_ENABLED || String(config.publishImage ?? true);
   if (imageSetting !== "true" && imageSetting !== "false")
@@ -519,37 +512,82 @@ export async function propose(
       process.env.GITHUB_REPOSITORY_ID === "1449550207")
   )
     throw new Error("The provider must publish its release image");
-  let old = null;
-  if (pr) {
-    await ensureProposalHead(root, remote, pr.pull);
-    old = await verifyHead(root, remote, pr.head, await headNotes(root, pr.head));
-    if (pr.body !== old.markdown || pr.title !== title(old.version)) {
-      const parents = (await git(root, "show", "-s", "--format=%P", pr.head)).trim().split(" ");
-      if (parents.length !== 2)
-        throw new Error("Proposal text differs from its generated head; review before retrying");
-      const previous = await verifyHead(root, remote, sha(parents[1]), pr.body);
-      if (pr.title !== title(previous.version) || pr.body !== previous.markdown)
-        throw new Error("Proposal text differs from its generated head; review before retrying");
-      if (!preview) {
-        await remote.updateProposalText({
-          source,
-          branch,
-          head: pr.head,
-          number: pr.number,
-          expectedTitle: pr.title,
-          expectedBody: pr.body,
-          title: title(old.version),
-          body: old.markdown,
-          recheck: async () => {
-            if (previousVersion && (await remote.tag("v" + previousVersion)) !== baseline)
-              throw new Error("Baseline moved");
-          },
-        });
-        pr.title = title(old.version);
-        pr.body = old.markdown;
-      }
-    }
+  return imageSetting;
+}
+
+type ExistingProposal = NonNullable<Awaited<ReturnType<Remote["openProposal"]>>>;
+type ProposalContext = {
+  root: string;
+  remote: Remote;
+  preview: boolean;
+  source: string;
+  baseline: string;
+  previousVersion: string | null;
+};
+async function readExistingProposal(context: ProposalContext, pr: ExistingProposal) {
+  const { root, remote, preview, source, baseline, previousVersion } = context;
+  await ensureProposalHead(root, remote, pr.pull);
+  const old = await verifyHead(root, remote, pr.head, await headNotes(root, pr.head));
+  if (pr.body === old.markdown && pr.title === title(old.version)) return old;
+  const parents = (await git(root, "show", "-s", "--format=%P", pr.head)).trim().split(" ");
+  if (parents.length !== 2)
+    throw new Error("Proposal text differs from its generated head; review before retrying");
+  const previous = await verifyHead(root, remote, sha(parents[1]), pr.body);
+  if (pr.title !== title(previous.version) || pr.body !== previous.markdown)
+    throw new Error("Proposal text differs from its generated head; review before retrying");
+  if (!preview) {
+    await remote.updateProposalText({
+      source,
+      branch,
+      head: pr.head,
+      number: pr.number,
+      expectedTitle: pr.title,
+      expectedBody: pr.body,
+      title: title(old.version),
+      body: old.markdown,
+      recheck: async () => {
+        if (previousVersion && (await remote.tag("v" + previousVersion)) !== baseline)
+          throw new Error("Baseline moved");
+      },
+    });
+    pr.title = title(old.version);
+    pr.body = old.markdown;
   }
+  return old;
+}
+
+async function openCurrentProposal(root: string, remote: Remote) {
+  const pr = await remote.openProposal(branch);
+  const head = await remote.ref("heads/" + branch);
+  if (pr && pr.head !== head) throw new Error("Release proposal head changed");
+  if (!pr) await verifyPreviousProposal(root, remote, head);
+  return { pr, head };
+}
+
+function shouldWriteProposal(
+  preview: boolean,
+  old: Awaited<ReturnType<typeof verifyHead>> | null,
+  record: ReturnType<typeof createReview>,
+  pr: ExistingProposal | null,
+  plan: ReleasePlan,
+) {
+  return (
+    !preview &&
+    !(JSON.stringify(old) === JSON.stringify(record) && pr?.title === title(plan.version))
+  );
+}
+
+type ReleasePlan = Extract<ReturnType<typeof planRelease>, { kind: "release" }>;
+async function writePlannedProposal(
+  context: ProposalContext,
+  plan: ReleasePlan,
+  changes: readonly Change[],
+  imageSetting: string,
+  pr: ExistingProposal | null,
+  head: string | null,
+  old: Awaited<ReturnType<typeof verifyHead>> | null,
+) {
+  const { root, remote, preview, source, baseline, previousVersion } = context;
   const files = await generated(root, source, plan.version, previousVersion, plan.markdown);
   const record = createReview({
     ...(imageSetting === "false" ? { publishImage: false as const } : {}),
@@ -572,11 +610,7 @@ export async function propose(
       files: record.files,
     }),
   );
-  if (
-    preview ||
-    (JSON.stringify(old) === JSON.stringify(record) && pr?.title === title(plan.version))
-  )
-    return;
+  if (!shouldWriteProposal(preview, old, record, pr, plan)) return;
   if (previousVersion && (await remote.tag("v" + previousVersion)) !== baseline)
     throw new Error("Baseline moved before proposal");
   await remote.writeProposal({
@@ -595,6 +629,47 @@ export async function propose(
     },
   });
 }
+
+export async function propose(
+  root: string,
+  remote: Remote,
+  preview: boolean,
+  afterPublish = false,
+) {
+  if (!(await shouldPlanProposal(root, remote, preview, afterPublish))) return;
+  const source = sha((await git(root, "rev-parse", "HEAD")).trim());
+  if ((await remote.ref("heads/main")) !== source)
+    throw new Error("Main advanced before planning; retry");
+  const config = await readReleaseConfig(root, source);
+  const { baseline, previousVersion } = await boundary(
+    root,
+    source,
+    process.env.ROLLING_RELEASE_START_SHA || config.startSha,
+  );
+  if (previousVersion && (await remote.tag("v" + previousVersion)) !== baseline)
+    throw new Error("Baseline tag changed");
+  const changes = await readChanges(root, remote.repository, baseline, source);
+  const plan = planRelease({ repository: remote.repository, previousVersion, changes });
+  const { pr, head } = await openCurrentProposal(root, remote);
+  if (plan.kind === "pending") {
+    if (pr) throw new Error("Pending changes cannot authorize the existing release proposal");
+    console.log(JSON.stringify({ kind: "pending", changes }));
+    return;
+  }
+  const imageSetting = imagePublicationSetting(remote, config);
+  const old = pr
+    ? await readExistingProposal({ root, remote, preview, source, baseline, previousVersion }, pr)
+    : null;
+  await writePlannedProposal(
+    { root, remote, preview, source, baseline, previousVersion },
+    plan,
+    changes,
+    imageSetting,
+    pr,
+    head,
+    old,
+  );
+}
 function matchingRelease(raw: unknown, tag: string, markdown: string) {
   const data = object(raw);
   if (
@@ -607,40 +682,29 @@ function matchingRelease(raw: unknown, tag: string, markdown: string) {
   )
     throw new Error("Conflicting GitHub Release " + tag);
 }
-export async function finalize(root: string, remote: Remote, mode: "promote" | "publish") {
-  const pull = await eventPull(remote);
-  if (object(pull.head).ref !== branch) {
-    if (process.env.ROLLING_RELEASE_RETRY_PR)
-      throw new Error("Expected a merged release proposal from the configured App");
-    return;
-  }
-  const { review, landing } = await verifyLanded(root, remote, pull);
-  const tag = "v" + review.version;
-  const recheck = async () => {
-    const main = await remote.ref("heads/main");
-    if (!main || !(await ancestor(root, landing, main)))
-      throw new Error("Release landing left main");
-    if (
-      review.previousVersion &&
-      (await remote.tag("v" + review.previousVersion)) !== review.baseline
-    )
-      throw new Error("Release baseline tag changed");
-  };
+type FinalizeContext = {
+  root: string;
+  remote: Remote;
+  review: Awaited<ReturnType<typeof verifyLanded>>["review"];
+  landing: string;
+  tag: string;
+  recheck: () => Promise<void>;
+};
+async function promoteRelease(context: FinalizeContext, target: string | null) {
+  const { root, remote, review, landing, tag, recheck } = context;
+  if (target) return;
+  if (process.env.ROLLING_RELEASE_RETRY_PR)
+    throw new Error("Manual publication retry requires the existing release tag " + tag);
+  const again = await verifyLanded(root, remote, await eventPull(remote));
+  if (again.landing !== landing || again.review.source !== review.source)
+    throw new Error("Release changed before tagging");
   await recheck();
-  const target = await remote.tag(tag);
-  if (target && target !== landing) throw new Error("Conflicting tag " + tag);
-  if (mode === "promote") {
-    if (target) return;
-    if (process.env.ROLLING_RELEASE_RETRY_PR)
-      throw new Error("Manual publication retry requires the existing release tag " + tag);
-    const again = await verifyLanded(root, remote, await eventPull(remote));
-    if (again.landing !== landing || again.review.source !== review.source)
-      throw new Error("Release changed before tagging");
-    await recheck();
-    await remote.request("git/refs", "POST", { ref: "refs/tags/" + tag, sha: landing });
-    if ((await remote.tag(tag)) !== landing) throw new Error("Tag creation was not confirmed");
-    return;
-  }
+  await remote.request("git/refs", "POST", { ref: "refs/tags/" + tag, sha: landing });
+  if ((await remote.tag(tag)) !== landing) throw new Error("Tag creation was not confirmed");
+}
+
+async function publishRelease(context: FinalizeContext, target: string | null) {
+  const { root, remote, review, landing, tag, recheck } = context;
   if (target !== landing) throw new Error("Promotion has not created " + tag);
   const path = "releases/tags/" + tag;
   const existing = await remote.optional(path);
@@ -675,4 +739,31 @@ export async function finalize(root: string, remote: Remote, mode: "promote" | "
     review.markdown,
   );
   matchingRelease(await remote.request(path), tag, review.markdown);
+}
+
+export async function finalize(root: string, remote: Remote, mode: "promote" | "publish") {
+  const pull = await eventPull(remote);
+  if (object(pull.head).ref !== branch) {
+    if (process.env.ROLLING_RELEASE_RETRY_PR)
+      throw new Error("Expected a merged release proposal from the configured App");
+    return;
+  }
+  const { review, landing } = await verifyLanded(root, remote, pull);
+  const tag = "v" + review.version;
+  const recheck = async () => {
+    const main = await remote.ref("heads/main");
+    if (!main || !(await ancestor(root, landing, main)))
+      throw new Error("Release landing left main");
+    if (
+      review.previousVersion &&
+      (await remote.tag("v" + review.previousVersion)) !== review.baseline
+    )
+      throw new Error("Release baseline tag changed");
+  };
+  await recheck();
+  const target = await remote.tag(tag);
+  if (target && target !== landing) throw new Error("Conflicting tag " + tag);
+  const context = { root, remote, review, landing, tag, recheck };
+  if (mode === "promote") return promoteRelease(context, target);
+  await publishRelease(context, target);
 }

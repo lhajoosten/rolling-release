@@ -31,6 +31,52 @@ function versionParts(version: string): [bigint, bigint, bigint] {
   return [BigInt(match[1]), BigInt(match[2]), BigInt(match[3])];
 }
 
+function verifyChange(change: Change, numbers: Set<number>): void {
+  if (!Number.isSafeInteger(change.number) || change.number <= 0 || numbers.has(change.number))
+    throw new Error(`Invalid or duplicate PR number: ${change.number}`);
+  numbers.add(change.number);
+  if (change.author !== null && !authorPattern.test(change.author))
+    throw new Error(`Invalid author for PR #${change.number}.`);
+  if (
+    change.requiredAction !== null &&
+    (typeof change.requiredAction !== "string" || !change.requiredAction.trim())
+  )
+    throw new Error(`Invalid required action for PR #${change.number}.`);
+}
+
+function releaseImpact(type: string): Pick<ParsedChange, "section" | "bump"> {
+  switch (type) {
+    case "feat":
+      return { section: "features", bump: 2 };
+    case "fix":
+    case "perf":
+    case "revert":
+      return { section: "fixes", bump: 1 };
+    case "docs":
+      return { section: "documentation", bump: 0 };
+    default:
+      return { section: "maintenance", bump: 0 };
+  }
+}
+
+function summarizeChange(change: Change): ParsedChange {
+  const title =
+    /^(feat|fix|perf|revert|docs|build|chore|ci|refactor|style|test)(?:\([^()\r\n]+\))?(!)?: ([^\r\n]+)$/u.exec(
+      change.title,
+    );
+  if (!title?.[1] || !title[3]?.trim())
+    throw new Error(`Invalid conventional title for PR #${change.number}.`);
+  const { section, bump } = releaseImpact(title[1]);
+  const breaking = Boolean(title[2]);
+  return {
+    change,
+    description: title[3],
+    section,
+    breaking,
+    bump: breaking ? 3 : bump,
+  };
+}
+
 function parse(input: Input): ParsedChange[] {
   if (
     !repositoryPattern.test(input.repository) ||
@@ -41,39 +87,8 @@ function parse(input: Input): ParsedChange[] {
   const numbers = new Set<number>();
   return input.changes
     .map((change) => {
-      if (!Number.isSafeInteger(change.number) || change.number <= 0 || numbers.has(change.number))
-        throw new Error(`Invalid or duplicate PR number: ${change.number}`);
-      numbers.add(change.number);
-      if (change.author !== null && !authorPattern.test(change.author))
-        throw new Error(`Invalid author for PR #${change.number}.`);
-      if (
-        change.requiredAction !== null &&
-        (typeof change.requiredAction !== "string" || !change.requiredAction.trim())
-      )
-        throw new Error(`Invalid required action for PR #${change.number}.`);
-      const title =
-        /^(feat|fix|perf|revert|docs|build|chore|ci|refactor|style|test)(?:\([^()\r\n]+\))?(!)?: ([^\r\n]+)$/u.exec(
-          change.title,
-        );
-      if (!title?.[1] || !title[3]?.trim())
-        throw new Error(`Invalid conventional title for PR #${change.number}.`);
-      const type = title[1];
-      const section: Section =
-        type === "feat"
-          ? "features"
-          : ["fix", "perf", "revert"].includes(type)
-            ? "fixes"
-            : type === "docs"
-              ? "documentation"
-              : "maintenance";
-      const breaking = Boolean(title[2]);
-      return {
-        change,
-        description: title[3],
-        section,
-        breaking,
-        bump: breaking ? 3 : type === "feat" ? 2 : ["fix", "perf", "revert"].includes(type) ? 1 : 0,
-      };
+      verifyChange(change, numbers);
+      return summarizeChange(change);
     })
     .toSorted((a, b) => a.change.number - b.change.number);
 }

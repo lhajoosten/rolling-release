@@ -32,6 +32,35 @@ function isLinearSequence(
   return parent === head;
 }
 
+function matchesTerminalMerge(
+  terminal: AssociatedPullRequest["originalCommits"][number] | undefined,
+  head: string,
+  previous: string | undefined,
+  base: string,
+): boolean {
+  return (
+    terminal?.sha === head &&
+    terminal.parentShas.length === 2 &&
+    terminal.parentShas[0] === previous &&
+    terminal.parentShas[1] === base
+  );
+}
+
+function validSyncPrefix(
+  prefix: AssociatedPullRequest["originalCommits"],
+  fork: string | undefined,
+  priorHistory: Set<string>,
+  precedingBySha: ReadonlyMap<string, GitCommitEvidence>,
+): boolean {
+  return (
+    prefix.length > 0 &&
+    Boolean(fork) &&
+    precedingBySha.has(fork ?? "") &&
+    priorHistory.has(fork ?? "") &&
+    isLinearSequence(prefix, fork ?? "", prefix.at(-1)?.sha ?? "")
+  );
+}
+
 function hasTerminalBaseSync(
   pull: AssociatedPullRequest,
   preceding: AssociatedPullRequest,
@@ -45,15 +74,8 @@ function hasTerminalBaseSync(
   const fork = prefix[0]?.parentShas[0];
   const finalPrefixCommit = prefix.at(-1);
   return (
-    terminal?.sha === pull.headSha &&
-    terminal.parentShas.length === 2 &&
-    terminal.parentShas[0] === finalPrefixCommit?.sha &&
-    terminal.parentShas[1] === baseSha &&
-    prefix.length > 0 &&
-    Boolean(fork) &&
-    precedingBySha.has(fork ?? "") &&
-    priorHistory.has(fork ?? "") &&
-    isLinearSequence(prefix, fork ?? "", finalPrefixCommit?.sha ?? "") &&
+    matchesTerminalMerge(terminal, pull.headSha, finalPrefixCommit?.sha, baseSha) &&
+    validSyncPrefix(prefix, fork, priorHistory, precedingBySha) &&
     !pull.originalCommits.some((commit) => priorHistory.has(commit.sha))
   );
 }
@@ -89,39 +111,61 @@ export function isFirstParentLanding(
   return false;
 }
 
-export function validateSquashStackMember(
+function consecutiveLandings(
+  pull: AssociatedPullRequest,
+  preceding: AssociatedPullRequest,
+): boolean {
+  const [landing] = pull.landedCommits;
+  const [parent] = preceding.landedCommits;
+  return (
+    landing?.sha === pull.mergeCommitSha &&
+    parent?.sha === preceding.mergeCommitSha &&
+    landing.parentShas.length === 1 &&
+    parent.parentShas.length === 1 &&
+    landing.parentShas[0] === parent.sha
+  );
+}
+
+function validSquashLanding(
+  pull: AssociatedPullRequest,
+  preceding: AssociatedPullRequest,
+): boolean {
+  return (
+    !pull.stackBase &&
+    !preceding.stackBase &&
+    pull.landingKind === "linear" &&
+    preceding.landingKind === "linear" &&
+    pull.landedCommits.length === 1 &&
+    preceding.landedCommits.length === 1 &&
+    consecutiveLandings(pull, preceding)
+  );
+}
+
+function validSquashBranch(
   pull: AssociatedPullRequest,
   preceding: AssociatedPullRequest,
   releaseBranch: string,
+): boolean {
+  const evidence = pull.squashStack;
+  return Boolean(
+    evidence &&
+    pull.headRepositoryId === pull.baseRepositoryId &&
+    preceding.headRepositoryId === pull.baseRepositoryId &&
+    preceding.baseRepositoryId === pull.baseRepositoryId &&
+    evidence.base.ref === preceding.headRef &&
+    evidence.base.ref !== releaseBranch &&
+    evidence.base.sha === preceding.headSha &&
+    pull.headRef !== evidence.base.ref &&
+    pull.headRef !== releaseBranch,
+  );
+}
+
+function validateOriginalSequence(
+  pull: AssociatedPullRequest,
+  preceding: AssociatedPullRequest,
+  evidence: NonNullable<AssociatedPullRequest["squashStack"]>,
   fail: (message: string) => never,
 ): void {
-  const evidence = pull.squashStack;
-  const [landing] = pull.landedCommits;
-  const [parent] = preceding.landedCommits;
-  if (
-    !evidence ||
-    pull.stackBase ||
-    preceding.stackBase ||
-    pull.landingKind !== "linear" ||
-    preceding.landingKind !== "linear" ||
-    pull.landedCommits.length !== 1 ||
-    preceding.landedCommits.length !== 1 ||
-    landing?.sha !== pull.mergeCommitSha ||
-    parent?.sha !== preceding.mergeCommitSha ||
-    landing.parentShas.length !== 1 ||
-    parent.parentShas.length !== 1 ||
-    landing.parentShas[0] !== parent.sha ||
-    pull.headRepositoryId !== pull.baseRepositoryId ||
-    preceding.headRepositoryId !== pull.baseRepositoryId ||
-    preceding.baseRepositoryId !== pull.baseRepositoryId ||
-    evidence.base.ref !== preceding.headRef ||
-    evidence.base.ref === releaseBranch ||
-    evidence.base.sha !== preceding.headSha ||
-    pull.headRef === evidence.base.ref ||
-    pull.headRef === releaseBranch
-  )
-    return fail("requires consecutive same-repository landings and a matching previous PR head");
-
   const originalIds = new Set(pull.originalCommits.map((commit) => commit.sha));
   if (originalIds.size !== pull.originalCommits.length)
     return fail("the original PR commit list contains duplicate commits");
@@ -135,7 +179,14 @@ export function validateSquashStackMember(
     return fail(
       "the original PR commits must be a complete linear sequence or end in an exact stack-base sync merge",
     );
+}
 
+function validateSquashTrees(
+  evidence: NonNullable<AssociatedPullRequest["squashStack"]>,
+  preceding: AssociatedPullRequest,
+  landing: GitCommitEvidence,
+  fail: (message: string) => never,
+): void {
   const trees = [
     evidence.originalBaseTree,
     evidence.originalHeadTree,
@@ -152,19 +203,32 @@ export function validateSquashStackMember(
     return fail("the original base and head trees must match the consecutive landed trees");
 }
 
-// The same graph rules assign live ownership and verify the assignment on replay.
-export function stackedLandingOwners(
-  landing: GitCommitEvidence,
+export function validateSquashStackMember(
+  pull: AssociatedPullRequest,
+  preceding: AssociatedPullRequest,
   releaseBranch: string,
-  pulls: readonly StackPull[],
-  footprint: ReadonlyMap<string, GitCommitEvidence>,
   fail: (message: string) => never,
-): ReadonlyMap<string, number> {
-  const [firstParent, finalHead] = landing.parentShas;
-  const root = pulls.find((pull) => pull.stackBase.ref === releaseBranch);
-  if (landing.parentShas.length !== 2 || !firstParent || !finalHead || !root || pulls.length < 2)
-    return fail("requires a release-branch PR and a two-parent landing with a complete stack");
+): void {
+  const evidence = pull.squashStack;
+  const [landing] = pull.landedCommits;
+  if (
+    !evidence ||
+    !landing ||
+    !validSquashLanding(pull, preceding) ||
+    !validSquashBranch(pull, preceding, releaseBranch)
+  )
+    return fail("requires consecutive same-repository landings and a matching previous PR head");
 
+  validateOriginalSequence(pull, preceding, evidence, fail);
+  validateSquashTrees(evidence, preceding, landing, fail);
+}
+
+function indexStackPulls(
+  pulls: readonly StackPull[],
+  root: StackPull,
+  releaseBranch: string,
+  fail: (message: string) => never,
+): Map<string, StackPull> {
   const byBase = new Map<string, StackPull>();
   const headRefs = new Set<string>();
   for (const pull of pulls) {
@@ -181,48 +245,89 @@ export function stackedLandingOwners(
     headRefs.add(pull.headRef);
   }
 
+  return byBase;
+}
+
+function assignPullCommits(
+  pull: StackPull,
+  root: StackPull,
+  base: StackBase,
+  footprint: ReadonlyMap<string, GitCommitEvidence>,
+  owners: Map<string, number>,
+  fail: (message: string) => never,
+): void {
+  const headHistory = ancestors(pull.headSha, footprint);
+  const baseHistory = ancestors(base.sha, footprint);
+  if (pull !== root && !headHistory.has(base.sha))
+    return fail(`PR #${pull.number} head does not descend from its stack base`);
+
+  const introduced = new Set(
+    [...headHistory].filter((sha) => footprint.has(sha) && !baseHistory.has(sha)),
+  );
+  for (const original of pull.originalCommits) {
+    const local = footprint.get(original.sha);
+    if (owners.has(original.sha))
+      return fail(`PR #${pull.number} makes a competing claim for commit ${original.sha}`);
+    if (!local || !introduced.delete(original.sha))
+      return fail(`PR #${pull.number} claims commit ${original.sha} outside its Git footprint`);
+    if (
+      original.message.trimEnd() !== local.message.trimEnd() ||
+      JSON.stringify(original.parentShas) !== JSON.stringify(local.parentShas)
+    )
+      return fail(
+        `PR #${pull.number} has contradictory GitHub evidence for commit ${original.sha}`,
+      );
+    owners.set(original.sha, pull.number);
+  }
+  if (introduced.size > 0)
+    return fail(
+      `PR #${pull.number} commit list omits Git footprint commit ${introduced.values().next().value}`,
+    );
+}
+
+function nextStackMember(
+  byBase: ReadonlyMap<string, StackPull>,
+  base: StackBase,
+  visited: ReadonlySet<number>,
+  landing: GitCommitEvidence,
+  footprint: ReadonlyMap<string, GitCommitEvidence>,
+  fail: (message: string) => never,
+): StackPull {
+  const pull = byBase.get(base.ref);
+  if (!pull || visited.has(pull.number))
+    return fail("branches do not form a single chain to the landing head");
+  if (
+    pull.stackBase.sha !== base.sha ||
+    !footprint.has(pull.headSha) ||
+    pull.headSha === landing.sha
+  )
+    return fail(`PR #${pull.number} base/head does not match the landing history`);
+  return pull;
+}
+
+// The same graph rules assign live ownership and verify the assignment on replay.
+export function stackedLandingOwners(
+  landing: GitCommitEvidence,
+  releaseBranch: string,
+  pulls: readonly StackPull[],
+  footprint: ReadonlyMap<string, GitCommitEvidence>,
+  fail: (message: string) => never,
+): ReadonlyMap<string, number> {
+  const [firstParent, finalHead] = landing.parentShas;
+  const root = pulls.find((pull) => pull.stackBase.ref === releaseBranch);
+  if (landing.parentShas.length !== 2 || !firstParent || !finalHead || !root || pulls.length < 2)
+    return fail("requires a release-branch PR and a two-parent landing with a complete stack");
+
+  const byBase = indexStackPulls(pulls, root, releaseBranch, fail);
+
   const owners = new Map([[landing.sha, root.number]]);
   let base = { ref: releaseBranch, sha: firstParent };
   const visited = new Set<number>();
   while (base.sha !== finalHead) {
-    const pull = byBase.get(base.ref);
-    if (!pull || visited.has(pull.number))
-      return fail("branches do not form a single chain to the landing head");
-    if (
-      pull.stackBase.sha !== base.sha ||
-      !footprint.has(pull.headSha) ||
-      pull.headSha === landing.sha
-    )
-      return fail(`PR #${pull.number} base/head does not match the landing history`);
+    const pull = nextStackMember(byBase, base, visited, landing, footprint, fail);
     visited.add(pull.number);
 
-    const headHistory = ancestors(pull.headSha, footprint);
-    const baseHistory = ancestors(base.sha, footprint);
-    if (pull !== root && !headHistory.has(base.sha))
-      return fail(`PR #${pull.number} head does not descend from its stack base`);
-
-    const introduced = new Set(
-      [...headHistory].filter((sha) => footprint.has(sha) && !baseHistory.has(sha)),
-    );
-    for (const original of pull.originalCommits) {
-      const local = footprint.get(original.sha);
-      if (owners.has(original.sha))
-        return fail(`PR #${pull.number} makes a competing claim for commit ${original.sha}`);
-      if (!local || !introduced.delete(original.sha))
-        return fail(`PR #${pull.number} claims commit ${original.sha} outside its Git footprint`);
-      if (
-        original.message.trimEnd() !== local.message.trimEnd() ||
-        JSON.stringify(original.parentShas) !== JSON.stringify(local.parentShas)
-      )
-        return fail(
-          `PR #${pull.number} has contradictory GitHub evidence for commit ${original.sha}`,
-        );
-      owners.set(original.sha, pull.number);
-    }
-    if (introduced.size > 0)
-      return fail(
-        `PR #${pull.number} commit list omits Git footprint commit ${introduced.values().next().value}`,
-      );
+    assignPullCommits(pull, root, base, footprint, owners, fail);
     base = { ref: pull.headRef, sha: pull.headSha };
   }
   if (visited.size !== pulls.length) return fail("contains a PR outside the verified branch chain");

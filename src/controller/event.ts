@@ -12,6 +12,10 @@ export function releaseEventNumber(event: Record<string, unknown>): number {
     if (!Number.isSafeInteger(number)) throw new Error("Invalid retry PR number");
     return number;
   }
+  return closedPullNumber(event);
+}
+
+function closedPullNumber(event: Record<string, unknown>): number {
   const pull = event.pull_request;
   if (event.action !== "closed" || typeof pull !== "object" || pull === null || Array.isArray(pull))
     throw new Error("Expected a closed pull request event");
