@@ -1,7 +1,9 @@
 {
   "mode": "report-only",
+  "allow_empty": false,
   "limits": { "rust": 12, "typescript": 10, "tsx": 12, "python": 12 },
-  "duplication": {},
+  "duplication": { "minimum_tokens": 50 },
+  "architecture": null,
   "include": ["src/**"],
   "exclude": ["**/node_modules/**", "**/.worktrees/**", "**/.pnpm-store/**"]
 }

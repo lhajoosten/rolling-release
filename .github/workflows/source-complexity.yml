@@ -16,4 +16,4 @@ permissions:
 
 jobs:
   complexity:
-    uses: lhajoosten/lint-gate/.github/workflows/source-complexity.yml@fa03ec8de8533d5375be7481a8ce2ddeb25c72c4
+    uses: lhajoosten/lint-gate/.github/workflows/source-complexity.yml@c256846c48e2afee65cbd5478041bb8b6ab7e0bd # v0.5.0
