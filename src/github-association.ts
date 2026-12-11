@@ -926,67 +926,88 @@ export async function collectMergedPullRequests(
       );
   }
 
+  function verifyOriginal(number: number, original: PullRequestCommitEvidence) {
+    const git = commits.get(original.sha);
+    if (
+      !git ||
+      git.message.trimEnd() !== original.message.trimEnd() ||
+      JSON.stringify(git.parentShas) !== JSON.stringify(original.parentShas)
+    )
+      incomplete(`PR #${number} has contradictory original evidence for commit ${original.sha}.`);
+  }
+
   async function verifyOverlappingMerges() {
     if (!overlappingMerges.size) return;
     const history = await firstParentHistory();
-    // Positions run from newest to oldest along the release branch.
-    const positions = new Map(history.map(({ sha }, index) => [sha, index]));
     if (history.at(-1)?.parentShas[0] !== verified.baseline.commitSha)
       incomplete("Overlapping merge verification requires a first-parent release boundary.");
-    positions.set(verified.baseline.commitSha, history.length);
 
-    for (const pull of result) {
-      if (!overlappingMerges.has(pull.number)) continue;
+    const branch = [...history.map(({ sha }) => sha), verified.baseline.commitSha];
+    const releasePullsByNumber = new Map(
+      result.filter(({ number }) => pulls.has(number)).map((pull) => [pull.number, pull]),
+    );
+
+    function originalRange(pull: AssociatedPullRequest) {
       const base = releasePullBases.get(pull.number);
-      const basePosition = base && positions.get(base.sha);
-      const landingPosition = positions.get(pull.mergeCommitSha);
-      if (
-        !base ||
-        basePosition === undefined ||
-        landingPosition === undefined ||
-        basePosition <= landingPosition
-      )
+      const landingIndex = branch.indexOf(pull.mergeCommitSha);
+      const baseIndex = base ? branch.indexOf(base.sha) : -1;
+      if (!base || landingIndex < 0 || baseIndex <= landingIndex)
         incomplete(`PR #${pull.number} lacks an earlier base on the release branch.`);
 
       // GitHub may retain the original base even after a dependency lands on main.
-      // Reconstruct base..head, including any commits already on the merge's first parent.
+      // Reconstruct base..head and the intervening landings on the first-parent chain.
       const excluded = ancestors(base.sha, commits);
       const expected = new Set(
         [...ancestors(pull.headSha, commits)].filter(
           (sha) => inRange.has(sha) && !excluded.has(sha),
         ),
       );
+      const earlier = new Set(branch.slice(landingIndex + 1, baseIndex));
+      return { expected, earlier };
+    }
+
+    function verifyEarlierOwner(
+      pull: AssociatedPullRequest,
+      sha: string,
+      earlier: ReadonlySet<string>,
+    ) {
+      const owner = owners.get(sha);
+      if (owner === pull.number) return;
+      const prior = owner === undefined ? undefined : releasePullsByNumber.get(owner);
+      if (
+        !prior ||
+        prior.baseRepositoryId !== pull.baseRepositoryId ||
+        associations.get(sha)?.[0] !== prior.number ||
+        !earlier.has(prior.mergeCommitSha)
+      )
+        incomplete(`PR #${pull.number} lacks an earlier verified landing for commit ${sha}.`);
+
+      // Rewritten landings may have different original IDs. Any matching record
+      // must independently agree with the same local Git object.
+      const shared = prior.originalCommits.find((commit) => commit.sha === sha);
+      if (shared) verifyOriginal(prior.number, shared);
+    }
+
+    function verifyMerge(pull: AssociatedPullRequest) {
+      const { expected, earlier } = originalRange(pull);
       for (const original of pull.originalCommits) {
         const { sha } = original;
-        const git = commits.get(sha);
-        if (
-          !expected.delete(sha) ||
-          !git ||
-          git.message.trimEnd() !== original.message.trimEnd() ||
-          JSON.stringify(git.parentShas) !== JSON.stringify(original.parentShas)
-        )
-          incomplete(`PR #${pull.number} has contradictory original evidence for commit ${sha}.`);
-        const owner = owners.get(sha);
-        if (owner === pull.number) continue;
-        const prior = owner === undefined ? undefined : pulls.get(owner);
-        const position = prior && positions.get(prior.mergeCommitSha);
-        if (
-          !prior ||
-          prior.baseRepositoryId !== pull.baseRepositoryId ||
-          associations.get(sha)?.[0] !== prior.number ||
-          position === undefined ||
-          position <= landingPosition ||
-          position >= basePosition
-        )
-          incomplete(`PR #${pull.number} lacks an earlier verified landing for commit ${sha}.`);
+        if (!expected.delete(sha))
+          incomplete(`PR #${pull.number} claims commit ${sha} outside its original history.`);
+        verifyOriginal(pull.number, original);
+        verifyEarlierOwner(pull, sha, earlier);
       }
       if (expected.size)
         incomplete(`PR #${pull.number} omits original commit ${expected.values().next().value}.`);
     }
+
+    for (const pull of result) {
+      if (overlappingMerges.has(pull.number)) verifyMerge(pull);
+    }
   }
   await verifyOverlappingMerges();
 
-  async function verifyCapturedMetadata() {
+  async function verifyStackMetadata() {
     for (const member of result) {
       const {
         stackBase,
@@ -1010,7 +1031,10 @@ export async function collectMergedPullRequests(
           `PR #${pull.number} stack landing ${pull.mergeCommitSha}: stack metadata changed during collection.`,
         );
     }
+  }
+  await verifyStackMetadata();
 
+  async function verifyReleaseMetadata() {
     for (const pull of pulls.values()) {
       if (result.some((member) => member.number === pull.number && member.stackBase)) continue;
       const value = (await get(`/pulls/${pull.number}`)).data;
@@ -1027,7 +1051,7 @@ export async function collectMergedPullRequests(
         );
     }
   }
-  await verifyCapturedMetadata();
+  await verifyReleaseMetadata();
 
   return {
     repository: request.repository,

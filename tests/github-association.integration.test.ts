@@ -709,6 +709,57 @@ void test("rejects unrelated, incomplete or contradictory original history despi
   }
 });
 
+void test("rejects contradictory parents or messages from the earlier owner of an overlap", async (context) => {
+  const f = await overlappingMerges(context);
+  const [first, shared] = f.evidence;
+  assert.ok(first && shared);
+  for (const contradictory of [
+    { ...shared, parents: [{ sha: f.side }] },
+    { ...shared, commit: { message: "other change" } },
+  ]) {
+    f.api.originals.set(20, [first, contradictory]);
+    for (const membershipOnly of [false, true]) {
+      await assert.rejects(
+        collectMergedPullRequests({ ...f.request, membershipOnly }, f.api.read),
+        {
+          code: "incomplete-evidence",
+          message: `PR #20 has contradictory original evidence for commit ${f.shared}.`,
+        },
+      );
+    }
+  }
+});
+
+void test("accepts a verified earlier squash without a matching original ID", async (context) => {
+  const { directory, base, source, request, api } = await linear(context);
+  const landed = await original(directory, source);
+  const rewritten = { ...landed, sha: "a".repeat(40) };
+  const prior = pullFixture(1, source, rewritten.sha);
+  api.pulls.set(1, prior);
+  api.originals.set(1, [rewritten]);
+  api.links.set(source, [prior]);
+
+  await git(directory, ["switch", "-c", "dependent"]);
+  const tip = await createCommit(directory, "fix: revise exports");
+  await git(directory, ["switch", "main"]);
+  await git(directory, ["merge", "--no-ff", "dependent", "-m", "Merge dependent PR"]);
+  const merge = await git(directory, ["rev-parse", "HEAD"]);
+  const current = pullFixture(2, merge, tip, 2, {
+    base: { ref: "main", sha: base, repo: { id: 1, full_name: "example/project" } },
+  });
+  api.pulls.set(2, current);
+  api.originals.set(2, [landed, await original(directory, tip)]);
+  api.links.set(tip, [current]);
+  api.links.set(merge, [current]);
+
+  const range = await inspectPendingRelease(directory, request.range.baseline, merge);
+  const result = await collectMergedPullRequests({ ...request, range }, api.read);
+  assert.deepEqual(
+    result.pullRequests.map((pull) => pull.landedCommits.map(({ sha }) => sha)),
+    [[source], [tip, merge].toSorted()],
+  );
+});
+
 void test("requires unique earlier ownership within the same release range", async (context) => {
   const f = await overlappingMerges(context);
   f.api.pulls.set(5, {
