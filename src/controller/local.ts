@@ -61,3 +61,8 @@ export async function blob(root: string, commit: string, path: string): Promise<
     throw new Error("Expected regular file at " + path);
   return git(root, "show", commit + ":" + path);
 }
+
+export async function changedPaths(root: string, before: string, after: string) {
+  const paths = await git(root, "diff", "--no-renames", "--name-only", "-z", before, after);
+  return paths.split("\0").filter(Boolean);
+}

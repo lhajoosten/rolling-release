@@ -6,15 +6,16 @@ import { runBackfill } from "./controller/backfill.ts";
 import { propose, finalize, checkProposal } from "./controller/cycle.ts";
 import { Remote, repoName, object } from "./controller/remote.ts";
 
+async function printVersion() {
+  const path = findPackageJSON(".", import.meta.url);
+  if (!path) throw new Error("Package metadata missing");
+  const version = object(JSON.parse(await readFile(path, "utf8"))).version;
+  if (typeof version !== "string") throw new Error("Package version missing");
+  console.log(version);
+}
+
 export async function run(command: string | undefined) {
-  if (command === "--version") {
-    const path = findPackageJSON(".", import.meta.url);
-    if (!path) throw new Error("Package metadata missing");
-    const version = object(JSON.parse(await readFile(path, "utf8"))).version;
-    if (typeof version !== "string") throw new Error("Package version missing");
-    console.log(version);
-    return;
-  }
+  if (command === "--version") return printVersion();
   if (command === "--help" || !command) {
     console.log("release-log preview | propose | promote | publish | backfill");
     return;
@@ -30,12 +31,24 @@ export async function run(command: string | undefined) {
     process.env.GITHUB_TOKEN ?? "",
     process.env.ROLLING_RELEASE_BOT ?? "",
   );
-  if (command === "preview" || command === "propose")
-    await propose(root, remote, command === "preview");
-  else if (command === "refresh") await propose(root, remote, false, true);
-  else if (command === "check-proposal") await checkProposal(root, remote);
-  else if (command === "promote" || command === "publish") await finalize(root, remote, command);
-  else throw new Error("Unknown release-log command: " + command);
+  await runReleaseCommand(command, root, remote);
+}
+
+async function runReleaseCommand(command: string, root: string, remote: Remote) {
+  switch (command) {
+    case "preview":
+    case "propose":
+      return propose(root, remote, command === "preview");
+    case "refresh":
+      return propose(root, remote, false, true);
+    case "check-proposal":
+      return checkProposal(root, remote);
+    case "promote":
+    case "publish":
+      return finalize(root, remote, command);
+    default:
+      throw new Error("Unknown release-log command: " + command);
+  }
 }
 if (import.meta.main)
   run(process.argv[2]).catch((error: unknown) => {

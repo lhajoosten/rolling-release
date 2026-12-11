@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { ancestor, blob, git } from "./local.ts";
+import { ancestor, blob, changedPaths, git } from "./local.ts";
 import { ensureProposalHead } from "./cycle.ts";
 import { object, sha, type Remote } from "./remote.ts";
 
@@ -112,9 +112,7 @@ export async function verifyHistoricalRelease(
   }
   if (!expected.has("CHANGELOG.md") || !expected.has(".release-log/inputs.json"))
     throw new Error("Historical proposal omits generated evidence.");
-  const changed = (await git(root, "diff", "--no-renames", "--name-only", "-z", source, head))
-    .split("\0")
-    .filter(Boolean);
+  const changed = await changedPaths(root, source, head);
   if (changed.length !== expected.size || changed.some((path) => !expected.has(path)))
     throw new Error("Historical proposal includes unexpected changes.");
   for (const [path, digest] of expected) {
