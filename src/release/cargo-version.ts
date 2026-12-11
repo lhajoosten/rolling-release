@@ -2,6 +2,7 @@ import { posix } from "node:path";
 import { getStaticTOMLValue, parseTOML, traverseNodes } from "toml-eslint-parser";
 import { VersionFilesError, expectedVersion, keyPath, record } from "./version-adapters.ts";
 import type { VersionPlan } from "./version-adapters.ts";
+import type { AST as TomlAST } from "toml-eslint-parser";
 
 import { isCargoManifest, maxCargoMembers } from "./version-paths.ts";
 import type { CargoPath } from "./version-paths.ts";
@@ -67,7 +68,7 @@ function tomlQuote(raw: string): string | undefined {
 }
 
 function collectReplacements(
-  node: import("toml-eslint-parser").AST.TOMLKeyValue,
+  node: TomlAST.TOMLKeyValue,
   source: string,
   replacement: (path: readonly (string | number)[], value: string) => string | undefined,
   changes: Replacement[],

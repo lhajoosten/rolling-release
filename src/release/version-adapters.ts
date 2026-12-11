@@ -34,6 +34,37 @@ export function expectedVersion(
     );
 }
 
+function isPropertyToken(
+  depth: number,
+  value: string,
+  next: string | undefined,
+  key: string,
+): boolean {
+  return depth === 1 && value.startsWith('"') && next === ":" && JSON.parse(value) === key;
+}
+
+function jsonDepth(depth: number, token: string): number {
+  if (token === "{" || token === "[") return depth + 1;
+  if (token === "}" || token === "]") return depth - 1;
+  return depth;
+}
+
+type JsonRange = { start: number; end: number };
+
+function finishProperty(
+  found: JsonRange | null,
+  last: RegExpExecArray | undefined,
+  start: number,
+  label: string,
+  key: string,
+): JsonRange {
+  if (found || !last)
+    throw new VersionFilesError(
+      `${label} must have exactly one ${key || "root package"} property.`,
+    );
+  return { start, end: last.index + last[0].length };
+}
+
 export function jsonPropertyRange(
   source: string,
   key: string,
@@ -50,24 +81,13 @@ export function jsonPropertyRange(
   for (const [index, token] of tokens.entries()) {
     const value = token[0];
     if (depth === 1 && start !== undefined && (value === "," || value === "}")) {
-      const last = tokens[index - 1];
-      if (found || !last)
-        throw new VersionFilesError(
-          `${label} must have exactly one ${key || "root package"} property.`,
-        );
-      found = { start, end: last.index + last[0].length };
+      found = finishProperty(found, tokens[index - 1], start, label, key);
       start = undefined;
     }
-    if (value === "{" || value === "[") depth++;
-    else if (value === "}" || value === "]") depth--;
-    else if (
-      depth === 1 &&
-      value.startsWith('"') &&
-      tokens[index + 1]?.[0] === ":" &&
-      JSON.parse(value) === key
-    ) {
+    const nextDepth = jsonDepth(depth, value);
+    if (nextDepth === depth && isPropertyToken(depth, value, tokens[index + 1]?.[0], key))
       start = tokens[index + 2]?.index;
-    }
+    depth = nextDepth;
   }
   return found;
 }
@@ -107,6 +127,51 @@ export function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function pythonVersionChange(node: AST.TOMLKeyValue, source: string, plan: VersionPlan) {
+  if (node.value.type !== "TOMLValue" || node.value.kind !== "string")
+    throw new VersionFilesError("Python versions must be static string literals.");
+  const [start, end] = node.value.range;
+  const raw = source.slice(start, end);
+  const quote = raw.startsWith('"""') ? '"""' : raw.startsWith("'''") ? "'''" : raw[0];
+  if (!quote) throw new VersionFilesError("Missing TOML version string delimiter.");
+  return { start, end, replacement: `${quote}${plan.nextVersion}${quote}` };
+}
+
+export function lockPackages(lock: Record<string, unknown>, error: string): unknown[] {
+  if (!Array.isArray(lock.package)) throw new Error(error);
+  return lock.package;
+}
+
+export type TextEdit = { start: number; end: number; replacement: string };
+
+export function applyTextEdits(source: string, edits: TextEdit[]): string {
+  let result = source;
+  for (const edit of edits.toSorted((a, b) => b.start - a.start))
+    result = result.slice(0, edit.start) + edit.replacement + result.slice(edit.end);
+  return result;
+}
+
+export function lockPackageVersion(
+  ast: ReturnType<typeof parseTOML>,
+  index: number,
+  tableError: string,
+  versionError: string,
+) {
+  const table = ast.body[0].body.find(
+    (node) =>
+      node.type === "TOMLTable" &&
+      node.kind === "array" &&
+      node.resolvedKey[0] === "package" &&
+      node.resolvedKey[1] === index,
+  );
+  if (table?.type !== "TOMLTable") throw new Error(tableError);
+  const value = table.body.find(
+    (node) => JSON.stringify(getStaticTOMLValue(node.key)) === '["version"]',
+  )?.value;
+  if (value?.type !== "TOMLValue" || value.kind !== "string") throw new Error(versionError);
+  return value;
+}
+
 export function updatePyprojectVersion(source: string, plan: VersionPlan): VersionFileUpdate {
   let ast: ReturnType<typeof parseTOML>;
   try {
@@ -139,13 +204,7 @@ export function updatePyprojectVersion(source: string, plan: VersionPlan): Versi
       if (capturedVersion !== undefined && capturedVersion !== value)
         throw new VersionFilesError("Python version fields disagree; align them before planning.");
       capturedVersion = value;
-      if (node.value.type !== "TOMLValue" || node.value.kind !== "string")
-        throw new VersionFilesError("Python versions must be static string literals.");
-      const [start, end] = node.value.range;
-      const raw = source.slice(start, end);
-      const quote = raw.startsWith('"""') ? '"""' : raw.startsWith("'''") ? "'''" : raw[0];
-      if (!quote) throw new VersionFilesError("Missing TOML version string delimiter.");
-      changes.push({ start, end, replacement: `${quote}${plan.nextVersion}${quote}` });
+      changes.push(pythonVersionChange(node, source, plan));
     },
     leaveNode() {},
   });
