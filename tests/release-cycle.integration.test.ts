@@ -66,7 +66,17 @@ for (const [objectFormat, imageEnabled] of [
     git(["config", "user.email", "test@example.invalid"]);
     git(["commit", "--allow-empty", "-qm", "Start"]);
     const start = git(["rev-parse", "HEAD"]);
-    process.env.ROLLING_RELEASE_START_SHA = start;
+    if (objectFormat === "sha256") {
+      mkdirSync(join(root, ".rolling-release"));
+      writeFileSync(
+        join(root, ".rolling-release", "config.json"),
+        JSON.stringify({ startSha: start, publishImage: imageEnabled }),
+      );
+      git(["add", ".rolling-release/config.json"]);
+      process.env.ROLLING_RELEASE_IMAGE_ENABLED = "";
+    } else {
+      process.env.ROLLING_RELEASE_START_SHA = start;
+    }
     const old = "# Changelog\n\n## v1.2.3\n\n- Previously released text.\n";
     writeFileSync(join(root, "CHANGELOG.md"), old);
     writeFileSync(

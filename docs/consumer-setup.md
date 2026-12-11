@@ -10,6 +10,12 @@ Set `RELEASE_LOG_WRITE_ENABLED=false` before installation, and manually dispatch
 
 Run the separate manual changelog backfill to reconstruct historical sections from stable tags and available PR metadata. Review its changelog-only PR. If another PR merges into `main` first, rerun backfill before merging so the proposal includes the current tree. A missing or ambiguous association blocks the rebuild and identifies the affected release.
 
+## Repository release policy
+
+Put release planning settings in `.rolling-release/config.json` on `main`. Set `startSha` to an exclusive starting commit and set `publishImage` to `false` for tag and GitHub Release publication only. Both fields are optional. An existing stable tag takes precedence over the starting commit. Explicit `start-sha` and `image-enabled` workflow inputs still override the file settings. Image publishing defaults to enabled.
+
+The planner reads the file from the exact source commit that it reviews. Replay uses the baseline and image choice already captured in `.rolling-release/review.json`. GitHub Actions holds the App credentials and the operational write switch.
+
 ## Version files
 
 | Project | Managed files                                                                                                                                                                  |

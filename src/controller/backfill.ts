@@ -3,6 +3,7 @@ import { renderRelease, type Change } from "../release/core.ts";
 import { readChanges } from "./history.ts";
 import { ancestor, blob, git, stableHistory, type StableTag } from "./local.ts";
 import { Remote, sha } from "./remote.ts";
+import { readReleaseConfig } from "./config.ts";
 
 const branch = "release/changelog-backfill";
 const title = "docs(changelog): rebuild historical releases";
@@ -73,11 +74,12 @@ export async function runBackfill(root: string, repository: string) {
   const source = sha((await git(root, "rev-parse", "HEAD")).trim());
   if (source !== (await remote.ref("heads/main")))
     throw new Error("Check out current main for backfill");
+  const config = await readReleaseConfig(root, source);
   const { markdown, tags, evidence } = await historicalChangelog(
     root,
     repository,
     source,
-    process.env.ROLLING_RELEASE_START_SHA || null,
+    process.env.ROLLING_RELEASE_START_SHA || config.startSha || null,
   );
   console.log(
     "Historical PR titles use available GitHub PR metadata at capture time. Merge-time titles may differ.\n" +
