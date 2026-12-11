@@ -35,8 +35,8 @@
       "sha256": "d64eeddb867cdb678944535e1e56d0438a9ca5114344cbf624abae31519f2afd"
     },
     {
-      "file": "libcrypto3-3.5.9-r1.apk",
-      "sha256": "9ed3115c674dfca1f01c8d3235dc47f04c703aae180423982dc995e330f71010"
+      "file": "libcrypto3-3.5.10-r0.apk",
+      "sha256": "4d83ddbbfb98473a7a203abcef0388a1ded210d9e08d9605cc3efb1f5904c817"
     },
     {
       "file": "libcurl-8.23.0-r0.apk",
@@ -55,8 +55,8 @@
       "sha256": "ec665a344b6e887f00f0a47015cc732c3a281b69e84641dc8662ea234fde6cdb"
     },
     {
-      "file": "libssl3-3.5.9-r1.apk",
-      "sha256": "e4064ad4fd4f26bc841b04173c12a1252f2dcc6f2e345bb6777c85750bbd2027"
+      "file": "libssl3-3.5.10-r0.apk",
+      "sha256": "f854b75592662f5cf4057386deda2af70b88cf24c688ab516c45bb08039534a4"
     },
     {
       "file": "libunistring-1.4.2-r0.apk",
