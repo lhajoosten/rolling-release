@@ -33,3 +33,24 @@ In uv workspaces, members inherit dependency sources from the root and can overr
 The writer expects participating packages to share the previous stable version. Ambiguous ownership or independently versioned packages require maintainer review. An image-only repository can release using the changelog and reviewed record alone.
 
 The review record also retains the provider commit that generated it. Quality, promotion and publication select that producer from verified provider history for replay. If it is unavailable, restore access to the reviewed provider revision and rerun the original release event. Set `RELEASE_LOG_WRITE_ENABLED=false` to pause automatic writes while retaining manual preview.
+
+## Require scoped pull request titles
+
+On every pull request, including edits, call the validator at a reviewed commit. Give the caller read access to contents and pull requests. The job checks the current title against the event head, without checking out the proposed code. Use this caller and replace FULL_SHA with the provider commit.
+
+```yaml
+name: PR title
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+permissions:
+  contents: read
+  pull-requests: read
+jobs:
+  title:
+    uses: lhajoosten/rolling-release/.github/workflows/pr-title.yml@FULL_SHA
+```
+
+Require the observed `title / validate` GitHub Actions check on main. Require PRs, restrict bypasses, and use squash merges with the PR title as the default. Protect changes to workflow files. Checks attach to commits, so a title edit can race a merge. Verify the current title again before merging. Historical replay accepts older unscoped titles.
+
+Use lowercase scopes such as `ci` or `azure-api` and a single-line subject. Use `chore(ci): update workflow pins` for routine maintenance. The types docs, build, chore, ci, refactor, style and test wait for a releasable change. Use feat for a minor change and fix, perf or revert for a patch. A breaking marker such as `feat(api)!: remove legacy routes` takes precedence. The first release starts at 0.1.0. Reviewers still decide whether the classification fits the change.

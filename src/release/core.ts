@@ -59,22 +59,35 @@ function releaseImpact(type: string): Pick<ParsedChange, "section" | "bump"> {
   }
 }
 
-function summarizeChange(change: Change): ParsedChange {
-  const title =
-    /^(feat|fix|perf|revert|docs|build|chore|ci|refactor|style|test)(?:\([^()\r\n]+\))?(!)?: ([^\r\n]+)$/u.exec(
-      change.title,
+// Historical snapshots may contain unscoped titles. The live PR gate adds
+// stricter scope and subject checks without changing historical rendering.
+function parseTitle(value: string) {
+  const match =
+    /^(feat|fix|perf|revert|docs|build|chore|ci|refactor|style|test)(?:\(([^()\r\n]+)\))?(!)?: ([^\r\n]+)$/u.exec(
+      value,
     );
-  if (!title?.[1] || !title[3]?.trim())
-    throw new Error(`Invalid conventional title for PR #${change.number}.`);
-  const { section, bump } = releaseImpact(title[1]);
-  const breaking = Boolean(title[2]);
-  return {
-    change,
-    description: title[3],
-    section,
-    breaking,
-    bump: breaking ? 3 : bump,
-  };
+  if (!match?.[1] || !match[4]?.trim()) return null;
+  const { section, bump } = releaseImpact(match[1]);
+  const breaking = Boolean(match[3]);
+  return { scope: match[2], description: match[4], section, breaking, bump: breaking ? 3 : bump };
+}
+
+export function pullRequestImpact(value: string): string | null {
+  const title = parseTitle(value);
+  if (!title?.scope || !/^[a-z0-9]+(?:[./_-][a-z0-9]+)*$/u.test(title.scope)) return null;
+  if (title.description.trim() !== title.description || !/[\p{L}\p{N}]/u.test(title.description))
+    return null;
+  if (/[\p{Cc}\p{Zl}\p{Zp}]/u.test(value)) return null;
+  return (
+    ["maintenance (no bump)", "patch", "minor", "major (minor before 1.0)"][title.bump] ?? null
+  );
+}
+
+function summarizeChange(change: Change): ParsedChange {
+  const title = parseTitle(change.title);
+  if (!title) throw new Error(`Invalid conventional title for PR #${change.number}.`);
+  const { description, section, breaking, bump } = title;
+  return { change, description, section, breaking, bump };
 }
 
 function parse(input: Input): ParsedChange[] {

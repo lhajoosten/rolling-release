@@ -29,7 +29,7 @@
     "check:types": "tsc --noEmit",
     "check:commits": "commitlint",
     "check:commit-range": "node scripts/check-commit-range.ts",
-    "check:pr-title": "commitlint --config commitlint.pr.config.mjs",
+    "check:pr-title": "node scripts/check-pr-title.ts",
     "docs:dev": "vitepress dev docs",
     "docs:build": "vitepress build docs",
     "docs:preview": "vitepress preview docs",
