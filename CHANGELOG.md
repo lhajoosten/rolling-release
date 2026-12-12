@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.10.3
+
+### 🐛 Fixes
+
+- verify earlier landings in overlapping merge histories ([#207](https://github.com/lhajoosten/rolling-release/pull/207)) by [@lhajoosten](https://github.com/lhajoosten)
+- confirm timestamp-only updates without mixing snapshots ([#209](https://github.com/lhajoosten/rolling-release/pull/209)) by [@lhajoosten](https://github.com/lhajoosten)
+
+### 🔧 Internal maintenance
+
+- enforce strict checks with Lint Gate v0.5.0 ([#205](https://github.com/lhajoosten/rolling-release/pull/205)) by [@lhajoosten](https://github.com/lhajoosten)
+- inventory dependencies with Upkeep v0.8.0 ([#211](https://github.com/lhajoosten/rolling-release/pull/211)) by [@lhajoosten](https://github.com/lhajoosten)
+
+[Full changelog v0.10.2...v0.10.3](https://github.com/lhajoosten/rolling-release/compare/v0.10.2...v0.10.3)
+
 ## v0.10.2
 
 ### 🐛 Fixes

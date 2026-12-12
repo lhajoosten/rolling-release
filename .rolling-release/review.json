@@ -1,40 +1,46 @@
 {
   "schema": 1,
-  "producer": "518326f38c3e67aa7b8dcf377e3a8a2dc178959b",
+  "producer": "0a98bbd6e68f82b4506ea98f7b816b565a5bac67",
   "repository": "lhajoosten/rolling-release",
   "branch": "main",
-  "baseline": "374cd9c43636af7a4529e57a9915da025d96cf49",
-  "source": "518326f38c3e67aa7b8dcf377e3a8a2dc178959b",
-  "previousVersion": "0.10.1",
+  "baseline": "3424699763853243c2f6ebed667087692a603629",
+  "source": "0a98bbd6e68f82b4506ea98f7b816b565a5bac67",
+  "previousVersion": "0.10.2",
   "changes": [
     {
-      "number": 201,
-      "title": "fix(release): support SHA-256 consumers and repository configuration",
+      "number": 205,
+      "title": "ci(lint): enforce strict checks with Lint Gate v0.5.0",
       "author": "lhajoosten",
       "requiredAction": null
     },
     {
-      "number": 202,
-      "title": "refactor(release): reduce annotated complexity and migrate configuration",
+      "number": 207,
+      "title": "fix(release): verify earlier landings in overlapping merge histories",
       "author": "lhajoosten",
       "requiredAction": null
     },
     {
-      "number": 203,
-      "title": "fix(release): trigger the release cycle from protected main pushes",
+      "number": 209,
+      "title": "fix(release): confirm timestamp-only updates without mixing snapshots",
+      "author": "lhajoosten",
+      "requiredAction": null
+    },
+    {
+      "number": 211,
+      "title": "chore(ci): inventory dependencies with Upkeep v0.8.0",
       "author": "lhajoosten",
       "requiredAction": null
     }
   ],
-  "version": "0.10.2",
+  "version": "0.10.3",
   "files": [
     {
       "path": "CHANGELOG.md",
-      "sha256": "c25cc49f53037169de387a2490db7a19febed8bf95833605212a1d0023a697c4"
+      "sha256": "5c21c3b6751ff7bc10eb95ae816641eb4ec609422dfab61c0ce80a295a010608"
     },
     {
       "path": "package.json",
-      "sha256": "3b8e7d8c0418a175d3644b086807cc9fc1afc8017cfc6348f84a4d8f9ef5f520"
+      "sha256": "c3f25ff7098c21ed772b36fdabccf9bb3bd07b260575b3ec8ad49953fdf85086"
     }
   ]
 }
