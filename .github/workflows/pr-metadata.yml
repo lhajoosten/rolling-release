@@ -6,6 +6,7 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read
 
 concurrency:
   group: pr-metadata-${{ github.event.pull_request.number }}
@@ -31,7 +32,14 @@ jobs:
         uses: pnpm/action-setup@9bbca1e9dc2902adb87e8780fe5c98796985a62d # v6.1.1
       - name: Install locked dependencies without lifecycle scripts
         run: pnpm install --frozen-lockfile --ignore-scripts
-      - name: Validate PR title
+      - name: Validate the current title for this head
+        shell: bash
         env:
-          PR_TITLE: ${{ github.event.pull_request.title }}
-        run: printf '%s\n' "$PR_TITLE" | pnpm check:pr-title
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          test "$GITHUB_EVENT_NAME" = pull_request
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" |
+            jq -er --arg head "$HEAD_SHA" 'select(.head.sha == $head) | .title' |
+            pnpm check:pr-title | tee -a "$GITHUB_STEP_SUMMARY"
