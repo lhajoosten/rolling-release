@@ -1,40 +1,52 @@
 {
   "schema": 1,
-  "producer": "518326f38c3e67aa7b8dcf377e3a8a2dc178959b",
+  "producer": "69a047b289a6f0ae42be24cfb97b1af6bd266b67",
   "repository": "lhajoosten/rolling-release",
   "branch": "main",
-  "baseline": "374cd9c43636af7a4529e57a9915da025d96cf49",
-  "source": "518326f38c3e67aa7b8dcf377e3a8a2dc178959b",
-  "previousVersion": "0.10.1",
+  "baseline": "3424699763853243c2f6ebed667087692a603629",
+  "source": "69a047b289a6f0ae42be24cfb97b1af6bd266b67",
+  "previousVersion": "0.10.2",
   "changes": [
     {
-      "number": 201,
-      "title": "fix(release): support SHA-256 consumers and repository configuration",
+      "number": 205,
+      "title": "ci(lint): enforce strict checks with Lint Gate v0.5.0",
       "author": "lhajoosten",
       "requiredAction": null
     },
     {
-      "number": 202,
-      "title": "refactor(release): reduce annotated complexity and migrate configuration",
+      "number": 207,
+      "title": "fix(release): verify earlier landings in overlapping merge histories",
       "author": "lhajoosten",
       "requiredAction": null
     },
     {
-      "number": 203,
-      "title": "fix(release): trigger the release cycle from protected main pushes",
+      "number": 209,
+      "title": "fix(release): confirm timestamp-only updates without mixing snapshots",
+      "author": "lhajoosten",
+      "requiredAction": null
+    },
+    {
+      "number": 211,
+      "title": "chore(ci): inventory dependencies with Upkeep v0.8.0",
+      "author": "lhajoosten",
+      "requiredAction": null
+    },
+    {
+      "number": 213,
+      "title": "feat(ci): validate scoped PR titles with the release planner",
       "author": "lhajoosten",
       "requiredAction": null
     }
   ],
-  "version": "0.10.2",
+  "version": "0.11.0",
   "files": [
     {
       "path": "CHANGELOG.md",
-      "sha256": "c25cc49f53037169de387a2490db7a19febed8bf95833605212a1d0023a697c4"
+      "sha256": "a9b058604771c2a3ce380c96874fe201f565d10f62e85fe61092335b9271a0c8"
     },
     {
       "path": "package.json",
-      "sha256": "3b8e7d8c0418a175d3644b086807cc9fc1afc8017cfc6348f84a4d8f9ef5f520"
+      "sha256": "b23a7d17993677e031d03b91c38a3e097dfb46c3a76f548f88779ae3116e09c5"
     }
   ]
 }
