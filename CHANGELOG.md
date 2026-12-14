@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.12.1
+
+### 🐛 Fixes
+
+- remove hosted GitHub App webhook ([#219](https://github.com/lhajoosten/rolling-release/pull/219)) by [@lhajoosten](https://github.com/lhajoosten)
+- migrate bot secrets and publish lint checks ([#220](https://github.com/lhajoosten/rolling-release/pull/220)) by [@lhajoosten](https://github.com/lhajoosten)
+
+[Full changelog v0.12.0...v0.12.1](https://github.com/lhajoosten/rolling-release/compare/v0.12.0...v0.12.1)
+
 ## v0.12.0
 
 ### ✨ Features
