@@ -45,4 +45,4 @@ jobs:
       image-enabled: ${{ vars.ROLLING_RELEASE_IMAGE_ENABLED }}
       app-id: ${{ vars.RELEASE_APP_ID }}
     secrets:
-      app-private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+      app-private-key: ${{ secrets.ROLLING_RELEASE_PRIVATE_KEY }}
