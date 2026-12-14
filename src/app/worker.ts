@@ -3,14 +3,11 @@ import { finalize, propose } from "../controller/cycle.ts";
 import { git } from "../controller/local.ts";
 import { Remote } from "../controller/remote.ts";
 
-async function run() {
-  const root = process.cwd();
-  const remote = new Remote(
-    process.env.GITHUB_REPOSITORY ?? "",
-    process.env.GITHUB_TOKEN ?? "",
-    process.env.ROLLING_RELEASE_BOT ?? "",
-  );
-  const command = process.argv[2];
+export async function runReleaseOperation(
+  command: string | undefined,
+  root: string,
+  remote: Remote,
+) {
   if (command === "release") {
     await finalize(root, remote, "promote", { imagePublication: false });
     await finalize(root, remote, "publish", { imagePublication: false });
@@ -24,8 +21,17 @@ async function run() {
   await propose(root, remote, false, command === "refresh");
 }
 
+async function runFromEnvironment() {
+  const remote = new Remote(
+    process.env.GITHUB_REPOSITORY ?? "",
+    process.env.GITHUB_TOKEN ?? "",
+    process.env.ROLLING_RELEASE_BOT ?? "",
+  );
+  await runReleaseOperation(process.argv[2], process.cwd(), remote);
+}
+
 if (import.meta.main) {
-  await run().catch((error: unknown) => {
+  await runFromEnvironment().catch((error: unknown) => {
     console.error(error instanceof Error ? error.message : "Release operation failed.");
     process.exitCode = 1;
   });

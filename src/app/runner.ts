@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import type { ExecFileOptions } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,6 +10,7 @@ import type { InstallationAuth } from "./authentication.ts";
 import type { Merge } from "./webhook.ts";
 
 const execute = promisify(execFile);
+type RunProcess = (file: string, args: string[], options: ExecFileOptions) => Promise<unknown>;
 const worker = fileURLToPath(new URL("./worker.js", import.meta.url));
 
 export interface RunnerConfig {
@@ -47,10 +49,10 @@ export async function releaseRoute(remote: Remote, merge: Merge) {
   return "release";
 }
 
-async function clone(repository: string, path: string, token: string) {
+async function clone(repository: string, path: string, token: string, runProcess: RunProcess) {
   const header = Buffer.from("x-access-token:" + token).toString("base64");
   try {
-    await execute(
+    await runProcess(
       "git",
       [
         "clone",
@@ -89,9 +91,10 @@ async function runWorker(
   merge: Merge,
   config: RunnerConfig,
   token: string,
+  runProcess: RunProcess,
 ) {
   try {
-    await execute(process.execPath, [worker, command], {
+    await runProcess(process.execPath, [worker, command], {
       cwd: join(directory, "source"),
       timeout: 600_000,
       maxBuffer: 8 * 1024 * 1024,
@@ -118,13 +121,17 @@ async function runWorker(
   }
 }
 
-export async function runMerge(merge: Merge, config: RunnerConfig) {
+export async function runMerge(
+  merge: Merge,
+  config: RunnerConfig,
+  runProcess: RunProcess = execute,
+) {
   const directory = await mkdtemp(join(tmpdir(), "rolling-release-app-"));
   try {
     let route: "propose" | "release" | undefined;
     await config.auth.withToken(merge, "read", "read", async (token) => {
       route = await releaseRoute(new Remote(merge.repository, token, config.bot), merge);
-      await clone(merge.repository, join(directory, "source"), token);
+      await clone(merge.repository, join(directory, "source"), token, runProcess);
     });
     if (!route) throw new Error("No authorized release route.");
     await writeFile(
@@ -138,18 +145,18 @@ export async function runMerge(merge: Merge, config: RunnerConfig) {
 
     if (route === "propose") {
       await config.auth.withToken(merge, "write", "write", (token) =>
-        runWorker("propose", directory, merge, config, token),
+        runWorker("propose", directory, merge, config, token, runProcess),
       );
       return;
     }
     await config.auth.withToken(merge, "write", "read", (token) =>
-      runWorker("release", directory, merge, config, token),
+      runWorker("release", directory, merge, config, token, runProcess),
     );
     const source = join(directory, "source");
     await rm(source, { recursive: true, force: true });
     await config.auth.withToken(merge, "write", "write", async (token) => {
-      await clone(merge.repository, source, token);
-      await runWorker("refresh", directory, merge, config, token);
+      await clone(merge.repository, source, token, runProcess);
+      await runWorker("refresh", directory, merge, config, token, runProcess);
     });
   } finally {
     await rm(directory, { recursive: true, force: true });
