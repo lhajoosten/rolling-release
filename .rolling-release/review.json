@@ -1,34 +1,34 @@
 {
   "schema": 1,
-  "producer": "56a47742ddaa217e7f8210e1bc9724d5f536bfb7",
+  "producer": "7cd475b233df2a5632484552eb6ba0e16c376368",
   "repository": "lhajoosten/rolling-release",
   "branch": "main",
-  "baseline": "292806fb6ee0799cbbdfc1fe15106ce1cc5938f7",
-  "source": "56a47742ddaa217e7f8210e1bc9724d5f536bfb7",
-  "previousVersion": "0.11.0",
+  "baseline": "66cb834295dd683f78d3ac3e4b4f9f0486e56e92",
+  "source": "7cd475b233df2a5632484552eb6ba0e16c376368",
+  "previousVersion": "0.12.0",
   "changes": [
     {
-      "number": 216,
-      "title": "feat(release): run releases through a GitHub App webhook",
+      "number": 219,
+      "title": "fix(release): remove hosted GitHub App webhook",
       "author": "lhajoosten",
       "requiredAction": null
     },
     {
-      "number": 218,
-      "title": "test(release): verify webhook publication recovery",
+      "number": 220,
+      "title": "fix(ci): migrate bot secrets and publish lint checks",
       "author": "lhajoosten",
       "requiredAction": null
     }
   ],
-  "version": "0.12.0",
+  "version": "0.12.1",
   "files": [
     {
       "path": "CHANGELOG.md",
-      "sha256": "967b0abded5644d783f014a99b833de1c18db59fe5532077d0ec0c3254425035"
+      "sha256": "8a56361356c10cf7bfcfba9e283b9561d40beef69c5300b2bbdb48db1edfc713"
     },
     {
       "path": "package.json",
-      "sha256": "3d2ab0753507f7ea0a6add9fbf074e7001bc150de935b447498c77920e25406d"
+      "sha256": "a047a2d43021c7129b080d5a4132fde636a2a6ef8cb8be5ba3dfb2ce02798f70"
     }
   ]
 }
