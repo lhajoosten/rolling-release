@@ -12,11 +12,19 @@ Set `RELEASE_LOG_WRITE_ENABLED=false` before installation, and manually dispatch
 
 Run the separate manual changelog backfill to reconstruct historical sections from stable tags and available PR metadata. Review its changelog-only PR. If another PR merges into `main` first, rerun backfill before merging so the proposal includes the current tree. A missing or ambiguous association blocks the rebuild and identifies the affected release.
 
+## Opt in to brokered release writes
+
+Install the same App and coordinate enrollment with the [release token broker operator](./release-token-broker.md). The brokered caller uses the same App identity, protected proposal branch and required PR check.
+
+Copy [the OIDC caller](../examples/release-cycle-oidc.yaml) to your existing workflow path. Pin both reusable workflows to a broker-approved provider SHA and tell the broker operator the exact caller path. Set `ROLLING_RELEASE_BROKER_ORIGIN` to the operator's HTTPS origin and keep `ROLLING_RELEASE_BOT`, the reviewed starting boundary, and any image setting from your existing setup. The caller grants the release jobs OIDC access and leaves the proposal check read-only.
+
+During migration, pause writes with `RELEASE_LOG_WRITE_ENABLED=false`, install the caller through a reviewed change on protected `main`, and compare preview output with the existing release state. Keep the same App and installation so existing proposal ownership and rulesets continue to apply. After the operator confirms enrollment, set `RELEASE_LOG_WRITE_ENABLED=true`. On successful verification, remove the old `RELEASE_APP_PRIVATE_KEY` and `RELEASE_APP_ID` from the consumer. To roll back, pause writes and restore the last verified key-based caller and credential through your normal secret-management process.
+
 ## Repository release policy
 
 Put release planning settings in `.rolling-release/config.json` on `main`. Set `startSha` to an exclusive starting commit and set `publishImage` to `false` for tag and GitHub Release publication only. Both fields are optional. An existing stable tag takes precedence over the starting commit. Explicit `start-sha` and `image-enabled` workflow inputs still override the file settings. Image publishing defaults to enabled.
 
-The planner reads the file from the exact source commit that it reviews. Replay uses the baseline and image choice already captured in `.rolling-release/review.json`. GitHub Actions holds the App credentials and the operational write switch.
+The planner reads the file from the exact source commit that it reviews. Replay uses the baseline and image choice already captured in `.rolling-release/review.json`. The operational write switch is a GitHub Actions variable.
 
 ## Version files
 

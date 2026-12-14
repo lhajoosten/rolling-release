@@ -1,0 +1,116 @@
+name: Run a release operation with a brokered App token
+description: Prepare the approved release runtime and request a scoped GitHub App token
+inputs:
+  operation:
+    description: Release operation
+    required: true
+  retry-pr:
+    description: Merged release PR number for a retry
+    default: ""
+  bot:
+    description: Expected GitHub App bot login
+    required: true
+  start-sha:
+    description: Reviewed bootstrap boundary
+    default: ""
+  image-enabled:
+    description: Whether proposals should include an image
+    default: ""
+  broker-origin:
+    description: HTTPS origin for the token broker
+    required: true
+  provider-sha:
+    description: Exact SHA of the trusted provider workflow
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Check out consumer history as data
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        ref: refs/heads/${{ github.event.repository.default_branch }}
+        path: source
+        fetch-depth: 0
+        persist-credentials: false
+
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        node-version-file: tool/.node-version
+        package-manager-cache: false
+
+    - name: Resolve reviewed producer
+      if: inputs.operation == 'promote' || inputs.operation == 'publish'
+      id: producer
+      shell: bash
+      working-directory: source
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+        ROLLING_RELEASE_RETRY_PR: ${{ inputs.retry-pr }}
+        ROLLING_RELEASE_BOT: ${{ inputs.bot }}
+        RELEASE_WORKFLOW_SHA: ${{ inputs.provider-sha }}
+        RELEASE_PROVIDER_PATH: ${{ github.workspace }}/tool
+      run: node "$GITHUB_WORKSPACE/tool/scripts/resolve-release-producer.ts"
+
+    - name: Check out the verified reviewed producer
+      if: steps.producer.outputs.sha != ''
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        repository: lhajoosten/rolling-release
+        ref: ${{ steps.producer.outputs.sha }}
+        path: tool-reviewed
+        persist-credentials: false
+
+    - uses: pnpm/action-setup@9bbca1e9dc2902adb87e8780fe5c98796985a62d # v6.1.1
+      with:
+        package_json_file: tool/package.json
+        cache: false
+
+    - name: Build the approved provider runtime
+      shell: bash
+      working-directory: tool
+      run: |
+        pnpm install --frozen-lockfile --ignore-scripts
+        pnpm build
+
+    - name: Require provider quality for the exact landing
+      if: inputs.operation == 'promote' && github.repository_id == '1449550207'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        LANDING_SHA: ${{ steps.producer.outputs.landing }}
+      run: |
+        [[ "$LANDING_SHA" =~ ^[a-f0-9]{40}$ ]] || exit 1
+        for attempt in {1..24}; do
+          result=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release-quality.yaml/runs?event=push&head_sha=$LANDING_SHA&per_page=1" --jq '.workflow_runs[0] | if . == null then "pending" elif .status != "completed" then "pending" else .conclusion end')
+          if [[ "$result" == success ]]; then exit 0; fi
+          if [[ "$result" != pending ]]; then echo "Quality failed for the exact landing" >&2; exit 1; fi
+          sleep 15
+        done
+        echo "Quality did not finish for the exact landing; rerun the original event" >&2
+        exit 1
+
+    - name: Build the verified reviewed producer before issuing credentials
+      if: steps.producer.outputs.sha != ''
+      shell: bash
+      working-directory: tool-reviewed
+      run: |
+        pnpm install --frozen-lockfile --ignore-scripts
+        pnpm build
+
+    - name: Run the release operation
+      shell: bash
+      working-directory: source
+      env:
+        GHCR_TOKEN: ${{ inputs.operation == 'publish' && github.token || '' }}
+        RELEASE_BROKER_ORIGIN: ${{ inputs.broker-origin }}
+        RELEASE_OPERATION: ${{ inputs.operation }}
+        ROLLING_RELEASE_RETRY_PR: ${{ inputs.retry-pr }}
+        ROLLING_RELEASE_BOT: ${{ inputs.bot }}
+        ROLLING_RELEASE_START_SHA: ${{ inputs.start-sha }}
+        ROLLING_RELEASE_IMAGE_ENABLED: ${{ inputs.image-enabled }}
+        ROLLING_RELEASE_PRODUCER_SHA: ${{ inputs.provider-sha }}
+        ROLLING_RELEASE_REVIEW_RUNTIME: ${{ github.workspace }}/tool-reviewed
+        ROLLING_RELEASE_REVIEW_SHA: ${{ steps.producer.outputs.sha }}
+        ROLLING_RELEASE_REVIEW_HEAD: ${{ steps.producer.outputs.head }}
+      run: node "$GITHUB_WORKSPACE/tool/scripts/run-with-release-token.ts"

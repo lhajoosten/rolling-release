@@ -38,6 +38,7 @@
     "verify": "pnpm check"
   },
   "dependencies": {
+    "jose": "6.3.1",
     "toml-eslint-parser": "1.0.3",
     "yaml": "2.9.1"
   },

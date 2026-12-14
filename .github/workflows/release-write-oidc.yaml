@@ -1,0 +1,61 @@
+name: Write release state with OIDC
+on:
+  workflow_call:
+    inputs:
+      operation:
+        type: string
+        required: true
+      retry-pr:
+        type: string
+        default: ""
+      bot:
+        type: string
+        required: true
+      start-sha:
+        type: string
+        default: ""
+      image-enabled:
+        type: string
+        default: ""
+      broker-origin:
+        type: string
+        required: true
+
+permissions:
+  actions: read
+  contents: read
+  pull-requests: read
+  id-token: write
+
+concurrency:
+  group: rolling-release-${{ github.repository }}
+  queue: max
+
+jobs:
+  write:
+    if: >-
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      ((github.event_name == 'push' && inputs.retry-pr == '' &&
+        (inputs.operation == 'propose' || inputs.operation == 'promote' || inputs.operation == 'refresh')) ||
+       (github.event_name == 'workflow_dispatch' && inputs.retry-pr != '' &&
+        (inputs.operation == 'promote' || inputs.operation == 'refresh')))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out the approved provider runtime
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: tool
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./tool/.github/actions/release-operation-oidc
+        with:
+          operation: ${{ inputs.operation }}
+          retry-pr: ${{ inputs.retry-pr }}
+          bot: ${{ inputs.bot }}
+          start-sha: ${{ inputs.start-sha }}
+          image-enabled: ${{ inputs.image-enabled }}
+          broker-origin: ${{ inputs.broker-origin }}
+          provider-sha: ${{ job.workflow_sha }}

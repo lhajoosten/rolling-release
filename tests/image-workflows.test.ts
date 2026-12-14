@@ -188,3 +188,49 @@ void test("preview rehearsal cannot satisfy the full compatibility gate", async 
   assert.match(source, /actions\/workflows\/rolling-release\.yaml\/dispatches/u);
   assert.match(source, /\[a-f0-9\]\{40\}/u);
 });
+
+void test("brokered credential access is limited to the opted-in protected release jobs", async () => {
+  const template = await readFile(
+    new URL("../examples/release-cycle-oidc.yaml", import.meta.url),
+    "utf8",
+  );
+  const caller = parseDocument(template);
+  assert.deepEqual(caller.errors, []);
+  assert.equal(caller.getIn(["jobs", "proposal-check", "permissions", "id-token"]), undefined);
+  assert.equal(caller.getIn(["jobs", "release", "permissions", "id-token"]), "write");
+  assert.doesNotMatch(template, /app-private-key|RELEASE_APP_PRIVATE_KEY/u);
+
+  const root = new URL("../.github/workflows/", import.meta.url);
+  const cycle = parseDocument(await readFile(new URL("release-cycle-oidc.yaml", root), "utf8"));
+  assert.deepEqual(cycle.errors, []);
+  assert.equal(
+    cycle.getIn(["jobs", "preview", "uses"]),
+    "./.github/workflows/release-propose.yaml",
+  );
+  assert.equal(cycle.getIn(["jobs", "preview", "permissions", "id-token"]), undefined);
+  assert.match(String(cycle.getIn(["jobs", "preview", "if"])), /inputs\.retry-pr == ''/u);
+  assert.equal(cycle.getIn(["jobs", "publish", "needs"]), "promote");
+  assert.equal(cycle.getIn(["jobs", "refresh", "needs"]), "publish");
+  assert.doesNotMatch(String(cycle.getIn(["jobs", "classify-push", "if"])), /pull_request/u);
+
+  for (const [file, job] of [
+    ["release-write-oidc.yaml", "write"],
+    ["release-publish-oidc.yaml", "publish"],
+  ]) {
+    const source = await readFile(new URL(file ?? "", root), "utf8");
+    const writer = parseDocument(source);
+    assert.deepEqual(writer.errors, []);
+    const condition = String(writer.getIn(["jobs", job ?? "", "if"]));
+    assert.match(condition, /github\.ref_protected/u);
+    assert.match(condition, /github\.ref == 'refs\/heads\/main'/u);
+    assert.doesNotMatch(condition, /pull_request/u);
+    assert.match(source, /ref: \$\{\{ job\.workflow_sha \}\}/u);
+    assert.match(source, /persist-credentials: false/u);
+    assert.equal(writer.getIn(["permissions", "id-token"]), "write");
+    assert.equal(writer.getIn(["permissions", "contents"]), "read");
+    assert.equal(
+      writer.getIn(["permissions", "packages"]),
+      job === "publish" ? "write" : undefined,
+    );
+  }
+});

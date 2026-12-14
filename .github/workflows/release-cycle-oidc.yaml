@@ -1,0 +1,130 @@
+name: Release cycle with OIDC
+on:
+  workflow_call:
+    inputs:
+      retry-pr:
+        type: string
+        default: ""
+      write-enabled:
+        type: string
+        default: "false"
+      bot:
+        type: string
+        required: true
+      start-sha:
+        type: string
+        default: ""
+      image-enabled:
+        type: string
+        default: ""
+      broker-origin:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  preview:
+    if: github.event_name == 'workflow_dispatch' && inputs.retry-pr == ''
+    uses: ./.github/workflows/release-propose.yaml
+    with:
+      bot: ${{ inputs.bot }}
+      start-sha: ${{ inputs.start-sha }}
+      image-enabled: ${{ inputs.image-enabled }}
+      app-id: ""
+    secrets:
+      app-private-key: ${{ '' }}
+
+  classify-push:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected && inputs.write-enabled == 'true' && inputs.retry-pr == ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      kind: ${{ steps.route.outputs.kind }}
+    steps:
+      - name: Check out the trusted workflow runtime
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Identify the exact merged pull request
+        id: route
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          ROLLING_RELEASE_BOT: ${{ inputs.bot }}
+        run: node scripts/route-release-push.ts
+
+  propose:
+    needs: classify-push
+    if: needs.classify-push.outputs.kind == 'propose'
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+      id-token: write
+    uses: ./.github/workflows/release-write-oidc.yaml
+    with:
+      operation: propose
+      bot: ${{ inputs.bot }}
+      start-sha: ${{ inputs.start-sha }}
+      image-enabled: ${{ inputs.image-enabled }}
+      broker-origin: ${{ inputs.broker-origin }}
+
+  promote:
+    needs: classify-push
+    if: >-
+      !cancelled() && inputs.write-enabled == 'true' &&
+      ((github.event_name == 'workflow_dispatch' && inputs.retry-pr != '' && github.ref == 'refs/heads/main' && github.ref_protected) ||
+       needs.classify-push.outputs.kind == 'promote')
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+      id-token: write
+    uses: ./.github/workflows/release-write-oidc.yaml
+    with:
+      operation: promote
+      retry-pr: ${{ inputs.retry-pr }}
+      bot: ${{ inputs.bot }}
+      start-sha: ${{ inputs.start-sha }}
+      broker-origin: ${{ inputs.broker-origin }}
+
+  publish:
+    needs: promote
+    if: needs.promote.result == 'success'
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+      packages: write
+      id-token: write
+    uses: ./.github/workflows/release-publish-oidc.yaml
+    with:
+      retry-pr: ${{ inputs.retry-pr }}
+      bot: ${{ inputs.bot }}
+      start-sha: ${{ inputs.start-sha }}
+      broker-origin: ${{ inputs.broker-origin }}
+
+  refresh:
+    needs: publish
+    if: needs.publish.result == 'success'
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+      id-token: write
+    uses: ./.github/workflows/release-write-oidc.yaml
+    with:
+      operation: refresh
+      retry-pr: ${{ inputs.retry-pr }}
+      bot: ${{ inputs.bot }}
+      start-sha: ${{ inputs.start-sha }}
+      image-enabled: ${{ inputs.image-enabled }}
+      broker-origin: ${{ inputs.broker-origin }}
