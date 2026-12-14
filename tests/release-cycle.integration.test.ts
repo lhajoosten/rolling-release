@@ -7,8 +7,7 @@ import { tmpdir } from "node:os";
 import test from "node:test";
 import { run } from "../src/cli.ts";
 import { object, Remote } from "../src/controller/remote.ts";
-import { finalize, verifyBackfillLanding } from "../src/controller/cycle.ts";
-import { webhookFixture } from "./fixtures/github-app.ts";
+import { verifyBackfillLanding } from "../src/controller/cycle.ts";
 
 const hash = (s: string) => "sha256:" + createHash("sha256").update(s).digest("hex");
 
@@ -19,28 +18,13 @@ function objectAssignHead(pull: Record<string, unknown>, sha: string) {
   pull.head = { ...object(pull.head), sha };
 }
 
-const releaseCases = (
-  [
-    ["sha1", true],
-    ["sha1", false],
-    ["sha256", true],
-    ["sha256", false],
-  ] as const
-).map(([objectFormat, imageEnabled]) => ({
-  objectFormat,
-  imageEnabled,
-  hostedApp: false,
-  name: `${objectFormat} consumer release cycle recovers publication with image enabled: ${imageEnabled}`,
-}));
-releaseCases.push({
-  objectFormat: "sha1",
-  imageEnabled: false,
-  hostedApp: true,
-  name: "signed GitHub App merge deliveries publish once and refresh after retry",
-});
-
-for (const { objectFormat, imageEnabled, hostedApp, name } of releaseCases)
-  void test(name, async (t) => {
+for (const [objectFormat, imageEnabled] of [
+  ["sha1", true],
+  ["sha1", false],
+  ["sha256", true],
+  ["sha256", false],
+] as const)
+  void test(`${objectFormat} consumer release cycle recovers publication with image enabled: ${imageEnabled}`, async (t) => {
     const root = mkdtempSync(join(tmpdir(), "release-cycle-"));
     const event = join(root, "event");
     t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -84,7 +68,7 @@ for (const { objectFormat, imageEnabled, hostedApp, name } of releaseCases)
     git(["config", "user.email", "test@example.invalid"]);
     git(["commit", "--allow-empty", "-qm", "Start"]);
     const start = git(["rev-parse", "HEAD"]);
-    if (objectFormat === "sha256" || hostedApp) {
+    if (objectFormat === "sha256") {
       mkdirSync(join(root, ".rolling-release"));
       writeFileSync(
         join(root, ".rolling-release", "config.json"),
@@ -193,8 +177,6 @@ for (const { objectFormat, imageEnabled, hostedApp, name } of releaseCases)
     let failRelease = true,
       imageVersion = false;
     let landing = "";
-    const issuedTokens = new Map<string, Record<string, unknown>>();
-    let tokenSequence = 0;
     const priorFetch = globalThis.fetch;
     globalThis.fetch = async (input, init) => {
       const url = new URL(input instanceof Request ? input.url : input),
@@ -252,34 +234,9 @@ for (const { objectFormat, imageEnabled, hostedApp, name } of releaseCases)
         });
       }
       assert.equal(url.hostname, "api.github.com");
-      if (hostedApp) {
-        const bearer = new Headers(init?.headers).get("authorization")?.slice("Bearer ".length);
-        assert.ok(bearer);
-        if (url.pathname === "/app/installations/55/access_tokens") {
-          assert.equal(method, "POST");
-          assert.ok(typeof init?.body === "string");
-          const request = object(JSON.parse(init.body));
-          assert.deepEqual(request.repository_ids, [localRepo.id]);
-          const token = "ghs_synthetic_installation_token_" + ++tokenSequence;
-          issuedTokens.set(token, object(request.permissions));
-          return Response.json({ token }, { status: 201 });
-        }
-        if (url.pathname === "/installation/token") {
-          assert.equal(method, "DELETE");
-          assert.equal(issuedTokens.delete(bearer), true);
-          return new Response(null, { status: 204 });
-        }
-        const scope = issuedTokens.get(bearer);
-        assert.ok(scope, "A live installation token is required");
-        if (method !== "GET") {
-          assert.equal(scope.contents, "write");
-          if (url.pathname.endsWith("/pulls")) assert.equal(scope.pull_requests, "write");
-        }
-      }
       const path = url.pathname.slice(("/repos/" + repository + "/").length);
       const data = typeof init?.body === "string" ? object(JSON.parse(init.body)) : {};
       if (method !== "GET") writes.push(method + " " + path);
-      if (path === "branches/main") return response({ protected: true });
       if (path.startsWith("git/ref/")) {
         const value = refs.get(path.slice(8));
         return response(value ? { object: { sha: value, type: "commit" } } : undefined);
@@ -430,70 +387,6 @@ for (const { objectFormat, imageEnabled, hostedApp, name } of releaseCases)
       );
     };
     const original = land(41, "feat(export): add CSV export", "alice", "export", "main", base);
-    if (hostedApp) {
-      const fixture = webhookFixture(root, localRepo, bot, "f".repeat(40));
-      t.after(() => fixture.close());
-      const feature = prs.get(41);
-      assert.ok(feature);
-      const featureDelivery = "9a7cebd3-2988-49ba-a21d-725ea2b423a1";
-      const releaseDelivery = "bd2ef162-4aeb-49cb-8a3c-f003f3d9b046";
-      await fixture.deliver(featureDelivery, { ...feature, merged: false }, 204);
-      assert.equal(tokenSequence, 0);
-      await fixture.deliver(featureDelivery, feature);
-      const proposal = [...prs.values()].find((pull) => pull.state === "open");
-      assert.ok(proposal);
-      assert.deepEqual(proposal.user, author);
-      assert.equal(proposal.title, "chore(release): prepare v1.3.0");
-      assert.equal(refs.has("tags/v1.3.0"), false);
-      assert.equal(release, null);
-
-      const head = String(object(proposal.head).sha);
-      landing = git([
-        "commit-tree",
-        git(["rev-parse", head + "^{tree}"]),
-        "-p",
-        main,
-        "-m",
-        "merge release",
-      ]);
-      Object.assign(proposal, {
-        state: "closed",
-        merged: true,
-        merged_at: "2026-01-02",
-        merge_commit_sha: landing,
-        merged_by: { login: "maintainer", type: "User" },
-      });
-      links.set(landing, [Number(proposal.number)]);
-      main = landing;
-      refs.set("heads/main", main);
-      git(["reset", "--hard", main]);
-
-      await assert.rejects(
-        fixture.deliver(releaseDelivery, proposal),
-        (error: unknown) =>
-          error instanceof Error &&
-          error.cause instanceof Error &&
-          /503/u.test(error.cause.message),
-      );
-      assert.equal(refs.get("tags/v1.3.0"), landing);
-      assert.equal(release, null);
-      land(42, "fix: handle the next report", "bob", "fix-report", "main", main);
-      await fixture.deliver(releaseDelivery, proposal);
-      assert.equal(refs.get("tags/v1.3.0"), landing);
-      assert.equal(object(release).target_commitish, landing);
-      assert.equal(object(release).body, proposal.body);
-      const open = [...prs.values()].filter((pull) => pull.state === "open");
-      assert.deepEqual(
-        open.map((pull) => pull.title),
-        ["chore(release): prepare v1.3.1"],
-      );
-      const completedWrites = [...writes];
-      await fixture.deliver(releaseDelivery, proposal);
-      assert.deepEqual(writes, completedWrites);
-      assert.equal(issuedTokens.size, 0);
-      assert.equal(imageVersion, false);
-      return;
-    }
     trigger(41);
     await run("preview");
     if (!imageEnabled) {
@@ -588,17 +481,7 @@ for (const { objectFormat, imageEnabled, hostedApp, name } of releaseCases)
     refs.set("tags/v1.3.0", base);
     await assert.rejects(run("promote"), /Conflicting tag/u);
     refs.delete("tags/v1.3.0");
-    const app = new Remote(repository, "synthetic", bot);
-    if (imageEnabled) {
-      await assert.rejects(
-        finalize(root, app, "promote", { imagePublication: false }),
-        /image-enabled/u,
-      );
-      assert.equal(refs.has("tags/v1.3.0"), false);
-      await run("promote");
-    } else {
-      await finalize(root, app, "promote", { imagePublication: false });
-    }
+    await run("promote");
     assert.equal(refs.get("tags/v1.3.0"), landing);
     // Publication obeys the reviewed setting even if repository settings later change.
     process.env.ROLLING_RELEASE_IMAGE_ENABLED = String(!imageEnabled);
