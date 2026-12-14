@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import test from "node:test";
 import { run } from "../src/cli.ts";
 import { object, Remote } from "../src/controller/remote.ts";
-import { verifyBackfillLanding } from "../src/controller/cycle.ts";
+import { finalize, verifyBackfillLanding } from "../src/controller/cycle.ts";
 
 const hash = (s: string) => "sha256:" + createHash("sha256").update(s).digest("hex");
 
@@ -481,7 +481,17 @@ for (const [objectFormat, imageEnabled] of [
     refs.set("tags/v1.3.0", base);
     await assert.rejects(run("promote"), /Conflicting tag/u);
     refs.delete("tags/v1.3.0");
-    await run("promote");
+    const app = new Remote(repository, "synthetic", bot);
+    if (imageEnabled) {
+      await assert.rejects(
+        finalize(root, app, "promote", { imagePublication: false }),
+        /image-enabled/u,
+      );
+      assert.equal(refs.has("tags/v1.3.0"), false);
+      await run("promote");
+    } else {
+      await finalize(root, app, "promote", { imagePublication: false });
+    }
     assert.equal(refs.get("tags/v1.3.0"), landing);
     // Publication obeys the reviewed setting even if repository settings later change.
     process.env.ROLLING_RELEASE_IMAGE_ENABLED = String(!imageEnabled);
