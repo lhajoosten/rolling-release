@@ -741,7 +741,12 @@ async function publishRelease(context: FinalizeContext, target: string | null) {
   matchingRelease(await remote.request(path), tag, review.markdown);
 }
 
-export async function finalize(root: string, remote: Remote, mode: "promote" | "publish") {
+export async function finalize(
+  root: string,
+  remote: Remote,
+  mode: "promote" | "publish",
+  options: { imagePublication?: false } = {},
+) {
   const pull = await eventPull(remote);
   if (object(pull.head).ref !== branch) {
     if (process.env.ROLLING_RELEASE_RETRY_PR)
@@ -749,6 +754,9 @@ export async function finalize(root: string, remote: Remote, mode: "promote" | "
     return;
   }
   const { review, landing } = await verifyLanded(root, remote, pull);
+  if (options.imagePublication === false && review.publishImage !== false) {
+    throw new Error("This release requires the image-enabled release workflow.");
+  }
   const tag = "v" + review.version;
   const recheck = async () => {
     const main = await remote.ref("heads/main");
