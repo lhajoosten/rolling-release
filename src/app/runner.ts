@@ -18,25 +18,28 @@ export interface RunnerConfig {
   catalog: string;
 }
 
+function matchesMerge(pull: Record<string, unknown>, merge: Merge) {
+  const base = object(pull.base);
+  const repo = object(base.repo);
+  return (
+    pull.number === merge.pullNumber &&
+    pull.merged === true &&
+    pull.state === "closed" &&
+    pull.merge_commit_sha === merge.landing &&
+    base.ref === "main" &&
+    repo.id === merge.repositoryId &&
+    repo.full_name === merge.repository
+  );
+}
+
 export async function releaseRoute(remote: Remote, merge: Merge) {
   const [branch, pull] = await Promise.all([
     remote.request("branches/main").then(object),
     remote.request(`pulls/${merge.pullNumber}`).then(object),
   ]);
   if (branch.protected !== true) throw new Error("Release writes require protected main.");
-  const base = object(pull.base);
-  const repo = object(base.repo);
-  if (
-    pull.number !== merge.pullNumber ||
-    pull.merged !== true ||
-    pull.state !== "closed" ||
-    pull.merge_commit_sha !== merge.landing ||
-    base.ref !== "main" ||
-    repo.id !== merge.repositoryId ||
-    repo.full_name !== merge.repository
-  ) {
+  if (!matchesMerge(pull, merge))
     throw new Error("The webhook does not match the merged pull request.");
-  }
   if (!remote.owned(pull, "release/next")) return "propose";
   if (object(pull.merged_by).type !== "User") {
     throw new Error("A maintainer must merge the release proposal.");
