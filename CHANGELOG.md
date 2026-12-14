@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.12.0
+
+### ✨ Features
+
+- run releases through a GitHub App webhook ([#216](https://github.com/lhajoosten/rolling-release/pull/216)) by [@lhajoosten](https://github.com/lhajoosten)
+
+### 🔧 Internal maintenance
+
+- verify webhook publication recovery ([#218](https://github.com/lhajoosten/rolling-release/pull/218)) by [@lhajoosten](https://github.com/lhajoosten)
+
+[Full changelog v0.11.0...v0.12.0](https://github.com/lhajoosten/rolling-release/compare/v0.11.0...v0.12.0)
+
 ## v0.11.0
 
 ### ✨ Features

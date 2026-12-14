@@ -1,52 +1,34 @@
 {
   "schema": 1,
-  "producer": "69a047b289a6f0ae42be24cfb97b1af6bd266b67",
+  "producer": "56a47742ddaa217e7f8210e1bc9724d5f536bfb7",
   "repository": "lhajoosten/rolling-release",
   "branch": "main",
-  "baseline": "3424699763853243c2f6ebed667087692a603629",
-  "source": "69a047b289a6f0ae42be24cfb97b1af6bd266b67",
-  "previousVersion": "0.10.2",
+  "baseline": "292806fb6ee0799cbbdfc1fe15106ce1cc5938f7",
+  "source": "56a47742ddaa217e7f8210e1bc9724d5f536bfb7",
+  "previousVersion": "0.11.0",
   "changes": [
     {
-      "number": 205,
-      "title": "ci(lint): enforce strict checks with Lint Gate v0.5.0",
+      "number": 216,
+      "title": "feat(release): run releases through a GitHub App webhook",
       "author": "lhajoosten",
       "requiredAction": null
     },
     {
-      "number": 207,
-      "title": "fix(release): verify earlier landings in overlapping merge histories",
-      "author": "lhajoosten",
-      "requiredAction": null
-    },
-    {
-      "number": 209,
-      "title": "fix(release): confirm timestamp-only updates without mixing snapshots",
-      "author": "lhajoosten",
-      "requiredAction": null
-    },
-    {
-      "number": 211,
-      "title": "chore(ci): inventory dependencies with Upkeep v0.8.0",
-      "author": "lhajoosten",
-      "requiredAction": null
-    },
-    {
-      "number": 213,
-      "title": "feat(ci): validate scoped PR titles with the release planner",
+      "number": 218,
+      "title": "test(release): verify webhook publication recovery",
       "author": "lhajoosten",
       "requiredAction": null
     }
   ],
-  "version": "0.11.0",
+  "version": "0.12.0",
   "files": [
     {
       "path": "CHANGELOG.md",
-      "sha256": "a9b058604771c2a3ce380c96874fe201f565d10f62e85fe61092335b9271a0c8"
+      "sha256": "967b0abded5644d783f014a99b833de1c18db59fe5532077d0ec0c3254425035"
     },
     {
       "path": "package.json",
-      "sha256": "b23a7d17993677e031d03b91c38a3e097dfb46c3a76f548f88779ae3116e09c5"
+      "sha256": "3d2ab0753507f7ea0a6add9fbf074e7001bc150de935b447498c77920e25406d"
     }
   ]
 }
