@@ -123,10 +123,25 @@ void test("consumer caller delegates routing and keeps proposal checks read-only
   assert.equal(caller.hasIn(["on", "pull_request_target"]), false);
   assert.equal(caller.getIn(["jobs", "proposal-check", "permissions", "contents"]), "read");
   assert.equal(caller.hasIn(["jobs", "proposal-check", "secrets"]), false);
-  assert.match(
-    String(caller.getIn(["jobs", "release", "uses"])),
-    /release-cycle\.yaml@consumer-v1$/u,
+  const providerPath = "lhajoosten/rolling-release/.github/workflows/";
+  const release = String(caller.getIn(["jobs", "release", "uses"]));
+  const pin = release.split("@")[1];
+  assert.match(pin ?? "", /^[0-9a-f]{40}$/u);
+  assert.equal(release, `${providerPath}release-cycle.yaml@${pin}`);
+  assert.equal(
+    caller.getIn(["jobs", "proposal-check", "uses"]),
+    `${providerPath}release-quality.yaml@${pin}`,
   );
+  for (const [file, job, workflow] of [
+    ["release-quality-caller", "release-quality", "release-quality"],
+    ["changelog-backfill-caller", "backfill", "changelog-backfill"],
+  ] as const) {
+    const example = parseDocument(
+      await readFile(new URL(`../examples/${file}.yaml`, import.meta.url), "utf8"),
+    );
+    assert.deepEqual(example.errors, []);
+    assert.equal(example.getIn(["jobs", job, "uses"]), `${providerPath}${workflow}.yaml@${pin}`);
+  }
   const provider = parseDocument(
     await readFile(new URL("../.github/workflows/release-cycle.yaml", import.meta.url), "utf8"),
   );

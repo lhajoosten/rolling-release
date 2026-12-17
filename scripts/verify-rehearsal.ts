@@ -304,8 +304,12 @@ async function verifyRecordedRun(
   await verifyLeafJob(get, runId, jobName, conclusion, "Rehearsal leaf job mismatch");
 }
 
-async function callerTemplate() {
-  return readFile(new URL("../examples/release-cycle.yaml", import.meta.url), "utf8");
+async function callerTemplate(ref: string) {
+  const template = await readFile(
+    new URL("../examples/release-cycle.yaml", import.meta.url),
+    "utf8",
+  );
+  return template.replaceAll(/(release-(?:cycle|quality)\.yaml@)[0-9a-f]{40}$/gmu, `$1${ref}`);
 }
 
 async function verifyPinPreview(e: Evidence, get: Get) {
@@ -322,7 +326,7 @@ async function verifyPinPreview(e: Evidence, get: Get) {
   )
     throw new Error("Immutable pin preview mismatch");
   const commit = str(pin.head_sha, sha);
-  const caller = (await callerTemplate()).replaceAll("@consumer-v1", `@${e.candidate}`);
+  const caller = await callerTemplate(e.candidate);
   await verifyCaller(get, commit, caller, "Immutable pin caller mismatch");
   await verifyLeafJob(
     get,
@@ -356,7 +360,7 @@ export async function verifyEvidence(
   const advancedSha = await verifyMainAdvance(e, get);
   await verifyPublishedRelease(e, get, released.pull.body);
 
-  const caller = (await callerTemplate()).replaceAll("@consumer-v1", "@consumer-rehearsal-v1");
+  const caller = await callerTemplate("consumer-rehearsal-v1");
   const context = { evidence: e, advancedSha, proposalSource: next.review.source, caller, get };
   const pulls = new Map([
     [e.releasePr, released.pull],
