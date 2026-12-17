@@ -257,15 +257,12 @@ async function replayReviewedHead(evidence: ReviewedHead) {
   )
     throw new Error("Release PR head changed after producer selection");
   const runtime = await reviewFunctions(sha(record.producer));
-  const plan = runtime.planRelease({ repository, previousVersion, changes });
+  const { targetMajor, versionDirectories } = await readReleaseConfig(root, source);
+  const plan = runtime.planRelease({ repository, previousVersion, changes, targetMajor });
   if (plan.kind !== "release") throw new Error("Pending changes cannot authorize publication");
-  const files = await generated(
-    evidence,
-    plan,
-    (await readReleaseConfig(root, source)).versionDirectories,
-    runtime.planVersionFiles,
-  );
+  const files = await generated(evidence, plan, versionDirectories, runtime.planVersionFiles);
   const review = runtime.verifyReview(record, {
+    targetMajor,
     producer: sha(record.producer),
     ...(record.publishImage === false ? { publishImage: false as const } : {}),
     repository,
@@ -516,6 +513,7 @@ function imagePublicationSetting(
 
 type ExistingProposal = NonNullable<Awaited<ReturnType<Remote["openProposal"]>>>;
 type ProposalContext = {
+  targetMajor: number | undefined;
   directories: VersionDirectories | undefined;
   root: string;
   remote: Remote;
@@ -590,6 +588,7 @@ async function writePlannedProposal(
   const { remote, preview, source, baseline, previousVersion } = context;
   const files = await generated(context, plan, context.directories);
   const record = createReview({
+    targetMajor: context.targetMajor,
     ...(imageSetting === "false" ? { publishImage: false as const } : {}),
     producer: sha(process.env.ROLLING_RELEASE_PRODUCER_SHA),
     repository: remote.repository,
@@ -649,7 +648,12 @@ export async function propose(
   if (previousVersion && (await remote.tag("v" + previousVersion)) !== baseline)
     throw new Error("Baseline tag changed");
   const changes = await readChanges(root, remote.repository, baseline, source);
-  const plan = planRelease({ repository: remote.repository, previousVersion, changes });
+  const plan = planRelease({
+    repository: remote.repository,
+    previousVersion,
+    changes,
+    targetMajor: config.targetMajor,
+  });
   const { pr, head } = await openCurrentProposal(root, remote);
   if (plan.kind === "pending") {
     if (pr) throw new Error("Pending changes cannot authorize the existing release proposal");
@@ -665,6 +669,7 @@ export async function propose(
     baseline,
     previousVersion,
     directories: config.versionDirectories,
+    targetMajor: config.targetMajor,
   };
   const old = pr ? await readExistingProposal(context, pr) : null;
   await writePlannedProposal(context, plan, changes, imageSetting, pr, head, old);

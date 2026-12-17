@@ -53,3 +53,44 @@ void test("credits a captured GitHub App bot without injecting Markdown", () => 
   });
   assert.ok(output.includes("[@dependabot&#91;bot&#93;](https://github.com/dependabot%5Bbot%5D)"));
 });
+
+void test("targetMajor requests one major without manufacturing a breaking change", () => {
+  const request = {
+    ...input,
+    changes: [
+      {
+        number: 44,
+        title: "chore(release): declare stability",
+        author: null,
+        requiredAction: null,
+      },
+    ],
+    previousVersion: "0.13.0",
+    targetMajor: 1,
+  };
+  const first = planRelease(request);
+  assert.equal(first.kind, "release");
+  assert.equal(first.version, "1.0.0");
+  assert.match(first.markdown, /declare stability/u);
+  assert.doesNotMatch(first.markdown, /Breaking/u);
+  assert.deepEqual(planRelease({ ...request, changes: [] }), { kind: "pending" });
+  assert.deepEqual(planRelease({ ...request, previousVersion: "1.0.0" }), { kind: "pending" });
+  assert.deepEqual(planRelease({ ...input, targetMajor: 1 }), planRelease(input));
+  const later = { ...input, previousVersion: "2.0.1" };
+  assert.deepEqual(planRelease({ ...later, targetMajor: 1 }), planRelease(later));
+  const next = planRelease({ ...input, targetMajor: 2 });
+  assert.equal(next.kind, "release");
+  assert.equal(next.version, "2.0.0");
+  const initial = planRelease({ ...request, previousVersion: null });
+  assert.equal(initial.kind, "release");
+  assert.equal(initial.version, "1.0.0");
+});
+
+void test("targetMajor rejects invalid values and skipped majors", () => {
+  for (const targetMajor of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, 3])
+    assert.throws(() => planRelease({ ...input, targetMajor }), /targetMajor/u);
+  assert.throws(
+    () => planRelease({ ...input, previousVersion: null, targetMajor: 2 }),
+    /targetMajor/u,
+  );
+});
