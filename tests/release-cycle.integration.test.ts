@@ -68,11 +68,29 @@ for (const [objectFormat, imageEnabled] of [
     git(["config", "user.email", "test@example.invalid"]);
     git(["commit", "--allow-empty", "-qm", "Start"]);
     const start = git(["rev-parse", "HEAD"]);
-    if (objectFormat === "sha256") {
+    const nested = objectFormat === "sha256";
+    const cargo = nested ? "services/native/" : "";
+    const node = nested ? "web/" : "";
+    if (nested) {
+      mkdirSync(join(root, cargo), { recursive: true });
+      mkdirSync(join(root, node));
+      mkdirSync(join(root, "api"));
+      writeFileSync(
+        join(root, "api/pyproject.toml"),
+        '[project]\nname = "api"\nversion = "1.2.3"\n',
+      );
+      writeFileSync(
+        join(root, "api/uv.lock"),
+        'version = 1\n[[package]]\nname = "api"\nversion = "1.2.3"\nsource = { editable = "." }\n',
+      );
       mkdirSync(join(root, ".rolling-release"));
       writeFileSync(
         join(root, ".rolling-release", "config.json"),
-        JSON.stringify({ startSha: start, publishImage: imageEnabled }),
+        JSON.stringify({
+          startSha: start,
+          publishImage: imageEnabled,
+          versionDirectories: { node: "web", python: "api", cargo: "services/native" },
+        }),
       );
       git(["add", ".rolling-release/config.json"]);
       process.env.ROLLING_RELEASE_IMAGE_ENABLED = "";
@@ -82,28 +100,38 @@ for (const [objectFormat, imageEnabled] of [
     const old = "# Changelog\n\n## v1.2.3\n\n- Previously released text.\n";
     writeFileSync(join(root, "CHANGELOG.md"), old);
     writeFileSync(
-      join(root, "Cargo.toml"),
+      join(root, cargo, "Cargo.toml"),
       '[workspace]\nmembers = ["crates/core"]\n[workspace.package]\nversion = "1.2.3"\n',
     );
-    mkdirSync(join(root, "crates/core"), { recursive: true });
+    mkdirSync(join(root, cargo, "crates/core"), { recursive: true });
     writeFileSync(
-      join(root, "crates/core/Cargo.toml"),
+      join(root, cargo, "crates/core/Cargo.toml"),
       '[package]\nname = "widget"\nversion.workspace = true\n',
     );
     writeFileSync(
-      join(root, "Cargo.lock"),
+      join(root, cargo, "Cargo.lock"),
       'version = 4\n\n[[package]]\nname = "widget"\nversion = "1.2.3"\n',
     );
-    mkdirSync(join(root, "packages", "shared λ"), { recursive: true });
+    mkdirSync(join(root, node, "packages", "shared λ"), { recursive: true });
     writeFileSync(
-      join(root, "package.json"),
+      join(root, node, "package.json"),
       JSON.stringify({ name: "widget", version: "1.2.3", workspaces: ["packages/*"] }),
     );
     writeFileSync(
-      join(root, "packages", "shared λ", "package.json"),
+      join(root, node, "packages", "shared λ", "package.json"),
       JSON.stringify({ name: "shared", version: "1.2.3" }),
     );
-    git(["add", "CHANGELOG.md", "Cargo.toml", "Cargo.lock", "crates", "package.json", "packages"]);
+    if (nested) git(["add", "CHANGELOG.md", "services", "web", "api"]);
+    else
+      git([
+        "add",
+        "CHANGELOG.md",
+        "Cargo.toml",
+        "Cargo.lock",
+        "crates",
+        "package.json",
+        "packages",
+      ]);
     git(["commit", "-qm", "Bootstrap"]);
     const base = git(["rev-parse", "HEAD"]);
     git(["tag", "v1.2.3", base]);
@@ -449,7 +477,14 @@ for (const [objectFormat, imageEnabled] of [
     assert.equal(writes.length, n);
     const expected = readFileSync(new URL("./fixtures/release-golden.md", import.meta.url), "utf8");
     assert.equal(git(["show", head + ":CHANGELOG.md"]) + "\n", expected);
-    assert.match(git(["show", head + ":Cargo.lock"]), /version = "1.3.0"/u);
+    for (const path of [
+      node + "package.json",
+      node + "packages/shared λ/package.json",
+      cargo + "Cargo.toml",
+      ...(nested ? ["api/pyproject.toml", "api/uv.lock"] : []),
+    ])
+      assert.match(git(["show", head + ":" + path]), /1\.3\.0/u, path);
+    assert.match(git(["show", head + ":" + cargo + "Cargo.lock"]), /version = "1.3.0"/u);
     landing = git([
       "commit-tree",
       git(["rev-parse", head + "^{tree}"]),

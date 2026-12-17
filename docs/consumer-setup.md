@@ -20,6 +20,22 @@ The planner reads the file from the exact source commit that it reviews. Replay 
 
 ## Version files
 
+By default, Rolling Release looks for each ecosystem at the repository root. To release projects in subdirectories, set `versionDirectories` in `.rolling-release/config.json`. Each entry replaces root discovery for that ecosystem. Omit an entry to keep its default.
+
+```json
+{
+  "versionDirectories": {
+    "node": "frontend",
+    "python": "backend",
+    "cargo": "services/native"
+  }
+}
+```
+
+This example requires `frontend/package.json`, `backend/pyproject.toml` and `services/native/Cargo.toml`. Use one repository-relative directory per ecosystem with forward slashes. Missing manifests, absolute paths, symlinks, empty segments and `.` or `..` segments block planning.
+
+Point each entry at the project or workspace root. Rolling Release resolves supported lockfiles and workspace members from that directory and updates them to the shared release version. Proposal checks use the settings from the reviewed source commit. The changelog and review record stay at their usual repository paths.
+
 | Project | Managed files                                                                                                                                                                  |
 | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | npm     | Root and shared `package.json` versions and first-party references, plus `package-lock.json` or `npm-shrinkwrap.json` mirrors                                                  |

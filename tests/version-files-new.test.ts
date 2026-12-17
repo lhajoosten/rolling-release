@@ -3,6 +3,7 @@ import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { parseVersionDirectories } from "../src/release/version-paths.ts";
 import { planVersionFiles } from "../src/release/version-files.ts";
 
 void test("plans shared Cargo updates without changing the source or external lock entry", async () => {
@@ -246,4 +247,53 @@ void test("npm v2 workspace dependency mirrors remain consistent with packages e
     leaf: { version: "file:pkgs/leaf" },
     external: { version: "1.2.3" },
   });
+});
+
+void test("configured roots replace discovery per ecosystem and require safe manifests", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "release-roots-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(join(root, "package.json"), '{"version":"9.9.9"}');
+  await writeFile(join(root, "pyproject.toml"), '[project]\nversion = "1.2.3"\n');
+  await mkdir(join(root, "web"));
+  await writeFile(join(root, "web/package.json"), '{"version":"1.2.3"}');
+  await writeFile(
+    join(root, "web/package-lock.json"),
+    '{"lockfileVersion":3,"version":"1.2.3","packages":{"":{"version":"1.2.3"}}}',
+  );
+  const changes = await planVersionFiles(root, "1.2.3", "1.3.0", { node: "web" });
+  assert.deepEqual([...changes.keys()].toSorted(), [
+    "pyproject.toml",
+    "web/package-lock.json",
+    "web/package.json",
+  ]);
+  assert.equal(
+    changes.get("web/package-lock.json"),
+    '{"lockfileVersion":3,"version":"1.3.0","packages":{"":{"version":"1.3.0"}}}',
+  );
+  await symlink(root, join(root, "link"), "dir");
+  await assert.rejects(planVersionFiles(root, "1.2.3", "1.3.0", { node: "link/web" }), /symlink/u);
+  for (const key of ["node", "python", "cargo"])
+    await assert.rejects(
+      planVersionFiles(root, "1.2.3", "1.3.0", { node: "web", [key]: "missing" }),
+      /missing\//u,
+    );
+});
+
+void test("rejects malformed configuration and unsafe version directories", () => {
+  for (const value of [null, [], { rust: "native" }, { node: 42 }, { python: ["api"] }])
+    assert.throws(() => parseVersionDirectories(value), /versionDirectories/u);
+  for (const cargo of [
+    "",
+    "/abs",
+    "../native",
+    "a/../b",
+    "./native",
+    "x//y",
+    "x/",
+    "a/.Git/b",
+    "C:\\path",
+    "apps/*",
+    "a\0b",
+  ])
+    assert.throws(() => parseVersionDirectories({ cargo }), /versionDirectories.cargo/u);
 });
