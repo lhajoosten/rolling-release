@@ -8,9 +8,14 @@ import { planPythonWorkspace } from "./python-workspace.ts";
 import { planPoetryWorkspace } from "./poetry-workspace.ts";
 import { updateUvLockVersion } from "./uv-version.ts";
 import { record, updatePackageVersion, updatePyprojectVersion } from "./version-adapters.ts";
-import { isCargoManifest, maxCargoMembers } from "./version-paths.ts";
 import type { VersionPlan } from "./version-adapters.ts";
-import type { CargoPath } from "./version-paths.ts";
+import {
+  isCargoManifest,
+  maxCargoMembers,
+  parseVersionDirectories,
+  type VersionDirectories,
+  type CargoPath,
+} from "./version-paths.ts";
 
 const stableVersion = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/u;
 
@@ -82,89 +87,84 @@ async function applyNodeUpdates(
   shrinkwrap: string | null,
   plan: VersionPlan,
   get: ReturnType<typeof versionFileReader>,
-  result: Map<string, string | Uint8Array>,
 ) {
-  {
-    for (const path of ["bun.lock", "bun.lockb"]) {
-      if ((await get(path)) !== null) throw new Error(`${path} updates are not yet supported.`);
-    }
+  for (const path of ["bun.lock", "bun.lockb"]) {
+    if ((await get(path)) !== null) throw new Error(`${path} updates are not yet supported.`);
   }
-  {
-    const update = updatePackageVersion(node, plan);
-    if (update.content !== node) result.set("package.json", update.content);
-    const lock = npm ?? shrinkwrap;
-    const path = npm ? "package-lock.json" : "npm-shrinkwrap.json";
-    if (lock) {
-      const updated = updateNpmLockVersion(lock, path, update.version, plan);
-      if (updated !== lock) result.set(path, updated);
-    }
+
+  const result = new Map<string, string>();
+  const update = updatePackageVersion(node, plan);
+  if (update.content !== node) result.set("package.json", update.content);
+  const lock = npm ?? shrinkwrap;
+  const path = npm ? "package-lock.json" : "npm-shrinkwrap.json";
+  if (lock) {
+    const updated = updateNpmLockVersion(lock, path, update.version, plan);
+    if (updated !== lock) result.set(path, updated);
   }
+  return result;
 }
+
+type ProjectRoot = Awaited<ReturnType<typeof projectRoot>>;
+type VersionChanges = Map<string, string | Uint8Array>;
 
 async function planNodeUpdates(
-  directory: string,
-  node: string | null,
-  npm: string | null,
-  shrinkwrap: string | null,
+  project: ProjectRoot,
   plan: VersionPlan,
-  get: ReturnType<typeof versionFileReader>,
-  result: Map<string, string | Uint8Array>,
   nextVersion: string,
+  result: VersionChanges,
 ) {
-  const workspace = node
-    ? await planNodeWorkspace(directory, plan.currentVersion, nextVersion)
-    : null;
-  if (workspace) {
-    for (const [path, content] of workspace) result.set(path, content);
-  } else if (node) {
-    await applyNodeUpdates(node, npm, shrinkwrap, plan, get, result);
-  }
+  const { directory, source: node, get, pathFor } = project;
+  const [npm, shrinkwrap] = await Promise.all([
+    get("package-lock.json"),
+    get("npm-shrinkwrap.json"),
+  ]);
+  if (npm && shrinkwrap) throw new Error("Only one npm lockfile is supported.");
+  if ((npm || shrinkwrap) && !node) throw new Error("npm lockfile requires package.json.");
+  if (!node) return;
+  const workspace = await planNodeWorkspace(directory, plan.currentVersion, nextVersion);
+  const files = workspace ?? (await applyNodeUpdates(node, npm, shrinkwrap, plan, get));
+  for (const [path, content] of files) result.set(pathFor(path), content);
 }
 
-function applyPythonUpdates(
-  python: string,
-  uv: string | null,
-  plan: VersionPlan,
-  result: Map<string, string | Uint8Array>,
-) {
-  {
-    const update = updatePyprojectVersion(python, plan);
-    if (update.content !== python) result.set("pyproject.toml", update.content);
-    if (uv) {
-      const updated = updateUvLockVersion(python, uv, update, plan);
-      if (updated !== uv) result.set("uv.lock", updated);
-    }
+function applyPythonUpdates(python: string, uv: string | null, plan: VersionPlan) {
+  const result = new Map<string, string>();
+  const update = updatePyprojectVersion(python, plan);
+  if (update.content !== python) result.set("pyproject.toml", update.content);
+  if (uv) {
+    const updated = updateUvLockVersion(python, uv, update, plan);
+    if (updated !== uv) result.set("uv.lock", updated);
   }
+  return result;
 }
 
 async function planPythonUpdates(
-  directory: string,
-  python: string | null,
-  uv: string | null,
+  project: ProjectRoot,
   plan: VersionPlan,
-  result: Map<string, string | Uint8Array>,
   nextVersion: string,
+  result: VersionChanges,
 ) {
+  const { directory, source: python, get, pathFor } = project;
+  const uv = await get("uv.lock");
+  if (uv && !python) throw new Error("uv.lock requires pyproject.toml.");
   if (!python) return;
   const pythonWorkspace = await planPythonWorkspace(directory, plan.currentVersion, nextVersion);
   const poetryWorkspace = await planPoetryWorkspace(directory, plan.currentVersion, nextVersion);
   if (pythonWorkspace && poetryWorkspace)
     throw new Error("Combining uv and Poetry workspaces is unsupported.");
-  if (pythonWorkspace) for (const [path, content] of pythonWorkspace) result.set(path, content);
-  if (poetryWorkspace) for (const [path, content] of poetryWorkspace) result.set(path, content);
-  if (!pythonWorkspace && !poetryWorkspace) applyPythonUpdates(python, uv, plan, result);
+  const files = pythonWorkspace ?? poetryWorkspace ?? applyPythonUpdates(python, uv, plan);
+  for (const [path, content] of files) result.set(pathFor(path), content);
 }
 
-function validateInputFiles(
-  node: string | null,
-  npm: string | null,
-  shrinkwrap: string | null,
-  python: string | null,
-  uv: string | null,
-) {
-  if (npm && shrinkwrap) throw new Error("Only one npm lockfile is supported.");
-  if ((npm || shrinkwrap) && !node) throw new Error("npm lockfile requires package.json.");
-  if (uv && !python) throw new Error("uv.lock requires pyproject.toml.");
+// Keep adapter paths relative to their workspace. Check every prefix from the
+// checkout root before handing a directory to an adapter that reads it directly.
+async function projectRoot(root: string, prefix: string | undefined, manifest: string) {
+  const read = versionFileReader(root);
+  const pathFor = (path: string) => (prefix ? prefix + "/" + path : path);
+  const get = (path: string) => read(pathFor(path));
+  const source = await get(manifest);
+  if (prefix && !source?.trim())
+    throw new Error("Missing or empty configured manifest: " + pathFor(manifest));
+  return { directory: join(root, prefix ?? ""), get, source, pathFor };
 }
 
 /** Plan edits without changing the worktree. Reject missing or unsafe input rather than guessing. */
@@ -172,31 +172,29 @@ export async function planVersionFiles(
   root: string,
   previousVersion: string | null,
   nextVersion: string,
+  directories: VersionDirectories = {},
 ): Promise<ReadonlyMap<string, string | Uint8Array>> {
   if (
     (previousVersion !== null && !stableVersion.test(previousVersion)) ||
     !stableVersion.test(nextVersion)
   )
     throw new Error("Expected stable versions.");
-  const directory = resolve(root);
-  const get = versionFileReader(directory);
+  const paths = parseVersionDirectories(directories);
+  const checkout = resolve(root);
   const plan = { currentVersion: previousVersion, nextVersion };
-  const [node, npm, shrinkwrap, python, uv, cargoRoot] = await Promise.all([
-    get("package.json"),
-    get("package-lock.json"),
-    get("npm-shrinkwrap.json"),
-    get("pyproject.toml"),
-    get("uv.lock"),
-    get("Cargo.toml"),
+  const [node, python, cargo] = await Promise.all([
+    projectRoot(checkout, paths.node, "package.json"),
+    projectRoot(checkout, paths.python, "pyproject.toml"),
+    projectRoot(checkout, paths.cargo, "Cargo.toml"),
   ]);
-  validateInputFiles(node, npm, shrinkwrap, python, uv);
-  const result = new Map<string, string | Uint8Array>();
-  await planNodeUpdates(directory, node, npm, shrinkwrap, plan, get, result, nextVersion);
-  await planPythonUpdates(directory, python, uv, plan, result, nextVersion);
-  const cargoMembers = await findCargoMembers(directory, cargoRoot);
-  const cargoContents = await readCargoContents(get, cargoMembers);
-  const cargo = updateCargoVersions(cargoContents, plan, cargoMembers);
-  for (const file of cargo?.files ?? [])
-    if (file.before !== file.after) result.set(file.path, file.after);
+  const result: VersionChanges = new Map();
+  await planNodeUpdates(node, plan, nextVersion, result);
+  await planPythonUpdates(python, plan, nextVersion, result);
+
+  const cargoMembers = await findCargoMembers(cargo.directory, cargo.source);
+  const cargoContents = await readCargoContents(cargo.get, cargoMembers);
+  const updates = updateCargoVersions(cargoContents, plan, cargoMembers);
+  for (const file of updates?.files ?? [])
+    if (file.before !== file.after) result.set(cargo.pathFor(file.path), file.after);
   return result;
 }

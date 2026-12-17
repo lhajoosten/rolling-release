@@ -1,3 +1,4 @@
+import type { VersionDirectories } from "../release/version-paths.ts";
 import { releaseEventNumber } from "./event.ts";
 import { gitEnvironment } from "../git.ts";
 import { execFile } from "node:child_process";
@@ -72,14 +73,14 @@ async function checkedOut<T>(
 }
 
 async function generated(
-  root: string,
-  source: string,
-  version: string,
-  previous: string | null,
-  markdown: string,
+  { root, source, previousVersion }: Pick<ProposalContext, "root" | "source" | "previousVersion">,
+  { version, markdown }: ReleasePlan,
+  directories: VersionDirectories | undefined,
   versionsFor = planVersionFiles,
 ) {
-  const versions = await checkedOut(root, source, (dir) => versionsFor(dir, previous, version));
+  const versions = await checkedOut(root, source, (dir) =>
+    versionsFor(dir, previousVersion, version, directories),
+  );
   const files = new Map(versions);
   files.set("CHANGELOG.md", prependRelease(await blob(root, source, "CHANGELOG.md"), markdown));
   return files;
@@ -163,7 +164,7 @@ async function verifyHead(root: string, remote: Remote, head: string, existingNo
 
 function isReviewedFilePath(path: string) {
   return (
-    /^(?:(?:[^/\\\0]+\/)*(?:package\.json|Cargo\.toml|pyproject\.toml)|CHANGELOG\.md|Cargo\.lock|package-lock\.json|npm-shrinkwrap\.json|uv\.lock|poetry\.lock|bun\.lock|pnpm-lock\.yaml)$/u.test(
+    /^(?:(?:[^/\\\0]+\/)*(?:package\.json|Cargo\.toml|pyproject\.toml|Cargo\.lock|package-lock\.json|npm-shrinkwrap\.json|uv\.lock|poetry\.lock|bun\.lock|pnpm-lock\.yaml)|CHANGELOG\.md)$/u.test(
       path,
     ) &&
     !path.split("/").some((part) => part === "." || part === ".." || part.toLowerCase() === ".git")
@@ -259,11 +260,9 @@ async function replayReviewedHead(evidence: ReviewedHead) {
   const plan = runtime.planRelease({ repository, previousVersion, changes });
   if (plan.kind !== "release") throw new Error("Pending changes cannot authorize publication");
   const files = await generated(
-    root,
-    source,
-    plan.version,
-    previousVersion,
-    plan.markdown,
+    evidence,
+    plan,
+    (await readReleaseConfig(root, source)).versionDirectories,
     runtime.planVersionFiles,
   );
   const review = runtime.verifyReview(record, {
@@ -517,6 +516,7 @@ function imagePublicationSetting(
 
 type ExistingProposal = NonNullable<Awaited<ReturnType<Remote["openProposal"]>>>;
 type ProposalContext = {
+  directories: VersionDirectories | undefined;
   root: string;
   remote: Remote;
   preview: boolean;
@@ -587,8 +587,8 @@ async function writePlannedProposal(
   head: string | null,
   old: Awaited<ReturnType<typeof verifyHead>> | null,
 ) {
-  const { root, remote, preview, source, baseline, previousVersion } = context;
-  const files = await generated(root, source, plan.version, previousVersion, plan.markdown);
+  const { remote, preview, source, baseline, previousVersion } = context;
+  const files = await generated(context, plan, context.directories);
   const record = createReview({
     ...(imageSetting === "false" ? { publishImage: false as const } : {}),
     producer: sha(process.env.ROLLING_RELEASE_PRODUCER_SHA),
@@ -657,18 +657,17 @@ export async function propose(
     return;
   }
   const imageSetting = imagePublicationSetting(remote, config);
-  const old = pr
-    ? await readExistingProposal({ root, remote, preview, source, baseline, previousVersion }, pr)
-    : null;
-  await writePlannedProposal(
-    { root, remote, preview, source, baseline, previousVersion },
-    plan,
-    changes,
-    imageSetting,
-    pr,
-    head,
-    old,
-  );
+  const context = {
+    root,
+    remote,
+    preview,
+    source,
+    baseline,
+    previousVersion,
+    directories: config.versionDirectories,
+  };
+  const old = pr ? await readExistingProposal(context, pr) : null;
+  await writePlannedProposal(context, plan, changes, imageSetting, pr, head, old);
 }
 function matchingRelease(raw: unknown, tag: string, markdown: string) {
   const data = object(raw);
