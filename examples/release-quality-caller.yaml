@@ -7,7 +7,7 @@ permissions:
   pull-requests: read
 jobs:
   release-quality:
-    uses: lhajoosten/rolling-release/.github/workflows/release-quality.yaml@consumer-v1
+    uses: lhajoosten/rolling-release/.github/workflows/release-quality.yaml@2025fccdfb5e2d3ed5f9fbaad7d7798ce9042cc8
     with:
       bot: ${{ vars.ROLLING_RELEASE_BOT }}
       start-sha: ${{ vars.ROLLING_RELEASE_START_SHA }}

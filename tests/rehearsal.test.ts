@@ -122,7 +122,7 @@ const records = new Map<string, unknown>([
 ]);
 const caller = (
   await readFile(new URL("../examples/release-cycle.yaml", import.meta.url), "utf8")
-).replaceAll("@consumer-v1", "@consumer-rehearsal-v1");
+).replaceAll(/@[0-9a-f]{40}/gu, "@consumer-rehearsal-v1");
 for (const commit of [landing, oldLanding, triggerLanding])
   records.set(`contents/.github/workflows/rolling-release.yaml?ref=${commit}`, {
     encoding: "base64",
@@ -152,7 +152,7 @@ records.set(`contents/.github/workflows/rolling-release.yaml?ref=${pinHead}`, {
   encoding: "base64",
   content: Buffer.from(
     (await readFile(new URL("../examples/release-cycle.yaml", import.meta.url), "utf8")).replaceAll(
-      "@consumer-v1",
+      /@[0-9a-f]{40}/gu,
       `@${candidate}`,
     ),
   ).toString("base64"),
