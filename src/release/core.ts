@@ -7,6 +7,7 @@ export interface Change {
 }
 
 interface Input {
+  readonly targetMajor?: number | undefined;
   readonly repository: string;
   readonly previousVersion: string | null;
   readonly changes: readonly Change[];
@@ -149,12 +150,34 @@ export function renderRelease(input: Input & { readonly version: string }): stri
   return `${content.join("\n\n")}\n`;
 }
 
+export function parseTargetMajor(value: unknown): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1)
+    throw new Error("targetMajor must be a positive safe integer.");
+  return value;
+}
+
+function requestedMajor(input: Input): string | null {
+  if (input.targetMajor === undefined) return null;
+  const target = BigInt(parseTargetMajor(input.targetMajor));
+  const current = input.previousVersion === null ? 0n : versionParts(input.previousVersion)[0];
+  if (target > current + 1n) throw new Error("targetMajor cannot skip a major version.");
+  if (target <= current || !input.changes.length) return null;
+  return `${target}.0.0`;
+}
+
 export function planRelease(
   input: Input,
 ):
   | { readonly kind: "pending" }
   | { readonly kind: "release"; readonly version: string; readonly markdown: string } {
   const parsed = parse(input);
+  const requested = requestedMajor(input);
+  if (requested !== null)
+    return {
+      kind: "release",
+      version: requested,
+      markdown: renderRelease({ ...input, version: requested }),
+    };
   const bump = Math.max(0, ...parsed.map((entry) => entry.bump));
   if (!bump) return { kind: "pending" };
   let version = "0.1.0";

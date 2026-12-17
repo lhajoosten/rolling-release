@@ -3,6 +3,7 @@ import { planRelease } from "../release/core.ts";
 import type { Change } from "../release/core.ts";
 
 export interface ReviewInput {
+  readonly targetMajor?: number | undefined;
   readonly producer: string;
   readonly publishImage?: false;
   readonly repository: string;

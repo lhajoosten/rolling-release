@@ -18,13 +18,17 @@ function objectAssignHead(pull: Record<string, unknown>, sha: string) {
   pull.head = { ...object(pull.head), sha };
 }
 
-for (const [objectFormat, imageEnabled] of [
+for (const [objectFormat, imageEnabled, requestMajor] of [
   ["sha1", true],
   ["sha1", false],
   ["sha256", true],
   ["sha256", false],
-] as const)
-  void test(`${objectFormat} consumer release cycle recovers publication with image enabled: ${imageEnabled}`, async (t) => {
+  ["sha1", false, true],
+] as const) {
+  const scenario = requestMajor
+    ? "reviewed targetMajor creates and replays a maintenance-only proposal"
+    : `${objectFormat} consumer release cycle recovers publication with image enabled: ${imageEnabled}`;
+  void test(scenario, async (t) => {
     const root = mkdtempSync(join(tmpdir(), "release-cycle-"));
     const event = join(root, "event");
     t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -414,6 +418,37 @@ for (const [objectFormat, imageEnabled] of [
         }),
       );
     };
+    if (requestMajor) {
+      const file = ".rolling-release/config.json";
+      mkdirSync(join(root, ".rolling-release"));
+      writeFileSync(join(root, file), JSON.stringify({ targetMajor: "2" }));
+      git(["add", file]);
+      land(41, "chore(release): configure major", "alice", "configure", "main", base);
+      trigger(41);
+      await assert.rejects(run("propose"), /targetMajor.*positive/u);
+      assert.equal(writes.length, 0);
+      writeFileSync(join(root, file), JSON.stringify({ targetMajor: 2 }));
+      git(["add", file]);
+      land(42, "chore(release): request major", "alice", "major", "main", main);
+      trigger(42);
+      await run("preview");
+      assert.equal(writes.length, 0);
+      await run("propose");
+      const proposal = [...prs.values()].find((p) => p.state === "open");
+      assert.equal(proposal?.title, "chore(release): prepare v2.0.0");
+      const head = refs.get("heads/release/next");
+      assert.ok(head);
+      assert.equal(object(JSON.parse(git(["show", head + ":package.json"]))).version, "2.0.0");
+      assert.equal(
+        object(JSON.parse(git(["show", head + ":.rolling-release/review.json"]))).version,
+        "2.0.0",
+      );
+      const count = writes.length;
+      writeFileSync(join(root, file), "{}");
+      await run("propose");
+      assert.equal(writes.length, count);
+      return;
+    }
     const original = land(41, "feat(export): add CSV export", "alice", "export", "main", base);
     trigger(41);
     await run("preview");
@@ -623,3 +658,4 @@ for (const [objectFormat, imageEnabled] of [
     await assert.rejects(run("backfill"), /close the obsolete proposal/u);
     assert.equal(writes.length, beforeObsolete);
   });
+}

@@ -1,3 +1,4 @@
 {
-  "publishImage": true
+  "publishImage": true,
+  "targetMajor": 1
 }

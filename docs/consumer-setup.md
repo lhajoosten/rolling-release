@@ -2,7 +2,7 @@
 
 Use a GitHub repository whose release branch is `main`. Install a GitHub App with repository contents and pull request write access. Set `RELEASE_APP_ID`, `ROLLING_RELEASE_BOT` (the App login including `[bot]`) and the secret `ROLLING_RELEASE_PRIVATE_KEY`. Allow the publication job to write the repository's GHCR package. Use repository rulesets to reserve writes to `release/next` and `release/changelog-backfill` for this App, including preventing human edits to the caller on the proposal branch. The read-only `pull_request` check loads workflow configuration from the proposal merge, so confirm this restriction before relying on it as a required check. Protect `main` for manual publication retries. Make the release workflow the sole writer of version and candidate image tags.
 
-Copy [the release-cycle caller](../examples/release-cycle.yaml) to `.github/workflows/rolling-release.yaml`. It installs both the read-only proposal check and the release cycle. Install the separate manual backfill caller only when needed. The examples pin the published [v0.13.0](https://github.com/lhajoosten/rolling-release/releases/tag/v0.13.0) commit. To upgrade, review the target release and update both workflow references to its full commit SHA in one PR. Update any separate title or backfill callers at the same time. Do not install the older separate release-quality example alongside this caller. For the first release without a stable tag, set `ROLLING_RELEASE_START_SHA` to the reviewed exclusive starting commit. The first releasable batch starts at 0.1.0. Returning consumers can adopt an existing stable tag.
+Copy [the release-cycle caller](../examples/release-cycle.yaml) to `.github/workflows/rolling-release.yaml`. It installs both the read-only proposal check and the release cycle. Install the separate manual backfill caller only when needed. The examples pin the published [v0.13.0](https://github.com/lhajoosten/rolling-release/releases/tag/v0.13.0) commit. To upgrade, review the target release and update both workflow references to its full commit SHA in one PR. Update any separate title or backfill callers at the same time. Do not install the older separate release-quality example alongside this caller. For the first release without a stable tag, set `ROLLING_RELEASE_START_SHA` to the reviewed exclusive starting commit. The first releasable batch defaults to 0.1.0. Returning consumers can adopt an existing stable tag.
 
 The release caller reacts to pushes to protected `main`. Use a provider revision that includes this trigger. When upgrading an existing caller, update both provider pins and replace the old merge trigger in the same change. A read-only job resolves the exact pushed commit to a merged PR in the consumer repository before any job requests App credentials. A direct push with no matching PR schedules no release work. GitHub API errors and ambiguous associations stop the run. The provider continues accepting the previous close event for consumers on the older caller.
 
@@ -17,6 +17,20 @@ Run the separate manual changelog backfill to reconstruct historical sections fr
 Put release planning settings in `.rolling-release/config.json` on `main`. Set `startSha` to an exclusive starting commit and set `publishImage` to `false` for tag and GitHub Release publication only. Both fields are optional. An existing stable tag takes precedence over the starting commit. Explicit `start-sha` and `image-enabled` workflow inputs still override the file settings. Image publishing defaults to enabled.
 
 The planner reads the file from the exact source commit that it reviews. Replay uses the baseline and image choice already captured in `.rolling-release/review.json`. GitHub Actions holds the App credentials and the operational write switch.
+
+## Request a major release
+
+Upgrade the caller to a revision supporting `targetMajor` before using this setting. Older revisions reject unknown configuration keys. To declare v1.0.0, merge a PR such as `chore(release): declare the stable API` that adds this field to `.rolling-release/config.json`, preserving any other settings.
+
+```json
+{
+  "targetMajor": 1
+}
+```
+
+This works from a 0.x tag or a reviewed starting commit. A nonempty batch can consist entirely of maintenance PRs. Review the generated version, notes and files, then merge the release PR when ready. Only use `!` for actual breaking changes.
+
+The target must be a positive safe integer. From v1.4.2, set it to 2 for v2.0.0. Skipping major versions blocks planning. Once a stable tag reaches or exceeds the target, you can leave the field in place or remove it. Ordinary title-based bumps resume, including future breaking changes. Replay uses the configuration at the original reviewed source commit.
 
 ## Version files
 
@@ -69,4 +83,4 @@ jobs:
 
 Require the observed `title / validate` GitHub Actions check on main. Require PRs, restrict bypasses, and use squash merges with the PR title as the default. Protect changes to workflow files. Checks attach to commits, so a title edit can race a merge. Verify the current title again before merging. Historical replay accepts older unscoped titles.
 
-Use lowercase scopes such as `ci` or `azure-api` and a single-line subject. Use `chore(ci): update workflow pins` for routine maintenance. The types docs, build, chore, ci, refactor, style and test wait for a releasable change. Use feat for a minor change and fix, perf or revert for a patch. A breaking marker such as `feat(api)!: remove legacy routes` takes precedence. The first release starts at 0.1.0. Reviewers still decide whether the classification fits the change.
+Use lowercase scopes such as `ci` or `azure-api` and a single-line subject. Use `chore(ci): update workflow pins` for routine maintenance. The types docs, build, chore, ci, refactor, style and test wait for a releasable change. Use feat for a minor change and fix, perf or revert for a patch. A breaking marker such as `feat(api)!: remove legacy routes` takes precedence. The first release defaults to 0.1.0. Reviewers still decide whether the classification fits the change.
