@@ -1,34 +1,28 @@
 {
   "schema": 1,
-  "producer": "7cd475b233df2a5632484552eb6ba0e16c376368",
+  "producer": "036051b28a3687194bb0a67ad08cf2a39b1e58d2",
   "repository": "lhajoosten/rolling-release",
   "branch": "main",
-  "baseline": "66cb834295dd683f78d3ac3e4b4f9f0486e56e92",
-  "source": "7cd475b233df2a5632484552eb6ba0e16c376368",
-  "previousVersion": "0.12.0",
+  "baseline": "c596f6b0964957b0d01a9fd62cf9c3d1f802fba2",
+  "source": "036051b28a3687194bb0a67ad08cf2a39b1e58d2",
+  "previousVersion": "0.12.1",
   "changes": [
     {
-      "number": 219,
-      "title": "fix(release): remove hosted GitHub App webhook",
-      "author": "lhajoosten",
-      "requiredAction": null
-    },
-    {
-      "number": 220,
-      "title": "fix(ci): migrate bot secrets and publish lint checks",
+      "number": 222,
+      "title": "feat(release): support version directories for Node, Python and Cargo",
       "author": "lhajoosten",
       "requiredAction": null
     }
   ],
-  "version": "0.12.1",
+  "version": "0.13.0",
   "files": [
     {
       "path": "CHANGELOG.md",
-      "sha256": "8a56361356c10cf7bfcfba9e283b9561d40beef69c5300b2bbdb48db1edfc713"
+      "sha256": "f571405686fc13f62b850cce6ab01000ec0fe414439207fc6028f3dbef09654e"
     },
     {
       "path": "package.json",
-      "sha256": "a047a2d43021c7129b080d5a4132fde636a2a6ef8cb8be5ba3dfb2ce02798f70"
+      "sha256": "3642af07ce5edaba35f356a44f5527d12b853cddc3aba1f865ed29acb91f0bc5"
     }
   ]
 }

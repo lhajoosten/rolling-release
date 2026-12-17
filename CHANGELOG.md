@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.13.0
+
+### ✨ Features
+
+- support version directories for Node, Python and Cargo ([#222](https://github.com/lhajoosten/rolling-release/pull/222)) by [@lhajoosten](https://github.com/lhajoosten)
+
+[Full changelog v0.12.1...v0.13.0](https://github.com/lhajoosten/rolling-release/compare/v0.12.1...v0.13.0)
+
 ## v0.12.1
 
 ### 🐛 Fixes
