@@ -1,5 +1,17 @@
 # Changelog
 
+## v1.0.0
+
+### ✨ Features
+
+- request a major release through repository policy ([#226](https://github.com/lhajoosten/rolling-release/pull/226)) by [@lhajoosten](https://github.com/lhajoosten)
+
+### 📚 Documentation
+
+- pin consumer examples to a published release ([#225](https://github.com/lhajoosten/rolling-release/pull/225)) by [@lhajoosten](https://github.com/lhajoosten)
+
+[Full changelog v0.13.0...v1.0.0](https://github.com/lhajoosten/rolling-release/compare/v0.13.0...v1.0.0)
+
 ## v0.13.0
 
 ### ✨ Features

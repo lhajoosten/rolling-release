@@ -1,28 +1,34 @@
 {
   "schema": 1,
-  "producer": "036051b28a3687194bb0a67ad08cf2a39b1e58d2",
+  "producer": "e64f5c4020b3e2d174d5f95c8ccdd4edbc8a5165",
   "repository": "lhajoosten/rolling-release",
   "branch": "main",
-  "baseline": "c596f6b0964957b0d01a9fd62cf9c3d1f802fba2",
-  "source": "036051b28a3687194bb0a67ad08cf2a39b1e58d2",
-  "previousVersion": "0.12.1",
+  "baseline": "2025fccdfb5e2d3ed5f9fbaad7d7798ce9042cc8",
+  "source": "e64f5c4020b3e2d174d5f95c8ccdd4edbc8a5165",
+  "previousVersion": "0.13.0",
   "changes": [
     {
-      "number": 222,
-      "title": "feat(release): support version directories for Node, Python and Cargo",
+      "number": 225,
+      "title": "docs(release): pin consumer examples to a published release",
+      "author": "lhajoosten",
+      "requiredAction": null
+    },
+    {
+      "number": 226,
+      "title": "feat(release): request a major release through repository policy",
       "author": "lhajoosten",
       "requiredAction": null
     }
   ],
-  "version": "0.13.0",
+  "version": "1.0.0",
   "files": [
     {
       "path": "CHANGELOG.md",
-      "sha256": "f571405686fc13f62b850cce6ab01000ec0fe414439207fc6028f3dbef09654e"
+      "sha256": "784eb003cb5972f34717670e149938cc37423aeceb46233f9674ccca26c7d8d5"
     },
     {
       "path": "package.json",
-      "sha256": "3642af07ce5edaba35f356a44f5527d12b853cddc3aba1f865ed29acb91f0bc5"
+      "sha256": "59f928eec1596f8848d7136edbc870d06e2ed0c2cc2b7c4c58b4aa4267f149c5"
     }
   ]
 }
