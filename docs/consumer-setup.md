@@ -1,6 +1,6 @@
 # Set up Rolling Release
 
-Use a GitHub repository whose release branch is `main`. Install a GitHub App with repository contents and pull request write access. Set `RELEASE_APP_ID`, `ROLLING_RELEASE_BOT` (the App login including `[bot]`) and the secret `ROLLING_RELEASE_PRIVATE_KEY`. Allow the publication job to write the repository's GHCR package. Use repository rulesets to reserve writes to `release/next` and `release/changelog-backfill` for this App, including preventing human edits to the caller on the proposal branch. The read-only `pull_request` check loads workflow configuration from the proposal merge, so confirm this restriction before relying on it as a required check. Protect `main` for manual publication retries. Make the release workflow the sole writer of version and candidate image tags.
+Use a GitHub repository whose release branch is `main`. Install a GitHub App with repository contents and pull request write access. Set `RELEASE_APP_ID`, `ROLLING_RELEASE_BOT` (the App login including `[bot]`) and the secret `ROLLING_RELEASE_PRIVATE_KEY`. Allow the publication job to write the repository's GHCR package. [Protect the release branch](#protect-the-release-branch) before enabling writes. Protect `main` for manual publication retries. Make the release workflow the sole writer of version and candidate image tags.
 
 Copy [the release-cycle caller](../examples/release-cycle.yaml) to `.github/workflows/rolling-release.yaml`. It installs both the read-only proposal check and the release cycle. Install the separate manual backfill caller only when needed. The examples pin the published [v0.13.0](https://github.com/lhajoosten/rolling-release/releases/tag/v0.13.0) commit. To upgrade, review the target release and update both workflow references to its full commit SHA in one PR. Update any separate title or backfill callers at the same time. Do not install the older separate release-quality example alongside this caller. For the first release without a stable tag, set `ROLLING_RELEASE_START_SHA` to the reviewed exclusive starting commit. The first releasable batch defaults to 0.1.0. Returning consumers can adopt an existing stable tag.
 
@@ -11,6 +11,27 @@ Use conventional PR titles. A feature bumps minor, a fix, performance improvemen
 Set `RELEASE_LOG_WRITE_ENABLED=false` before installation, and manually dispatch the release cycle without a PR number to preview. Compare the proposed version, PR membership and changes with the reviewed release boundary before enabling writes. Configure the resulting `proposal-check / proposal` check as required for release proposals, coordinating the exact displayed name with branch protection. The caller requests read access for proposal checks and write permission ceilings for release events; the named App secret is forwarded only to the release workflow, which mints a scoped token only for eligible writes. To recover an interrupted publication, dispatch it from protected `main` with the merged release PR number in `retry-pr`; the retry verifies the original landing and existing matching tag, and refreshes the next proposal after publication. If the tag is missing, rerun the original promotion event. Keep the provider pins compatible with the caller when upgrading. After an ordinary PR lands the App refreshes one release PR. Review its changelog, version changes and captured metadata. Merging it authorizes a tag at the landing, a versioned Docker image and a GitHub Release with the reviewed notes. By default, configure your consumer Dockerfile at the repository root. To publish only a tag and GitHub Release, set `ROLLING_RELEASE_IMAGE_ENABLED=false` before generating the proposal. The proposal records the choice for review, and publication and retries follow that recorded choice even if the variable later changes. Rolling Release itself always requires its image. Inspect the source and digest reported by GHCR when recovering publication.
 
 Run the separate manual changelog backfill to reconstruct historical sections from stable tags and available PR metadata. Review its changelog-only PR. If another PR merges into `main` first, rerun backfill before merging so the proposal includes the current tree. A missing or ambiguous association blocks the rebuild and identifies the affected release.
+
+## Protect the release branch
+
+Keep `RELEASE_LOG_WRITE_ENABLED=false` until you verify these rules. The read-only `pull_request` check loads its workflow from the proposed merge. Someone who can push to the proposal branch could change that workflow and make the required check pass without verifying the proposal.
+
+1. In the consumer repository, go to **Settings → Rules → Rulesets → New ruleset → New branch ruleset**. Name the ruleset and set enforcement to **Active**.
+2. Under **Target branches**, include the exact pattern `release/next`. Keep your separate protections and required checks for `main` in place.
+3. Under **Bypass list**, select **Add bypass**. Add only the installed release GitHub App and select **Always allow**. The App creates and updates the branch directly, so **For pull requests only** would block it. Leave administrators, teams and other Apps off the list.
+4. Enable **Restrict creations**, **Restrict updates** and **Restrict deletions**, then select **Create**. [GitHub controls deletion separately](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets). This restriction can prevent automatic branch cleanup after a merge. Leave the branch in place for the next proposal.
+
+If you use historical backfill, apply the same rules and App-only bypass to the exact branch `release/changelog-backfill` before running it.
+
+### Verify protection without changing the branch
+
+Reopen the saved ruleset in **Settings → Rules → Rulesets** and confirm the exact target, active enforcement and sole **Always allow** entry for the release App. Check the [effective rules for the branch](https://docs.github.com/en/rest/repos/rules#get-rules-for-a-branch) from the consumer checkout, even before the branch exists.
+
+```sh
+gh api 'repos/{owner}/{repo}/rules/branches/release%2Fnext' --jq '.[].type'
+```
+
+Look for `creation`, `update` and `deletion`. Review any overlapping rules that could block direct App writes. For backfill, repeat with `release%2Fchangelog-backfill`. These checks require no test pushes or deletions.
 
 ## Repository release policy
 
