@@ -4,9 +4,17 @@
 
 ## Recovery
 
-To retry an interrupted publication, manually run **Release cycle** from the protected `main` branch and enter the merged release PR number in `retry-pr`. Leave it empty for a read-only preview. The retry verifies that proposal, its landing and its existing matching tag, completes publication, and refreshes the next proposal. If the tag is missing, rerun the original promotion event instead. Writes must be enabled. For the provider repository, this manual retry leaves the optional consumer channel unchanged. A later successful release can advance it; rerunning an older original event may still fail. A matching tag and matching versioned image are reusable after a GitHub Release write fails. Conflicting tag targets, image identities, generated files or release notes require investigation of the named output before retrying.
+### Interrupted proposal
 
-If a branch exists without its expected open release PR, check the PR history and bot ownership before recovering. The controller preserves unexpected branch contents.
+If the App wrote `release/next` but no PR appeared, check the run log and the open and closed PRs for that branch. The bot briefly retries stale ref reads and stops on a conflicting head or an unconfirmed write.
+
+With writes enabled and a provider revision that supports recovery, rerun the failed proposal job for an ordinary merge into protected `main`, or let the next eligible merge trigger it. The bot checks the previous publication and verifies the App signature, source history, review record and generated files. It reuses a matching head or fast-forwards the branch with the current batch if `main` advanced. Review the resulting PR and its required check. A manual dispatch without a PR number only previews the plan.
+
+If verification fails, a PR conflicts, or a maintainer closed the proposal without merging, pause writes and investigate the reported commit, PR history and previous release with a maintainer. Preserve the branch and its protections. Recovery needs no deletion, force push or manually opened PR.
+
+### Interrupted publication
+
+To retry an interrupted publication, manually run **Release cycle** from the protected `main` branch and enter the merged release PR number in `retry-pr`. Leave it empty for a read-only preview. The retry verifies that proposal, its landing and its existing matching tag, completes publication, and refreshes the next proposal. If the tag is missing, rerun the original promotion event instead. Writes must be enabled. For the provider repository, this manual retry leaves the optional consumer channel unchanged. A later successful release can advance it; rerunning an older original event may still fail. A matching tag and matching versioned image are reusable after a GitHub Release write fails. Conflicting tag targets, image identities, generated files or release notes require investigation of the named output before retrying.
 
 A proposal records its generating provider revision. Verification loads that revision only after checking its ancestry in protected provider history. If the recorded revision or its required build inputs are unavailable, restore the reviewed provider history and runtime, then rerun the original event. Do not replace the recorded revision or silently substitute a newer runtime.
 
