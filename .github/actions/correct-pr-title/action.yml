@@ -1,0 +1,39 @@
+name: Correct PR title
+description: Correct an unambiguous title before the existing read-only validation step.
+inputs:
+  app-id:
+    description: Release App ID
+    required: true
+  app-private-key:
+    description: Release App private key
+    required: true
+  policy-root:
+    description: Trusted checkout containing the PR base commit
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Plan correction with read access
+      id: plan
+      if: inputs.app-id != '' && inputs.app-private-key != ''
+      shell: bash
+      env:
+        POLICY_ROOT: ${{ inputs.policy-root }}
+        GITHUB_TOKEN: ${{ github.token }}
+      run: node scripts/correct-pr-title.ts plan
+    - name: Mint a repository token for PR updates only
+      if: steps.plan.outputs.correction != ''
+      id: app
+      uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+      with:
+        app-id: ${{ inputs.app-id }}
+        private-key: ${{ inputs.app-private-key }}
+        permission-pull-requests: write
+    - name: Recheck and update the title
+      if: steps.plan.outputs.correction != ''
+      shell: bash
+      env:
+        POLICY_ROOT: ${{ inputs.policy-root }}
+        APP_TOKEN: ${{ steps.app.outputs.token }}
+        CORRECTION: ${{ steps.plan.outputs.correction }}
+      run: node scripts/correct-pr-title.ts apply
