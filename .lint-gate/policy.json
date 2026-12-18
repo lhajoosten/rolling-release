@@ -24,7 +24,11 @@
       ]
     }
   },
+  "nesting_limits": { "typescript": 3, "tsx": 3 },
+  "parameter_limits": { "typescript": 5, "tsx": 5 },
   "severities": {
+    "nesting-depth": "warn",
+    "parameter-count": "warn",
     "cyclomatic-complexity": "error",
     "cognitive-complexity": "error",
     "callable-lines": "error",
