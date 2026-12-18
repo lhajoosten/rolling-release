@@ -1,34 +1,34 @@
 {
   "schema": 1,
-  "producer": "e64f5c4020b3e2d174d5f95c8ccdd4edbc8a5165",
+  "producer": "8d0489534c75c54d595f6a84d494cc467297215c",
   "repository": "lhajoosten/rolling-release",
   "branch": "main",
-  "baseline": "2025fccdfb5e2d3ed5f9fbaad7d7798ce9042cc8",
-  "source": "e64f5c4020b3e2d174d5f95c8ccdd4edbc8a5165",
-  "previousVersion": "0.13.0",
+  "baseline": "8fd6dd3415abab17e325693770e640edfa1b2268",
+  "source": "8d0489534c75c54d595f6a84d494cc467297215c",
+  "previousVersion": "1.0.0",
   "changes": [
     {
-      "number": 225,
-      "title": "docs(release): pin consumer examples to a published release",
+      "number": 231,
+      "title": "fix(release): recover interrupted release proposals",
       "author": "lhajoosten",
       "requiredAction": null
     },
     {
-      "number": 226,
-      "title": "feat(release): request a major release through repository policy",
+      "number": 232,
+      "title": "docs(release): document App-only branch protection",
       "author": "lhajoosten",
       "requiredAction": null
     }
   ],
-  "version": "1.0.0",
+  "version": "1.0.1",
   "files": [
     {
       "path": "CHANGELOG.md",
-      "sha256": "784eb003cb5972f34717670e149938cc37423aeceb46233f9674ccca26c7d8d5"
+      "sha256": "3806b38428bb7cf2492e96458afc552c8b7c41e0715268e3a037f2eb3eda94d5"
     },
     {
       "path": "package.json",
-      "sha256": "59f928eec1596f8848d7136edbc870d06e2ed0c2cc2b7c4c58b4aa4267f149c5"
+      "sha256": "f259b35157bbdc3c8c351d1bb4c7b27091c455077845ad7142f2fae05d52ced0"
     }
   ]
 }

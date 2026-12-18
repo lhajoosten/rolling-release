@@ -1,5 +1,17 @@
 # Changelog
 
+## v1.0.1
+
+### 🐛 Fixes
+
+- recover interrupted release proposals ([#231](https://github.com/lhajoosten/rolling-release/pull/231)) by [@lhajoosten](https://github.com/lhajoosten)
+
+### 📚 Documentation
+
+- document App-only branch protection ([#232](https://github.com/lhajoosten/rolling-release/pull/232)) by [@lhajoosten](https://github.com/lhajoosten)
+
+[Full changelog v1.0.0...v1.0.1](https://github.com/lhajoosten/rolling-release/compare/v1.0.0...v1.0.1)
+
 ## v1.0.0
 
 ### ✨ Features
