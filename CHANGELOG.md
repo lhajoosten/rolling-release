@@ -1,5 +1,25 @@
 # Changelog
 
+## v1.1.0
+
+### ✨ Features
+
+- correct unambiguous PR titles with the release App ([#234](https://github.com/lhajoosten/rolling-release/pull/234)) by [@lhajoosten](https://github.com/lhajoosten)
+
+### 🐛 Fixes
+
+- recover interrupted release proposals ([#231](https://github.com/lhajoosten/rolling-release/pull/231)) by [@lhajoosten](https://github.com/lhajoosten)
+
+### 📚 Documentation
+
+- document App-only branch protection ([#232](https://github.com/lhajoosten/rolling-release/pull/232)) by [@lhajoosten](https://github.com/lhajoosten)
+
+### 🔧 Internal maintenance
+
+- pin Lint Gate v0.8.0 and report nesting and parameter counts ([#235](https://github.com/lhajoosten/rolling-release/pull/235)) by [@lhajoosten](https://github.com/lhajoosten)
+
+[Full changelog v1.0.0...v1.1.0](https://github.com/lhajoosten/rolling-release/compare/v1.0.0...v1.1.0)
+
 ## v1.0.0
 
 ### ✨ Features
