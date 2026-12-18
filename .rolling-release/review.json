@@ -1,34 +1,40 @@
 {
   "schema": 1,
-  "producer": "e64f5c4020b3e2d174d5f95c8ccdd4edbc8a5165",
+  "producer": "1c182d05b19d660dae52dee78e6adcdb388b2845",
   "repository": "lhajoosten/rolling-release",
   "branch": "main",
-  "baseline": "2025fccdfb5e2d3ed5f9fbaad7d7798ce9042cc8",
-  "source": "e64f5c4020b3e2d174d5f95c8ccdd4edbc8a5165",
-  "previousVersion": "0.13.0",
+  "baseline": "8fd6dd3415abab17e325693770e640edfa1b2268",
+  "source": "1c182d05b19d660dae52dee78e6adcdb388b2845",
+  "previousVersion": "1.0.0",
   "changes": [
     {
-      "number": 225,
-      "title": "docs(release): pin consumer examples to a published release",
+      "number": 231,
+      "title": "fix(release): recover interrupted release proposals",
       "author": "lhajoosten",
       "requiredAction": null
     },
     {
-      "number": 226,
-      "title": "feat(release): request a major release through repository policy",
+      "number": 232,
+      "title": "docs(release): document App-only branch protection",
+      "author": "lhajoosten",
+      "requiredAction": null
+    },
+    {
+      "number": 234,
+      "title": "feat(release): correct unambiguous PR titles with the release App",
       "author": "lhajoosten",
       "requiredAction": null
     }
   ],
-  "version": "1.0.0",
+  "version": "1.1.0",
   "files": [
     {
       "path": "CHANGELOG.md",
-      "sha256": "784eb003cb5972f34717670e149938cc37423aeceb46233f9674ccca26c7d8d5"
+      "sha256": "184aff8dc0d6d2c201eaf7e0e11e43a36a15c7f313ccd6b560a9076d0fea8e2b"
     },
     {
       "path": "package.json",
-      "sha256": "59f928eec1596f8848d7136edbc870d06e2ed0c2cc2b7c4c58b4aa4267f149c5"
+      "sha256": "7f3fa90548eed606efb8f4087ba1634c5e98abe1704557779e111a3a3f21c5c1"
     }
   ]
 }
