@@ -10,6 +10,10 @@ Rolling Release is a GitHub Actions release bot for repositories that ship one s
 2. **Review one accumulating release PR.** The first releasable change opens `release/next`. Later merges refresh the same PR. It contains the next version, the changelog, the applicable manifest and lockfile edits, and a small reviewed record. Earlier changelog sections keep their original bytes.
 3. **Merge when ready to ship.** The bot verifies the reviewed files and tags the exact commit where the release PR landed. It publishes the versioned Docker image to GHCR and creates a GitHub Release with the same reviewed notes. A retry verifies existing outputs and finishes missing work, even after `main` has advanced.
 
+## Protect the release branch
+
+Before enabling release writes, make the installed release GitHub App the only actor that can create, update or delete `release/next`. Follow the [branch protection setup and verification steps](docs/consumer-setup.md#protect-the-release-branch) for this branch and the optional historical backfill branch.
+
 ## How titles determine the version
 
 | Merged PR title                                   | Effect from `v1.2.3`                                                    |
