@@ -480,11 +480,9 @@ async function shouldPlanProposal(
   return true;
 }
 
-async function verifyPreviousProposal(root: string, remote: Remote, head: string | null) {
+async function verifyPreviousProposal(root: string, remote: Remote) {
   const closed = await remote.lastClosed(branch);
-  if (head && (!closed || object(closed.head).sha !== head))
-    throw new Error("Orphaned release proposal branch");
-  if (!closed) return;
+  if (!closed) return null;
   const { review, landing } = await verifyLanded(root, remote, closed, true);
   const tag = "v" + review.version;
   if ((await remote.tag(tag)) !== landing)
@@ -492,6 +490,7 @@ async function verifyPreviousProposal(root: string, remote: Remote, head: string
   const release = await remote.optional("releases/tags/" + tag);
   if (release === null) throw new Error("Previous release still awaits publication");
   matchingRelease(release, tag, review.markdown);
+  return sha(object(closed.head).sha);
 }
 
 function imagePublicationSetting(
@@ -554,25 +553,78 @@ async function readExistingProposal(context: ProposalContext, pr: ExistingPropos
   return old;
 }
 
-async function openCurrentProposal(root: string, remote: Remote) {
+// A second interruption can leave several fast-forward updates without a PR.
+// Follow only verified proposal parents back to creation or the last published head.
+async function interruptedProposal(
+  context: ProposalContext,
+  head: string | null,
+  published: string | null,
+) {
+  const { root, remote, baseline, previousVersion } = context;
+  let source = context.source;
+  let latest = null;
+  while (head && head !== published) {
+    const review = await verifyHead(root, remote, head);
+    if (
+      review.baseline !== baseline ||
+      review.previousVersion !== previousVersion ||
+      !(await ancestor(root, review.source, source))
+    )
+      throw new Error("Interrupted proposal is outside the current release range");
+    const parents = (await git(root, "show", "-s", "--format=%P", head)).trim().split(" ");
+    if (parents.length > 2) throw new Error("Unexpected proposal parents");
+    latest ??= review;
+    source = review.source;
+    head = parents[1] ?? null;
+  }
+  return latest;
+}
+
+async function openCurrentProposal(context: ProposalContext) {
+  const { root, remote } = context;
   const pr = await remote.openProposal(branch);
   const head = await remote.ref("heads/" + branch);
   if (pr && pr.head !== head) throw new Error("Release proposal head changed");
-  if (!pr) await verifyPreviousProposal(root, remote, head);
-  return { pr, head };
+  if (pr) return { pr, head, published: null, interrupted: null };
+  const published = await verifyPreviousProposal(root, remote);
+  const interrupted = await interruptedProposal(context, head, published);
+  return { pr, head, published, interrupted };
 }
 
-function shouldWriteProposal(
-  preview: boolean,
-  old: Awaited<ReturnType<typeof verifyHead>> | null,
+type ProposalState = Awaited<ReturnType<typeof openCurrentProposal>>;
+
+async function syncProposal(
+  context: ProposalContext,
+  { pr, head, published, interrupted }: ProposalState,
   record: ReturnType<typeof createReview>,
-  pr: ExistingProposal | null,
-  plan: ReleasePlan,
+  files: ReadonlyMap<string, string | Uint8Array>,
 ) {
-  return (
-    !preview &&
-    !(JSON.stringify(old) === JSON.stringify(record) && pr?.title === title(plan.version))
-  );
+  const { remote, source, previousVersion, baseline } = context;
+  const old = pr ? await readExistingProposal(context, pr) : interrupted;
+  if (context.preview) return;
+  const recheck = async () => {
+    if (previousVersion && (await remote.tag("v" + previousVersion)) !== baseline)
+      throw new Error("Baseline moved");
+    if (!pr) {
+      const closed = await remote.lastClosed(branch);
+      if ((closed ? object(closed.head).sha : null) !== published)
+        throw new Error("Previous release proposal changed");
+    }
+  };
+  const proposal = { source, branch, title: title(record.version), body: record.markdown, recheck };
+  if (JSON.stringify(old) === JSON.stringify(record)) {
+    if (!pr && head) await remote.createProposalPull(proposal, head);
+    return;
+  }
+  await recheck();
+  await remote.writeProposal({
+    ...proposal,
+    previous: head,
+    number: pr?.number ?? null,
+    files,
+    expectedBody: pr?.body,
+    expectedTitle: pr?.title,
+  });
 }
 
 type ReleasePlan = Extract<ReturnType<typeof planRelease>, { kind: "release" }>;
@@ -581,11 +633,9 @@ async function writePlannedProposal(
   plan: ReleasePlan,
   changes: readonly Change[],
   imageSetting: string,
-  pr: ExistingProposal | null,
-  head: string | null,
-  old: Awaited<ReturnType<typeof verifyHead>> | null,
+  state: ProposalState,
 ) {
-  const { remote, preview, source, baseline, previousVersion } = context;
+  const { remote, source, baseline, previousVersion } = context;
   const files = await generated(context, plan, context.directories);
   const record = createReview({
     targetMajor: context.targetMajor,
@@ -609,24 +659,7 @@ async function writePlannedProposal(
       files: record.files,
     }),
   );
-  if (!shouldWriteProposal(preview, old, record, pr, plan)) return;
-  if (previousVersion && (await remote.tag("v" + previousVersion)) !== baseline)
-    throw new Error("Baseline moved before proposal");
-  await remote.writeProposal({
-    source,
-    branch,
-    previous: head,
-    number: pr?.number ?? null,
-    files,
-    title: title(plan.version),
-    body: plan.markdown,
-    expectedBody: pr?.body,
-    expectedTitle: pr?.title,
-    recheck: async () => {
-      if (previousVersion && (await remote.tag("v" + previousVersion)) !== baseline)
-        throw new Error("Baseline moved");
-    },
-  });
+  await syncProposal(context, state, record, files);
 }
 
 export async function propose(
@@ -654,13 +687,6 @@ export async function propose(
     changes,
     targetMajor: config.targetMajor,
   });
-  const { pr, head } = await openCurrentProposal(root, remote);
-  if (plan.kind === "pending") {
-    if (pr) throw new Error("Pending changes cannot authorize the existing release proposal");
-    console.log(JSON.stringify({ kind: "pending", changes }));
-    return;
-  }
-  const imageSetting = imagePublicationSetting(remote, config);
   const context = {
     root,
     remote,
@@ -671,8 +697,15 @@ export async function propose(
     directories: config.versionDirectories,
     targetMajor: config.targetMajor,
   };
-  const old = pr ? await readExistingProposal(context, pr) : null;
-  await writePlannedProposal(context, plan, changes, imageSetting, pr, head, old);
+  const state = await openCurrentProposal(context);
+  if (plan.kind === "pending") {
+    if (state.pr || state.interrupted)
+      throw new Error("Pending changes cannot authorize the existing release proposal");
+    console.log(JSON.stringify({ kind: "pending", changes }));
+    return;
+  }
+  const imageSetting = imagePublicationSetting(remote, config);
+  await writePlannedProposal(context, plan, changes, imageSetting, state);
 }
 function matchingRelease(raw: unknown, tag: string, markdown: string) {
   const data = object(raw);
