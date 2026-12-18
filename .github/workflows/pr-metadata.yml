@@ -32,6 +32,17 @@ jobs:
         uses: pnpm/action-setup@9bbca1e9dc2902adb87e8780fe5c98796985a62d # v6.1.1
       - name: Install locked dependencies without lifecycle scripts
         run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Correct eligible titles
+        if: >-
+          github.event_name == 'pull_request' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          github.actor != 'dependabot[bot]' && github.event.pull_request.user.login != 'dependabot[bot]' &&
+          hashFiles('.github/actions/correct-pr-title/action.yml') != ''
+        uses: ./.github/actions/correct-pr-title
+        with:
+          policy-root: .
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          app-private-key: ${{ secrets.ROLLING_RELEASE_PRIVATE_KEY }}
       - name: Validate the current title for this head
         shell: bash
         env:

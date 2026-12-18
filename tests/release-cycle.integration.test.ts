@@ -203,6 +203,9 @@ for (const [objectFormat, imageEnabled, requestMajor] of [
     const writes: string[] = [];
     let release: Record<string, unknown> | null = null;
     let failProposalPatch = 0;
+    let interruptCreation = false;
+    let staleCreationRead = false;
+    let unsignedHead = "";
     let commitVerified = true;
     let commitAuthor = author;
     let backfillHead = "";
@@ -270,6 +273,10 @@ for (const [objectFormat, imageEnabled, requestMajor] of [
       const data = typeof init?.body === "string" ? object(JSON.parse(init.body)) : {};
       if (method !== "GET") writes.push(method + " " + path);
       if (path.startsWith("git/ref/")) {
+        if (staleCreationRead && path === "git/ref/heads/release/next" && refs.has(path.slice(8))) {
+          staleCreationRead = false;
+          return response(undefined);
+        }
         const value = refs.get(path.slice(8));
         return response(value ? { object: { sha: value, type: "commit" } } : undefined);
       }
@@ -317,6 +324,7 @@ for (const [objectFormat, imageEnabled, requestMajor] of [
       if (path === "git/refs" || path.startsWith("git/refs/")) {
         const key = path === "git/refs" ? String(data.ref).slice(5) : path.slice(9);
         if (path === "git/refs" && refs.has(key)) return Response.json({}, { status: 422 });
+        if (method === "PATCH") assert.equal(data.force, false);
         refs.set(key, String(data.sha));
         git(["update-ref", "refs/" + key, String(data.sha)]);
         for (const pull of prs.values())
@@ -334,6 +342,7 @@ for (const [objectFormat, imageEnabled, requestMajor] of [
         );
       }
       if (path === "pulls") {
+        if (interruptCreation) return Response.json({}, { status: 503 });
         const number = 100 + prs.size;
         const pull = {
           number,
@@ -381,7 +390,8 @@ for (const [objectFormat, imageEnabled, requestMajor] of [
           committer: { id: 19864447, login: "web-flow", type: "User" },
           commit: {
             verification: {
-              verified: path.slice(8) === backfillHead ? commitVerified : true,
+              verified:
+                path.slice(8) === backfillHead ? commitVerified : path.slice(8) !== unsignedHead,
               reason: "valid",
             },
           },
@@ -463,9 +473,38 @@ for (const [objectFormat, imageEnabled, requestMajor] of [
       }
     }
     assert.equal(writes.length, 0);
+    if (objectFormat === "sha1" && imageEnabled) {
+      await t.test("retry opens the missing PR on the exact verified head", async () => {
+        interruptCreation = true;
+        await assert.rejects(run("propose"), /503/u);
+        const orphan = refs.get("heads/release/next");
+        assert.ok(orphan);
+        const beforeRetry = writes.length;
+        interruptCreation = false;
+        unsignedHead = orphan;
+        await assert.rejects(run("propose"), /trusted App/u);
+        unsignedHead = "";
+        const index = join(root, ".git", "edited-proposal");
+        git(["read-tree", orphan], undefined, index);
+        git(["update-index", "--force-remove", "CHANGELOG.md"], undefined, index);
+        const tree = git(["write-tree"], undefined, index);
+        const edited = git(["commit-tree", tree, "-p", main, "-m", "edit"]);
+        refs.set("heads/release/next", edited);
+        await assert.rejects(run("propose"), /Changed reviewed file: CHANGELOG\.md/u);
+        refs.set("heads/release/next", orphan);
+        await run("preview");
+        assert.equal(writes.length, beforeRetry);
+        await run("propose");
+        assert.equal(refs.get("heads/release/next"), orphan);
+        assert.deepEqual(writes.slice(beforeRetry), ["POST pulls"]);
+      });
+    } else {
+      staleCreationRead = true;
+    }
     await run("propose");
     const pr = [...prs.values()].find((p) => p.state === "open");
     assert.ok(pr);
+    assert.equal([...prs.values()].filter((p) => p.state === "open").length, 1);
     const first = object(pr.head).sha;
     land(42, "feat(export): add column selection", "bob", "columns", "export", original);
     // Retry the original main event after its stacked continuation lands.
@@ -657,5 +696,52 @@ for (const [objectFormat, imageEnabled, requestMajor] of [
     backfill.state = "open";
     await assert.rejects(run("backfill"), /close the obsolete proposal/u);
     assert.equal(writes.length, beforeObsolete);
+
+    if (nested && imageEnabled) {
+      await t.test("recover the current batch after publication and another merge", async () => {
+        Object.assign(backfill, { state: "closed", merged_at: "2026-01-03" });
+        links.set(backfillLanding, [Number(backfill.number)]);
+        main = backfillLanding;
+        land(46, "fix: save settings", "alice", "save", "main", main);
+        trigger(46);
+        interruptCreation = true;
+        await assert.rejects(run("propose"), /503/u);
+        const orphan = refs.get("heads/release/next");
+        assert.ok(orphan);
+        assert.equal(git(["rev-parse", orphan + "^2"]), head);
+        interruptCreation = false;
+        land(47, "feat: export JSON", "bob", "json", "main", main);
+        trigger(47);
+        const before = writes.length;
+        release = null;
+        await assert.rejects(run("propose"), /awaits publication/u);
+        release = published;
+        await run("preview");
+        assert.equal(writes.length, before);
+        await run("propose");
+        const recovered = refs.get("heads/release/next");
+        assert.ok(recovered);
+        assert.equal(git(["rev-parse", recovered + "^1"]), main);
+        assert.equal(git(["rev-parse", recovered + "^2"]), orphan);
+        const [proposal] = [...prs.values()].filter((p) => p.state === "open");
+        assert.ok(proposal);
+        assert.deepEqual(proposal.user, author);
+        assert.equal(proposal.title, "chore(release): prepare v1.4.0");
+        assert.equal(object(proposal.head).sha, recovered);
+        for (const number of [44, 45, 46, 47])
+          assert.ok(String(proposal.body).includes("[#" + number + "]"));
+        assert.match(git(["show", recovered + ":" + node + "package.json"]), /1\.4\.0/u);
+        const saved = writes.length;
+        await run("propose");
+        assert.equal(writes.length, saved);
+        assert.equal([...prs.values()].filter((p) => p.state === "open").length, 1);
+        proposal.state = "closed";
+        await assert.rejects(run("propose"), /closed, unmerged/u);
+        assert.equal(writes.length, saved);
+        proposal.state = "open";
+        writeFileSync(event, JSON.stringify({ pull_request: { number: proposal.number } }));
+        await run("check-proposal");
+      });
+    }
   });
 }

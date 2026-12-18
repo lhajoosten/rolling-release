@@ -21,12 +21,16 @@ class Fixture extends Remote {
   reads: unknown[] = [];
   patched = false;
   head = previous;
+  refReads: string[] = [];
   constructor() {
     super(repository, "synthetic", "release[bot]");
   }
   override async request(path: string, method: "GET" | "POST" | "PATCH" = "GET"): Promise<unknown> {
     if (path === "git/ref/heads/main") return { object: { sha: source } };
-    if (path === "git/ref/heads/" + branch) return { object: { sha: this.head } };
+    if (path === "git/ref/heads/" + branch) {
+      const sha = this.head === next ? (this.refReads.shift() ?? next) : this.head;
+      return { object: { sha } };
+    }
     if (path.startsWith("pulls?")) return [pull(previous)];
     if (path === "git/commits/" + source) return { tree: { sha: source } };
     if (path === "git/trees") return { sha: source };
@@ -149,4 +153,48 @@ void test("metadata recovery checks refs after its baseline recheck", async () =
     /Main or the proposal changed/u,
   );
   assert.equal(fixture.patched, false);
+});
+
+void test("ref confirmation waits only for stale observations of the previous head", async () => {
+  const fixture = new Fixture();
+  fixture.refReads = [previous, next];
+  fixture.reads = [pull(next), pull(next), pull(next, "New title", "New body")];
+  await fixture.refresh();
+  assert.equal(fixture.patched, true);
+  assert.deepEqual(fixture.refReads, []);
+});
+
+void test("conflicting heads stop confirmation immediately and stale reads are bounded", async () => {
+  const conflict = new Fixture();
+  conflict.refReads = ["d".repeat(40), next];
+  await assert.rejects(conflict.refresh(), /head changed/u);
+  assert.deepEqual(conflict.refReads, [next]);
+  assert.equal(conflict.patched, false);
+
+  const stale = new Fixture();
+  stale.refReads = Array<string>(10).fill(previous);
+  await assert.rejects(stale.refresh(), /not confirmed/u);
+  assert.ok(stale.refReads.length > 0);
+  assert.equal(stale.patched, false);
+});
+
+void test("opening a missing PR rechecks the branch and conflicting pulls before writing", async () => {
+  const fixture = new Fixture();
+  const proposal = { branch, source, title: "New title", body: "New body" };
+  await assert.rejects(
+    fixture.createProposalPull(proposal, previous),
+    /ownership or head changed/u,
+  );
+  await assert.rejects(
+    fixture.createProposalPull(
+      {
+        ...proposal,
+        recheck: async () => {
+          fixture.head = next;
+        },
+      },
+      previous,
+    ),
+    /Main or the proposal changed/u,
+  );
 });

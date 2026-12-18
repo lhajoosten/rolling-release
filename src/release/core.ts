@@ -62,7 +62,7 @@ function releaseImpact(type: string): Pick<ParsedChange, "section" | "bump"> {
 
 // Historical snapshots may contain unscoped titles. The live PR gate adds
 // stricter scope and subject checks without changing historical rendering.
-function parseTitle(value: string) {
+export function parseTitle(value: string) {
   const match =
     /^(feat|fix|perf|revert|docs|build|chore|ci|refactor|style|test)(?:\(([^()\r\n]+)\))?(!)?: ([^\r\n]+)$/u.exec(
       value,
@@ -70,7 +70,14 @@ function parseTitle(value: string) {
   if (!match?.[1] || !match[4]?.trim()) return null;
   const { section, bump } = releaseImpact(match[1]);
   const breaking = Boolean(match[3]);
-  return { scope: match[2], description: match[4], section, breaking, bump: breaking ? 3 : bump };
+  return {
+    type: match[1],
+    scope: match[2],
+    description: match[4],
+    section,
+    breaking,
+    bump: breaking ? 3 : bump,
+  };
 }
 
 export function pullRequestImpact(value: string): string | null {

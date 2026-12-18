@@ -1,6 +1,13 @@
 name: PR title
 on:
   workflow_call:
+    inputs:
+      app-id:
+        type: string
+        required: false
+    secrets:
+      app-private-key:
+        required: false
 
 permissions:
   contents: read
@@ -8,6 +15,9 @@ permissions:
 
 jobs:
   validate:
+    concurrency:
+      group: rolling-release-title-${{ github.event.pull_request.number || github.run_id }}
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -21,6 +31,30 @@ jobs:
         with:
           node-version-file: .node-version
           package-manager-cache: false
+      - name: Read only release policy from the trusted base
+        if: >-
+          github.event_name == 'pull_request' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          github.actor != 'dependabot[bot]' && github.event.pull_request.user.login != 'dependabot[bot]' &&
+          inputs.app-id != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: policy
+          sparse-checkout: .rolling-release/config.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Correct eligible titles
+        if: >-
+          github.event_name == 'pull_request' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          github.actor != 'dependabot[bot]' && github.event.pull_request.user.login != 'dependabot[bot]' &&
+          inputs.app-id != ''
+        uses: ./.github/actions/correct-pr-title
+        with:
+          policy-root: policy
+          app-id: ${{ inputs.app-id }}
+          app-private-key: ${{ secrets.app-private-key }}
       - name: Validate the current title for this head
         shell: bash
         env:

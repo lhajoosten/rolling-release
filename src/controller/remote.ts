@@ -60,6 +60,14 @@ function confirmedProposal(
   return head === input.next && (input.afterPatch ? newText : oldText);
 }
 
+async function confirmWrite(confirmed: () => Promise<boolean>) {
+  for (let attempt = 0; attempt < 6; attempt++) {
+    if (await confirmed()) return;
+    if (attempt < 5) await new Promise((resolve) => setTimeout(resolve, 200 * 2 ** attempt));
+  }
+  throw new Error("Proposal write was not confirmed");
+}
+
 export class Remote {
   readonly repository: string;
   readonly bot: string;
@@ -119,12 +127,12 @@ export class Remote {
     throw new Error("Tag does not resolve to a commit: " + tag);
   }
   async openProposal(branch: string) {
+    // Check the base in owned() so a PR targeting another branch cannot hide a conflict.
     const pulls = await this.request(
       "pulls?" +
         new URLSearchParams({
           state: "open",
           head: this.repository.split("/")[0] + ":" + branch,
-          base: "main",
           per_page: "2",
         }),
     );
@@ -132,9 +140,11 @@ export class Remote {
     if (!pulls.length) return null;
     const pull = object(pulls[0]);
     if (
+      pull.state !== "open" ||
       !this.owned(pull, branch) ||
       typeof pull.number !== "number" ||
-      !Number.isSafeInteger(pull.number)
+      !Number.isSafeInteger(pull.number) ||
+      pull.number <= 0
     )
       throw new Error("Unowned proposal " + branch);
     return {
@@ -151,7 +161,6 @@ export class Remote {
         new URLSearchParams({
           state: "closed",
           head: this.repository.split("/")[0] + ":" + branch,
-          base: "main",
           sort: "created",
           direction: "desc",
           per_page: "1",
@@ -163,7 +172,12 @@ export class Remote {
     if (typeof number !== "number" || !Number.isSafeInteger(number) || number <= 0)
       throw new Error("Invalid closed proposal number");
     const pull = object(await this.request("pulls/" + number));
-    if (!this.owned(pull, branch) || pull.merged !== true)
+    if (
+      pull.number !== number ||
+      pull.state !== "closed" ||
+      !this.owned(pull, branch) ||
+      pull.merged !== true
+    )
       throw new Error("A closed, unmerged or unowned proposal requires maintainer recovery");
     return pull;
   }
@@ -183,7 +197,7 @@ export class Remote {
     );
   }
   private async confirmProposal(input: ProposalConfirmation) {
-    for (let attempt = 0; attempt < 6; attempt++) {
+    await confirmWrite(async () => {
       const pull = object(await this.request("pulls/" + input.number));
       const head = sha(object(pull.head).sha);
       if (
@@ -193,10 +207,8 @@ export class Remote {
         (head !== input.previous && head !== input.next)
       )
         throw new Error("Proposal was edited during refresh; preserve the edit for review");
-      if (confirmedProposal(pull, input, head)) return;
-      if (attempt < 5) await new Promise((resolve) => setTimeout(resolve, 200 * 2 ** attempt));
-    }
-    throw new Error("Proposal write was not confirmed");
+      return confirmedProposal(pull, input, head);
+    });
   }
   async updateProposalText(input: {
     branch: string;
@@ -224,7 +236,7 @@ export class Remote {
     await this.request("pulls/" + input.number, "PATCH", { title: input.title, body: input.body });
     await confirm(true);
   }
-  private async assertFresh(input: ProposalWrite) {
+  private async assertFresh(input: Omit<ProposalWrite, "files">) {
     const { branch, source, previous, number } = input;
     if (
       (await this.ref("heads/main")) !== source ||
@@ -300,8 +312,13 @@ export class Remote {
       ...(input.recheck ? { recheck: input.recheck } : {}),
     });
   }
-  private async createProposalPull(input: ProposalWrite, next: string) {
+  async createProposalPull(
+    input: Pick<ProposalWrite, "branch" | "source" | "title" | "body" | "recheck">,
+    next: string,
+  ) {
     const { branch, title, body } = input;
+    await input.recheck?.();
+    await this.assertFresh({ ...input, previous: next, number: null });
     await this.request("pulls", "POST", { head: branch, base: "main", title, body });
     const saved = await this.openProposal(branch);
     if (!saved || saved.head !== next || saved.title !== title || saved.body !== body)
@@ -311,13 +328,18 @@ export class Remote {
     const { branch, previous, number } = input;
     await this.assertFresh(input);
     const next = await this.createProposalCommit(input);
-    await this.assertFresh(input);
     await input.recheck?.();
+    await this.assertFresh(input);
     if (previous)
       await this.request("git/refs/heads/" + branch, "PATCH", { sha: next, force: false });
     else await this.request("git/refs", "POST", { ref: "refs/heads/" + branch, sha: next });
-    if ((await this.ref("heads/" + branch)) !== next)
-      throw new Error("Proposal head changed during update");
+    await confirmWrite(async () => {
+      const observed = await this.ref("heads/" + branch);
+      if (observed === next) return true;
+      // Only a stale view of the pre-write ref (including absence on creation) is safe to retry.
+      if (observed !== previous) throw new Error("Proposal head changed during update");
+      return false;
+    });
     if (number) {
       await this.updateExistingProposal(input, next, number, previous);
       return;
