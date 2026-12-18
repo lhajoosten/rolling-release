@@ -100,8 +100,31 @@ permissions:
 jobs:
   title:
     uses: lhajoosten/rolling-release/.github/workflows/pr-title.yml@FULL_SHA
+    with:
+      app-id: ${{ vars.RELEASE_APP_ID }}
+    secrets:
+      app-private-key: ${{ secrets.ROLLING_RELEASE_PRIVATE_KEY }}
 ```
 
 Require the observed `title / validate` GitHub Actions check on main. Require PRs, restrict bypasses, and use squash merges with the PR title as the default. Protect changes to workflow files. Checks attach to commits, so a title edit can race a merge. Verify the current title again before merging. Historical replay accepts older unscoped titles.
 
 Use lowercase scopes such as `ci` or `azure-api` and a single-line subject. Use `chore(ci): update workflow pins` for routine maintenance. The types docs, build, chore, ci, refactor, style and test wait for a releasable change. Use feat for a minor change and fix, perf or revert for a patch. A breaking marker such as `feat(api)!: remove legacy routes` takes precedence. The first release defaults to 0.1.0. Reviewers still decide whether the classification fits the change.
+
+### Automatic PR title correction
+
+Correction defaults to enabled in the existing title check. Upgrade your pinned title caller and pass the two App settings shown above. The release App needs **Pull requests: Read and write**. The workflow token stays read-only. Protect the caller and limit repository write access to trusted contributors because same-repository workflows can use repository secrets.
+
+The check reads `.rolling-release/config.json` from the PR base commit on `main`. To keep validation and disable edits, add this boolean to that file. Upgrade every provider pin that reads the file before adding the key. Older versions reject unknown settings.
+
+```json
+{
+  "autoCorrectPrTitle": false
+}
+```
+
+Omit the file or key, or set it to `true`, to enable correction. A PR cannot change its own policy. Callers without App credentials, forks and Dependabot receive validation only. The bot leaves valid titles and release or backfill proposals alone.
+
+- `Fix(API)!: remove legacy endpoint` becomes `fix(api)!: remove legacy endpoint`. The subject and breaking marker are preserved.
+- For `Handle missing headers`, the bot can supply `fix(api): ` if every commit has that scoped prefix and the branch type agrees. It considers up to 100 commits and declines incomplete or conflicting evidence.
+
+If the check cannot determine the release impact or lacks permission, edit the PR title to `type(scope): subject` and let the check rerun. The bot checks the open PR, base, head and original title immediately before updating only the title. It verifies the result and leaves Git commits unchanged.

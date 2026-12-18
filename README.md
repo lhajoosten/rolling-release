@@ -27,6 +27,8 @@ The highest bump in a batch wins. The title description supplies the changelog t
 
 To declare the first stable API, set `"targetMajor": 1` in [the repository release policy](docs/consumer-setup.md#request-a-major-release). This proposes v1.0.0 even for a maintenance-only PR. The release PR still needs approval. Once the target is reached, normal title-based bumps resume.
 
+The [PR title check](docs/consumer-setup.md#automatic-pr-title-correction) can correct unambiguous titles before merge using the release App. Correction defaults to enabled. Set `autoCorrectPrTitle` to `false` in `.rolling-release/config.json` to keep validation only.
+
 ## What the bot updates
 
 The release PR synchronizes supported npm, pnpm and Bun manifests and lockfiles, static Python projects using Poetry or uv, and Cargo packages and workspaces. Shared-version workspace members move together. The [consumer guide](docs/consumer-setup.md) covers setup, supported file formats and the reviewed starting commit for a first release.
