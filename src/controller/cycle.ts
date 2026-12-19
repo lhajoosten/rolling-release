@@ -490,13 +490,26 @@ async function shouldPlanProposal(
   return true;
 }
 
+async function verifyRecoveryReleases(remote: Remote, tag: string, release: unknown) {
+  const manual = await remote.optional("releases/tags/" + tag);
+  if (!manual || object(release).immutable !== true || object(manual).immutable !== true)
+    throw new Error("History recovery requires two published immutable releases");
+  const data = object(manual);
+  if (
+    data.tag_name !== tag ||
+    data.name !== tag ||
+    data.draft !== false ||
+    data.prerelease !== false
+  )
+    throw new Error("Conflicting history recovery release");
+}
+
 // Only the previous proposal may belong to a superseded history. Never use
 // this exception to authorize promotion, publication or a release retry.
 async function verifyRecovery(
   context: ProposalContext,
   closed: Record<string, unknown>,
-  landing: string,
-  version: string,
+  { landing, review }: Awaited<ReturnType<typeof reviewedLanding>>,
   release: unknown,
   pin: string,
 ) {
@@ -512,20 +525,10 @@ async function verifyRecovery(
       "History recovery does not match the previous proposal and current stable boundary",
     );
 
-  if (compareStableTags(tag, "v" + version) <= 0)
+  if (compareStableTags(tag, "v" + review.version) <= 0)
     throw new Error("History recovery requires a newer stable version");
 
-  const manual = await remote.optional("releases/tags/" + tag);
-  if (!manual || object(release).immutable !== true || object(manual).immutable !== true)
-    throw new Error("History recovery requires two published immutable releases");
-  const data = object(manual);
-  if (
-    data.tag_name !== tag ||
-    data.name !== tag ||
-    data.draft !== false ||
-    data.prerelease !== false
-  )
-    throw new Error("Conflicting history recovery release");
+  await verifyRecoveryReleases(remote, tag, release);
 
   const parents = (await git(root, "show", "-s", "--format=%P", baseline)).trim();
   if (
@@ -544,16 +547,17 @@ async function verifyPreviousProposal(context: ProposalContext, pin: string) {
     if (pin) throw new Error("Missing history recovery proposal");
     return null;
   }
-  const { review, landing } = pin
+  const previous = pin
     ? await reviewedLanding(root, remote, closed, true)
     : await verifyLanded(root, remote, closed, true);
+  const { review, landing } = previous;
   const tag = "v" + review.version;
   if ((await remote.tag(tag)) !== landing)
     throw new Error("Previous release still awaits promotion");
   const release = await remote.optional("releases/tags/" + tag);
   if (release === null) throw new Error("Previous release still awaits publication");
   matchingRelease(release, tag, review.markdown);
-  if (pin) await verifyRecovery(context, closed, landing, review.version, release, pin);
+  if (pin) await verifyRecovery(context, closed, previous, release, pin);
   return sha(object(closed.head).sha);
 }
 
@@ -644,6 +648,11 @@ async function interruptedProposal(
   return latest;
 }
 
+async function verifyProposalLineage(root: string, published: string | null, head: string | null) {
+  if (!head || !published || !(await ancestor(root, published, head)))
+    throw new Error("History recovery requires the protected proposal lineage");
+}
+
 async function openCurrentProposal(context: ProposalContext) {
   const { root, remote } = context;
   const pr = await remote.openProposal(branch);
@@ -652,8 +661,7 @@ async function openCurrentProposal(context: ProposalContext) {
   const pin = process.env.ROLLING_RELEASE_RECOVERY ?? "";
   if (pr && !pin) return { pr, head, published: null, interrupted: null };
   const published = await verifyPreviousProposal(context, pin);
-  if (pin && (!head || !published || !(await ancestor(root, published, head))))
-    throw new Error("History recovery requires the protected proposal lineage");
+  if (pin) await verifyProposalLineage(root, published, head);
   const interrupted = await interruptedProposal(context, head, published);
   return { pr, head, published, interrupted: pr ? null : interrupted };
 }
