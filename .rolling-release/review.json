@@ -1,46 +1,28 @@
 {
   "schema": 1,
-  "producer": "2f9b16d6704ec273128ef162afc627df7cb3c856",
+  "producer": "799dfeddf558a1906cbacbf5c4b85310920156b9",
   "repository": "lhajoosten/rolling-release",
   "branch": "main",
-  "baseline": "98d74f7baf4977d3275f63a4dea05804e6fe2d80",
-  "source": "2f9b16d6704ec273128ef162afc627df7cb3c856",
-  "previousVersion": "1.1.0",
+  "baseline": "8a37c8a53c9cb30c8f5303ed9ceace6e83c03a1b",
+  "source": "799dfeddf558a1906cbacbf5c4b85310920156b9",
+  "previousVersion": "1.1.1",
   "changes": [
     {
-      "number": 237,
-      "title": "chore(deps): Update @types/node from 26.6.6 to 26.6.12",
-      "author": "up-keep-bot[bot]",
-      "requiredAction": null
-    },
-    {
-      "number": 238,
-      "title": "chore(ci): pin upkeep v0.11.0",
-      "author": "lhajoosten",
-      "requiredAction": null
-    },
-    {
-      "number": 239,
-      "title": "ci(quality): enforce lint and configure dependency maintenance",
-      "author": "lhajoosten",
-      "requiredAction": null
-    },
-    {
-      "number": 241,
-      "title": "fix(quality): resolve strict lint gate findings",
+      "number": 244,
+      "title": "feat(controller): recover releases after a metadata-only history rewrite",
       "author": "lhajoosten",
       "requiredAction": null
     }
   ],
-  "version": "1.1.1",
+  "version": "1.2.0",
   "files": [
     {
       "path": "CHANGELOG.md",
-      "sha256": "b2d5d6313973a3639cfb4bce8edcecb19525d01476a2626a912435df027afa9a"
+      "sha256": "2f0cf84128b371e3ce467a82e4215e1a793801d792f64357285129f6bcd12940"
     },
     {
       "path": "package.json",
-      "sha256": "33fe9361206931073a9c70a5a79418692bfe01dfd1c37d36d0db22ecddbdd80a"
+      "sha256": "b7e26d16aca989bf2618063bc3c2eba12bc782659149d643e8e113e2b3eeb0ca"
     }
   ]
 }

@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.2.0
+
+### ✨ Features
+
+- recover releases after a metadata-only history rewrite ([#244](https://github.com/lhajoosten/rolling-release/pull/244)) by [@lhajoosten](https://github.com/lhajoosten)
+
+[Full changelog v1.1.1...v1.2.0](https://github.com/lhajoosten/rolling-release/compare/v1.1.1...v1.2.0)
+
 ## v1.1.1
 
 ### 🐛 Fixes
