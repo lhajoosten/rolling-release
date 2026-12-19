@@ -128,3 +128,18 @@ Omit the file or key, or set it to `true`, to enable correction. A PR cannot cha
 - For `Handle missing headers`, the bot can supply `fix(api): ` if every commit has that scoped prefix and the branch type agrees. It considers up to 100 commits and declines incomplete or conflicting evidence.
 
 If the check cannot determine the release impact or lacks permission, edit the PR title to `type(scope): subject` and let the check rerun. The bot checks the open PR, base, head and original title immediately before updating only the title. It verifies the result and leaves Git commits unchanged.
+
+## Recover after a metadata-only history rewrite
+
+Use this once when the last automated release is still intact but its landing is outside rewritten `main`. Pause writes with `RELEASE_LOG_WRITE_ENABLED=false`. Keep the App-only protections and the published proposal head on `release/next`. Do not change old tags, assets or attestations. Resolve any open proposal or incomplete publication before starting.
+
+1. Verify the last merged App release PR, original landing SHA, immutable stable tag and published notes. Check the original artifacts and attestations. The rewritten tip must have the same Git tree as the original release landing.
+2. Review and publish a newer immutable stable release on the rewritten history. Its landing must have exactly one parent with that matching tree. Review the release-only diff, versions, changelog and artifact provenance. Confirm the latest reachable stable tag points to that exact landing and the published GitHub Release is named after the tag.
+3. In a reviewed maintenance PR, pin the upgraded provider and set a literal `history-recovery` under the release cycle job's `with`. Use `old-PR-number:original-landing-SHA:new-tag:new-landing-SHA` with full commit IDs. For example,
+
+   ```yaml
+   history-recovery: "142:3102909ca30deda0c2aa531d098b00148003be34:v0.9.1:08f623156851b64e92a8525f121faab1f9def33c"
+   ```
+
+4. Dispatch from protected `main` with `retry-pr` empty. Expect `kind: pending` with only post-boundary maintenance PRs (an empty list at the boundary). Repeat and verify the proposal ref and published outputs are unchanged. Stop on any mismatch. The provider rechecks both immutable releases, historical review evidence, tree continuity and proposal lineage. Artifact and attestation review remains a maintainer responsibility.
+5. Enable writes only after a successful preview. Keep the pin through the next ordinary feature or fix. Check the single proposal includes only post-boundary PRs and bumps the new version. Review and merge it when ready to publish. Verify the new tag, notes and configured artifacts, then remove the pin in a maintenance PR before further changes. A stale pin blocks proposal planning. It never authorizes promotion, publication or a forced push.

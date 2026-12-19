@@ -15,6 +15,9 @@ on:
         description: Expected GitHub App bot login
         type: string
         required: true
+      history-recovery:
+        type: string
+        default: ""
       start-sha:
         description: Optional reviewed starting boundary
         type: string
@@ -98,6 +101,7 @@ jobs:
           GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
           ROLLING_RELEASE_PRODUCER_SHA: ${{ job.workflow_sha }}
           ROLLING_RELEASE_BOT: ${{ inputs.bot }}
+          ROLLING_RELEASE_RECOVERY: ${{ inputs.history-recovery }}
           ROLLING_RELEASE_START_SHA: ${{ inputs.start-sha }}
           ROLLING_RELEASE_IMAGE_ENABLED: ${{ inputs.image-enabled }}
           RELEASE_REFRESH: ${{ inputs.refresh }}

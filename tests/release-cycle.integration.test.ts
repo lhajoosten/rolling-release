@@ -45,6 +45,7 @@ for (const [objectFormat, imageEnabled, requestMajor] of [
       GHCR_TOKEN: "synthetic",
       GITHUB_EVENT_PATH: event,
       ROLLING_RELEASE_START_SHA: "",
+      ROLLING_RELEASE_RECOVERY: "",
       ROLLING_RELEASE_IMAGE_ENABLED: String(imageEnabled),
       ROLLING_RELEASE_RETRY_PR: "",
       GITHUB_EVENT_NAME: objectFormat === "sha256" ? "push" : "pull_request_target",
@@ -202,6 +203,7 @@ for (const [objectFormat, imageEnabled, requestMajor] of [
     }
     const writes: string[] = [];
     let release: Record<string, unknown> | null = null;
+    let manual: Record<string, unknown> | undefined;
     let failProposalPatch = 0;
     let interruptCreation = false;
     let staleCreationRead = false;
@@ -404,6 +406,7 @@ for (const [objectFormat, imageEnabled, requestMajor] of [
         release = data;
         return response(release);
       }
+      if (path === "releases/tags/v1.3.1") return response(manual);
       if (path.startsWith("releases/tags/")) return response(release ?? undefined);
       throw new Error("Unexpected request " + method + " " + path);
     };
@@ -697,6 +700,93 @@ for (const [objectFormat, imageEnabled, requestMajor] of [
     await assert.rejects(run("backfill"), /close the obsolete proposal/u);
     assert.equal(writes.length, beforeObsolete);
 
+    if (!nested && !imageEnabled) {
+      await t.test("adopt an immutable rewrite boundary and publish the next fix", async () => {
+        backfill.state = "closed";
+        const beforeRecovery = writes.length;
+        const rewritten = git(["commit-tree", landing + "^{tree}", "-m", "rewrite"]);
+        git(["reset", "--hard", rewritten]);
+        for (const path of [
+          "Cargo.toml",
+          "Cargo.lock",
+          "package.json",
+          "packages/shared λ/package.json",
+        ]) {
+          const file = join(root, path);
+          writeFileSync(file, readFileSync(file, "utf8").replaceAll("1.3.0", "1.3.1"));
+        }
+        git(["commit", "-qam", "manual recovery"]);
+        main = git(["rev-parse", "HEAD"]);
+        git(["tag", "v1.3.1"]);
+        refs.set("heads/main", main);
+        refs.set("tags/v1.3.1", main);
+        const pin = String(pr.number) + ":" + landing + ":v1.3.1:" + main;
+        release = { ...published, immutable: true };
+        await assert.rejects(run("preview"), /Landing is outside main/u);
+        const unrelated = git(["commit-tree", rewritten + "^{tree}", "-m", "unrelated"]);
+        git(["tag", "v9.0.0", unrelated]);
+        refs.set("tags/v9.0.0", unrelated);
+        process.env.ROLLING_RELEASE_RECOVERY = pin.replace("v1.3.1:" + main, "v9.0.0:" + unrelated);
+        await assert.rejects(run("preview"), /current stable boundary/u);
+        process.env.ROLLING_RELEASE_RECOVERY = pin.replace(main, rewritten);
+        await assert.rejects(run("preview"), /recovery/iu);
+        process.env.ROLLING_RELEASE_RECOVERY = pin;
+        await assert.rejects(run("preview"), /recovery/iu);
+        manual = {
+          name: "v1.3.1",
+          tag_name: "v1.3.1",
+          immutable: true,
+          draft: false,
+          prerelease: false,
+        };
+        release.immutable = false;
+        await assert.rejects(run("preview"), /immutable/iu);
+        release.immutable = true;
+        manual.draft = true;
+        await assert.rejects(run("preview"), /Conflicting history recovery release/u);
+        manual.draft = false;
+        refs.set("heads/release/next", rewritten);
+        await assert.rejects(run("preview"), /protected proposal lineage/u);
+        refs.set("heads/release/next", head);
+
+        await run("preview");
+        await run("preview");
+        trigger(Number(pr.number));
+        await assert.rejects(run("promote"), /Landing is outside main/u);
+        assert.equal(writes.length, beforeRecovery);
+        land(46, "fix: save settings", "alice", "save", "main", main);
+        trigger(46);
+        process.env.ROLLING_RELEASE_IMAGE_ENABLED = "false";
+        await run("propose");
+        const saved = writes.length;
+        await run("propose");
+        assert.equal(writes.length, saved);
+        const proposal = [...prs.values()].find((p) => p.state === "open");
+        assert.ok(proposal);
+        assert.equal(proposal.title, "chore(release): prepare v1.3.2");
+        assert.match(String(proposal.body), /#46/u);
+        assert.doesNotMatch(String(proposal.body), /#4[1-4]/u);
+        const next = String(object(proposal.head).sha);
+        assert.equal(git(["rev-parse", next + "^2"]), head);
+        main = git(["commit-tree", next + "^{tree}", "-p", main, "-m", "release"]);
+        refs.set("heads/main", main);
+        git(["reset", "--hard", main]);
+        Object.assign(proposal, {
+          merged: true,
+          state: "closed",
+          merge_commit_sha: main,
+          merged_at: "2026-01-03",
+        });
+        links.set(main, [Number(proposal.number)]);
+        trigger(Number(proposal.number));
+        release = null;
+        await run("promote");
+        await run("publish");
+        assert.equal(refs.get("tags/v1.3.2"), main);
+        assert.equal(object(release).body, proposal.body);
+        assert.equal(refs.get("tags/v1.3.0"), landing);
+      });
+    }
     if (nested && imageEnabled) {
       await t.test("recover the current batch after publication and another merge", async () => {
         Object.assign(backfill, { state: "closed", merged_at: "2026-01-03" });

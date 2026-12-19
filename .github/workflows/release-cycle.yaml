@@ -15,6 +15,9 @@ on:
       bot:
         type: string
         required: true
+      history-recovery:
+        type: string
+        default: ""
       start-sha:
         type: string
         default: ""
@@ -72,6 +75,7 @@ jobs:
     uses: ./.github/workflows/release-propose.yaml
     with:
       bot: ${{ inputs.bot }}
+      history-recovery: ${{ inputs.history-recovery }}
       start-sha: ${{ inputs.start-sha }}
       image-enabled: ${{ inputs.image-enabled }}
       app-id: ${{ inputs.app-id }}
