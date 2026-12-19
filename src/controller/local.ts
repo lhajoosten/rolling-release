@@ -28,21 +28,23 @@ export interface StableTag {
   version: string;
   commit: string;
 }
+export function compareStableTags(a: string, b: string) {
+  const aa = a.slice(1).split(".").map(BigInt),
+    bb = b.slice(1).split(".").map(BigInt);
+  for (let i = 0; i < 3; i++) {
+    const x = aa[i],
+      y = bb[i];
+    if (x !== undefined && y !== undefined && x !== y) return x < y ? -1 : 1;
+  }
+  return 0;
+}
+
 export async function stableHistory(root: string, head: string): Promise<StableTag[]> {
   const labels = (await git(root, "tag", "--list", "v*"))
     .trim()
     .split("\n")
     .filter((label) => /^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/u.test(label))
-    .toSorted((a, b) => {
-      const aa = a.slice(1).split(".").map(BigInt),
-        bb = b.slice(1).split(".").map(BigInt);
-      for (let i = 0; i < 3; i++) {
-        const x = aa[i],
-          y = bb[i];
-        if (x !== undefined && y !== undefined && x !== y) return x < y ? -1 : 1;
-      }
-      return 0;
-    });
+    .toSorted(compareStableTags);
   const tags: StableTag[] = [];
   for (const name of labels) {
     const commit = sha((await git(root, "rev-parse", "refs/tags/" + name + "^{commit}")).trim());

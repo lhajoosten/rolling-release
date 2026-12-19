@@ -11,7 +11,7 @@ import { planRelease, type Change } from "../release/core.ts";
 import { planVersionFiles } from "../release/version-files.ts";
 import { readChanges, releaseMembers } from "./history.ts";
 import { type Remote, object, sha } from "./remote.ts";
-import { ancestor, blob, changedPaths, git, stableHistory } from "./local.ts";
+import { ancestor, blob, changedPaths, compareStableTags, git, stableHistory } from "./local.ts";
 import { createReview, serializeReview } from "./review.ts";
 import { reviewFunctions } from "./producer.ts";
 import { readReleaseConfig } from "./config.ts";
@@ -421,7 +421,7 @@ export async function verifyBackfillLanding(
     throw new Error("Backfill landing must contain only the reviewed CHANGELOG.md");
   return landing;
 }
-export async function verifyLanded(
+async function reviewedLanding(
   root: string,
   remote: Remote,
   pull: Record<string, unknown>,
@@ -437,6 +437,16 @@ export async function verifyLanded(
     !(await verifyLandingTree(root, landing, head, review.source))
   )
     throw new Error("Release landing differs from the reviewed source, head or tree");
+  return { review, landing };
+}
+
+export async function verifyLanded(
+  root: string,
+  remote: Remote,
+  pull: Record<string, unknown>,
+  historical = false,
+) {
+  const { review, landing } = await reviewedLanding(root, remote, pull, historical);
   const main = await remote.ref("heads/main");
   if (!main || !(await ancestor(root, landing, main))) throw new Error("Landing is outside main");
   return { review, landing };
@@ -480,16 +490,74 @@ async function shouldPlanProposal(
   return true;
 }
 
-async function verifyPreviousProposal(root: string, remote: Remote) {
+async function verifyRecoveryReleases(remote: Remote, tag: string, release: unknown) {
+  const manual = await remote.optional("releases/tags/" + tag);
+  if (!manual || object(release).immutable !== true || object(manual).immutable !== true)
+    throw new Error("History recovery requires two published immutable releases");
+  const data = object(manual);
+  if (
+    data.tag_name !== tag ||
+    data.name !== tag ||
+    data.draft !== false ||
+    data.prerelease !== false
+  )
+    throw new Error("Conflicting history recovery release");
+}
+
+// Only the previous proposal may belong to a superseded history. Never use
+// this exception to authorize promotion, publication or a release retry.
+async function verifyRecovery(
+  context: ProposalContext,
+  closed: Record<string, unknown>,
+  { landing, review }: Awaited<ReturnType<typeof reviewedLanding>>,
+  release: unknown,
+  pin: string,
+) {
+  const { root, remote, previousVersion, baseline, source } = context;
+  const tag = "v" + previousVersion;
+  if (
+    !previousVersion ||
+    pin !== [closed.number, landing, tag, baseline].join(":") ||
+    (await ancestor(root, landing, source)) ||
+    !(await ancestor(root, baseline, source))
+  )
+    throw new Error(
+      "History recovery does not match the previous proposal and current stable boundary",
+    );
+
+  if (compareStableTags(tag, "v" + review.version) <= 0)
+    throw new Error("History recovery requires a newer stable version");
+
+  await verifyRecoveryReleases(remote, tag, release);
+
+  const parents = (await git(root, "show", "-s", "--format=%P", baseline)).trim();
+  if (
+    !parents ||
+    parents.includes(" ") ||
+    (await git(root, "rev-parse", sha(parents) + "^{tree}")) !==
+      (await git(root, "rev-parse", landing + "^{tree}"))
+  )
+    throw new Error("History recovery must directly follow the original release tree");
+}
+
+async function verifyPreviousProposal(context: ProposalContext, pin: string) {
+  const { root, remote } = context;
   const closed = await remote.lastClosed(branch);
-  if (!closed) return null;
-  const { review, landing } = await verifyLanded(root, remote, closed, true);
+  if (!closed) {
+    if (pin) throw new Error("Missing history recovery proposal");
+    return null;
+  }
+  const previous = pin
+    ? await reviewedLanding(root, remote, closed, true)
+    : await verifyLanded(root, remote, closed, true);
+  const { review, landing } = previous;
   const tag = "v" + review.version;
   if ((await remote.tag(tag)) !== landing)
     throw new Error("Previous release still awaits promotion");
   const release = await remote.optional("releases/tags/" + tag);
   if (release === null) throw new Error("Previous release still awaits publication");
   matchingRelease(release, tag, review.markdown);
+  if (pin) await verifyRecovery(context, closed, previous, release, pin);
   return sha(object(closed.head).sha);
 }
 
@@ -580,15 +648,22 @@ async function interruptedProposal(
   return latest;
 }
 
+async function verifyProposalLineage(root: string, published: string | null, head: string | null) {
+  if (!head || !published || !(await ancestor(root, published, head)))
+    throw new Error("History recovery requires the protected proposal lineage");
+}
+
 async function openCurrentProposal(context: ProposalContext) {
   const { root, remote } = context;
   const pr = await remote.openProposal(branch);
   const head = await remote.ref("heads/" + branch);
   if (pr && pr.head !== head) throw new Error("Release proposal head changed");
-  if (pr) return { pr, head, published: null, interrupted: null };
-  const published = await verifyPreviousProposal(root, remote);
+  const pin = process.env.ROLLING_RELEASE_RECOVERY ?? "";
+  if (pr && !pin) return { pr, head, published: null, interrupted: null };
+  const published = await verifyPreviousProposal(context, pin);
+  if (pin) await verifyProposalLineage(root, published, head);
   const interrupted = await interruptedProposal(context, head, published);
-  return { pr, head, published, interrupted };
+  return { pr, head, published, interrupted: pr ? null : interrupted };
 }
 
 type ProposalState = Awaited<ReturnType<typeof openCurrentProposal>>;
