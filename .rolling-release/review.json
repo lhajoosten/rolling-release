@@ -1,46 +1,46 @@
 {
   "schema": 1,
-  "producer": "d6bc141631ac389a9c0c6147cd38b6c6dc74fbfe",
+  "producer": "2f9b16d6704ec273128ef162afc627df7cb3c856",
   "repository": "lhajoosten/rolling-release",
   "branch": "main",
-  "baseline": "8fd6dd3415abab17e325693770e640edfa1b2268",
-  "source": "d6bc141631ac389a9c0c6147cd38b6c6dc74fbfe",
-  "previousVersion": "1.0.0",
+  "baseline": "98d74f7baf4977d3275f63a4dea05804e6fe2d80",
+  "source": "2f9b16d6704ec273128ef162afc627df7cb3c856",
+  "previousVersion": "1.1.0",
   "changes": [
     {
-      "number": 231,
-      "title": "fix(release): recover interrupted release proposals",
+      "number": 237,
+      "title": "chore(deps): Update @types/node from 26.6.6 to 26.6.12",
+      "author": "up-keep-bot[bot]",
+      "requiredAction": null
+    },
+    {
+      "number": 238,
+      "title": "chore(ci): pin upkeep v0.11.0",
       "author": "lhajoosten",
       "requiredAction": null
     },
     {
-      "number": 232,
-      "title": "docs(release): document App-only branch protection",
+      "number": 239,
+      "title": "ci(quality): enforce lint and configure dependency maintenance",
       "author": "lhajoosten",
       "requiredAction": null
     },
     {
-      "number": 234,
-      "title": "feat(release): correct unambiguous PR titles with the release App",
-      "author": "lhajoosten",
-      "requiredAction": null
-    },
-    {
-      "number": 235,
-      "title": "chore(ci): pin Lint Gate v0.8.0 and report nesting and parameter counts",
+      "number": 241,
+      "title": "fix(quality): resolve strict lint gate findings",
       "author": "lhajoosten",
       "requiredAction": null
     }
   ],
-  "version": "1.1.0",
+  "version": "1.1.1",
   "files": [
     {
       "path": "CHANGELOG.md",
-      "sha256": "65b3316219c63d574fc2494341b80300e74218236c55dab62b7bd1017863e0b4"
+      "sha256": "b2d5d6313973a3639cfb4bce8edcecb19525d01476a2626a912435df027afa9a"
     },
     {
       "path": "package.json",
-      "sha256": "7f3fa90548eed606efb8f4087ba1634c5e98abe1704557779e111a3a3f21c5c1"
+      "sha256": "33fe9361206931073a9c70a5a79418692bfe01dfd1c37d36d0db22ecddbdd80a"
     }
   ]
 }
