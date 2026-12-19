@@ -1,5 +1,18 @@
 # Changelog
 
+## v1.1.1
+
+### 🐛 Fixes
+
+- resolve strict lint gate findings ([#241](https://github.com/lhajoosten/rolling-release/pull/241)) by [@lhajoosten](https://github.com/lhajoosten)
+
+### 🔧 Internal maintenance
+
+- pin upkeep v0.11.0 ([#238](https://github.com/lhajoosten/rolling-release/pull/238)) by [@lhajoosten](https://github.com/lhajoosten)
+- enforce lint and configure dependency maintenance ([#239](https://github.com/lhajoosten/rolling-release/pull/239)) by [@lhajoosten](https://github.com/lhajoosten)
+
+[Full changelog v1.1.0...v1.1.1](https://github.com/lhajoosten/rolling-release/compare/v1.1.0...v1.1.1)
+
 ## v1.1.0
 
 ### ✨ Features

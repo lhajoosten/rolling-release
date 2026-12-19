@@ -1,6 +1,6 @@
 {
   "name": "release-log",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "private": true,
   "description": "Deterministic PR-based releases for GitHub repositories",
   "license": "MIT",
