@@ -66,13 +66,14 @@ function isProjectRequirements(path: readonly (string | number)[]): boolean {
   );
 }
 
+type LocalRequirements = { local: ReadonlySet<string>; ambiguous: ReadonlySet<string> };
+type VersionChange = { previous: string; next: string };
+
 function updateProjectItem(
   item: AST.TOMLValue,
   source: string,
-  local: ReadonlySet<string>,
-  ambiguous: ReadonlySet<string>,
-  previous: string,
-  next: string,
+  { local, ambiguous }: LocalRequirements,
+  { previous, next }: VersionChange,
   edits: Edit[],
 ) {
   const match = /^([A-Za-z0-9][A-Za-z0-9._-]*)/u.exec(String(item.value));
@@ -89,16 +90,14 @@ function updateProjectItem(
 function projectRequirementEdits(
   node: AST.TOMLKeyValue,
   source: string,
-  local: ReadonlySet<string>,
-  ambiguous: ReadonlySet<string>,
-  previous: string,
-  next: string,
+  requirements: LocalRequirements,
+  version: VersionChange,
   edits: Edit[],
 ) {
   if (node.value.type !== "TOMLArray" || !isProjectRequirements(keyPath(node))) return;
   for (const item of node.value.elements) {
     if (item.type === "TOMLValue" && item.kind === "string")
-      updateProjectItem(item, source, local, ambiguous, previous, next, edits);
+      updateProjectItem(item, source, requirements, version, edits);
   }
 }
 
@@ -137,8 +136,7 @@ function lockRequirementEdits(
   node: AST.TOMLKeyValue,
   source: string,
   members: ReadonlyMap<string, { path: string }>,
-  previous: string,
-  next: string,
+  { previous, next }: VersionChange,
   edits: Edit[],
 ) {
   if (node.value.type !== "TOMLArray") return;
@@ -174,7 +172,7 @@ export function updateProjectRequirements(
   ambiguous: ReadonlySet<string> = new Set(),
 ): string {
   return editRequirements(source, (node, edits) =>
-    projectRequirementEdits(node, source, local, ambiguous, previous, next, edits),
+    projectRequirementEdits(node, source, { local, ambiguous }, { previous, next }, edits),
   );
 }
 
@@ -186,6 +184,6 @@ export function updateUvLockRequirements(
   next: string,
 ): string {
   return editRequirements(source, (node, edits) =>
-    lockRequirementEdits(node, source, members, previous, next, edits),
+    lockRequirementEdits(node, source, members, { previous, next }, edits),
   );
 }

@@ -41,11 +41,13 @@ void test("full-history collection includes only a uniquely verified root PR", a
     };
     const read = (url: string) =>
       Promise.resolve(Response.json(url.includes("/commits/") ? [pull] : pull));
-    assert.deepEqual(await readChanges(directory, "acme/widget", null, head, read), [
+    assert.deepEqual(await readChanges(directory, "acme/widget", null, head, { read }), [
       { number: 1, title: "feat: initialize", author: "alice", requiredAction: "configure it" },
     ]);
     await assert.rejects(
-      readChanges(directory, "acme/widget", null, head, () => Promise.resolve(Response.json([]))),
+      readChanges(directory, "acme/widget", null, head, {
+        read: () => Promise.resolve(Response.json([])),
+      }),
       /no unique verified PR landing/u,
     );
     git(
@@ -72,17 +74,21 @@ void test("full-history collection includes only a uniquely verified root PR", a
       Promise.resolve(Response.json(url.includes("/commits/") ? [automation] : automation));
     let verified = 0;
     assert.deepEqual(
-      await readChanges(directory, "acme/widget", head, landing, automationRead, () => {
-        verified++;
-        return Promise.resolve(landing);
+      await readChanges(directory, "acme/widget", head, landing, {
+        read: automationRead,
+        verifyAutomation: () => {
+          verified++;
+          return Promise.resolve(landing);
+        },
       }),
       [],
     );
     assert.equal(verified, 1);
     await assert.rejects(
-      readChanges(directory, "acme/widget", head, landing, automationRead, () =>
-        Promise.resolve(head),
-      ),
+      readChanges(directory, "acme/widget", head, landing, {
+        read: automationRead,
+        verifyAutomation: () => Promise.resolve(head),
+      }),
       /failed landing verification/u,
     );
   } finally {

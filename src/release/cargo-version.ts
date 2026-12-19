@@ -178,16 +178,19 @@ function updatedRequirement(
   return requirement;
 }
 
+type CargoDependencyUpdate = {
+  packages: Map<string, string>;
+  version: string;
+  next: string;
+  updates: Map<string, string>;
+};
+
 function updateDependency(
   path: CargoPath,
   alias: string,
   dep: unknown,
-  packages: Map<string, string>,
-  version: string,
-  next: string,
-  updates: Map<string, string>,
-  prefix: string[],
-  kind: string,
+  { packages, version, next, updates }: CargoDependencyUpdate,
+  { prefix, kind }: { prefix: string[]; kind: string },
 ) {
   if (!record(dep) || dep.path === undefined) return;
   if (
@@ -215,17 +218,14 @@ function updateDependency(
 function updateDependencies(
   path: CargoPath,
   data: Record<string, unknown>,
-  packages: Map<string, string>,
-  version: string,
-  next: string,
-  updates: Map<string, string>,
+  update: CargoDependencyUpdate,
 ) {
   for (const { prefix, table } of dependencyTables(data)) {
     for (const kind of dependencyKinds) {
       const dependencies = table[kind];
       if (!record(dependencies)) continue;
       for (const [alias, dep] of Object.entries(dependencies)) {
-        updateDependency(path, alias, dep, packages, version, next, updates, prefix, kind);
+        updateDependency(path, alias, dep, update, { prefix, kind });
       }
     }
   }
@@ -279,8 +279,7 @@ function updatedLockDependency(
   element: string | number | undefined,
   value: string,
   names: Set<string>,
-  version: string,
-  next: string,
+  { version, next }: { version: string; next: string },
 ): string | undefined {
   if (key === "dependencies" && typeof element === "number") {
     const [name, from, source] = value.split(" ");
@@ -307,7 +306,7 @@ function appendCargoLock(
     const after = rewrite(lock, ast, ([table, index, key, element], value) => {
       if (table !== "package" || typeof index !== "number") return undefined;
       if (key === "version" && indices.has(index)) return next;
-      return updatedLockDependency(key, element, value, names, version, next);
+      return updatedLockDependency(key, element, value, names, { version, next });
     });
     files.push({ path: "Cargo.lock", before: lock, after });
   }
@@ -340,7 +339,7 @@ export function updateCargoVersions(
       unsupported(`${path} uses Cargo patch or replace overrides`);
     const updates = new Map<string, string>();
     if (path === "Cargo.toml") updates.set(JSON.stringify(versionKey), next);
-    updateDependencies(path, data, packages, version, next, updates);
+    updateDependencies(path, data, { packages, version, next, updates });
     const after = rewrite(source, ast, (key) => updates.get(JSON.stringify(key)));
     return path === "Cargo.toml" || after !== source ? [{ path, before: source, after }] : [];
   });

@@ -21,10 +21,8 @@ async function historicalSection(
   root: string,
   repository: string,
   tag: StableTag,
-  base: string | null,
-  previousVersion: string | null,
-  seen: Set<number>,
-  collect: CollectChanges,
+  { base, previousVersion }: { base: string | null; previousVersion: string | null },
+  { seen, collect }: { seen: Set<number>; collect: CollectChanges },
 ) {
   if (base && !(await ancestor(root, base, tag.commit)))
     throw new Error("Starting boundary is outside " + tag.name);
@@ -72,10 +70,8 @@ export async function historicalChangelog(
       root,
       repository,
       tag,
-      previous?.commit ?? start,
-      previous?.version ?? null,
-      seen,
-      collect,
+      { base: previous?.commit ?? start, previousVersion: previous?.version ?? null },
+      { seen, collect },
     );
     sections.push(section.markdown);
     evidence.push(section.evidence);
@@ -93,8 +89,7 @@ async function proposalNeedsUpdate(
   remote: Remote,
   source: string,
   markdown: string,
-  prior: string | null,
-  pr: Awaited<ReturnType<Remote["openProposal"]>>,
+  { prior, pr }: { prior: string | null; pr: Awaited<ReturnType<Remote["openProposal"]>> },
 ) {
   if ((await blob(root, source, "CHANGELOG.md")) === markdown) {
     if (pr)
@@ -106,17 +101,17 @@ async function proposalNeedsUpdate(
   if (!prior && !pr) return true;
   if (!pr || prior !== pr.head)
     throw new Error("Unowned or conflicting historical changelog proposal");
-  return (await verifyExistingBackfill(root, remote, source, prior, pr, markdown)) !== source;
+  return (await verifyExistingBackfill(root, remote, source, pr, markdown)) !== source;
 }
 
 async function verifyExistingBackfill(
   root: string,
   remote: Remote,
   source: string,
-  head: string,
   pr: NonNullable<Awaited<ReturnType<Remote["openProposal"]>>>,
   markdown: string,
 ) {
+  const head = pr.head;
   await ensureProposalHead(root, remote, pr.pull);
   await verifyBackfillCommit(remote, head);
   const parent = sha((await git(root, "rev-parse", head + "^")).trim());
@@ -162,7 +157,7 @@ export async function runBackfill(root: string, repository: string) {
   await recheck();
   const prior = await remote.ref("heads/" + branch);
   const pr = await remote.openProposal(branch);
-  if (!(await proposalNeedsUpdate(root, remote, source, markdown, prior, pr))) return;
+  if (!(await proposalNeedsUpdate(root, remote, source, markdown, { prior, pr }))) return;
   const { title: expectedTitle, body: expectedBody } = pr ?? {};
   await remote.writeProposal({
     branch,

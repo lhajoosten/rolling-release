@@ -236,8 +236,7 @@ async function updatePoetryWorkspaceLock(
   data: Record<string, unknown>,
   updatedManifest: string,
   members: Map<string, { path: string; version: string }>,
-  nextVersion: string,
-  files: Map<string, string>,
+  { nextVersion, files }: { nextVersion: string; files: Map<string, string> },
 ) {
   const lockText = await readFile(lockPath, "utf8"),
     ast = parseTOML(lockText);
@@ -287,6 +286,6 @@ export async function planPoetryWorkspace(
   );
   if (updatedManifest !== manifest) files.set("pyproject.toml", updatedManifest);
   const members = await poetryMembers(root, local, previousVersion, nextVersion, files);
-  await updatePoetryWorkspaceLock(lockPath, data, updatedManifest, members, nextVersion, files);
+  await updatePoetryWorkspaceLock(lockPath, data, updatedManifest, members, { nextVersion, files });
   return files;
 }

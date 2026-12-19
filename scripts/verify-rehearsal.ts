@@ -122,9 +122,7 @@ async function reviewedPull(
   get: Get,
   repo: string,
   id: number,
-  producer: string,
-  merged: boolean,
-  reviewedHead?: string,
+  { producer, merged, reviewedHead }: { producer: string; merged: boolean; reviewedHead?: string },
 ) {
   const pull = obj(await get(`pulls/${id}`));
   assertPullIdentity(pull, id, repo, merged);
@@ -234,9 +232,11 @@ function assertRunIdentity(
   run: EvidenceObject,
   runId: number,
   conclusion: string,
-  event: RehearsalEvent,
-  runIdentity: string | number,
-  candidate: string,
+  {
+    event,
+    runIdentity,
+    candidate,
+  }: { event: RehearsalEvent; runIdentity: string | number; candidate: string },
 ) {
   const workflow = event === "pull_request" ? "release-quality" : "release-cycle";
   const path = `lhajoosten/rolling-release/.github/workflows/${workflow}.yaml@consumer-rehearsal-v1`;
@@ -298,7 +298,7 @@ async function verifyRecordedRun(
   const { get, evidence, caller } = context;
   const runIdentity = event === "push" ? str(associated.merge_commit_sha, sha) : pr;
   const run = obj(await get(`actions/runs/${runId}`));
-  assertRunIdentity(run, runId, conclusion, event, runIdentity, evidence.candidate);
+  assertRunIdentity(run, runId, conclusion, { event, runIdentity, candidate: evidence.candidate });
   const commit = callerCommitForRun(run, event, runIdentity, associated, context);
   await verifyCaller(get, commit, caller, "Rehearsal caller differs from the reviewed template");
   await verifyLeafJob(get, runId, jobName, conclusion, "Rehearsal leaf job mismatch");
@@ -347,10 +347,17 @@ export async function verifyEvidence(
   const e = parseEvidence(value, repo, candidate);
   if (registryDigest !== e.imageDigest)
     throw new Error("Registry digest differs from rehearsal evidence");
-  const released = await reviewedPull(get, repo, e.releasePr, e.candidate, true);
+  const released = await reviewedPull(get, repo, e.releasePr, {
+    producer: e.candidate,
+    merged: true,
+  });
   assertReleasedProposal(released, e);
-  const old = await reviewedPull(get, repo, e.oldPr, e.previous, true);
-  const next = await reviewedPull(get, repo, e.newPr, e.candidate, false, e.newHead);
+  const old = await reviewedPull(get, repo, e.oldPr, { producer: e.previous, merged: true });
+  const next = await reviewedPull(get, repo, e.newPr, {
+    producer: e.candidate,
+    merged: false,
+    reviewedHead: e.newHead,
+  });
   const trigger = obj(await get(`pulls/${e.newTriggerPr}`));
   if (
     !isMergedIntoMain(trigger, e.newTriggerPr, repo) ||

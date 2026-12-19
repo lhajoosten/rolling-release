@@ -29,10 +29,7 @@ async function verifyHistoricalTag(
   root: string,
   remote: Remote,
   pull: Record<string, unknown>,
-  landing: string,
-  head: string,
-  version: string,
-  tag: string,
+  { landing, head, version, tag }: { landing: string; head: string; version: string; tag: string },
 ) {
   // The publisher's quality gate failed for this landing, so it was never tagged or published.
   const cutoverIdentity =
@@ -81,9 +78,7 @@ async function verifyHistoricalEvidence(
   remote: Remote,
   pull: Record<string, unknown>,
   marker: Record<string, unknown>,
-  landing: string,
-  head: string,
-  source: string,
+  { landing, head, source }: { landing: string; head: string; source: string },
 ) {
   const commit = object(await remote.request(`commits/${head}`));
   if (commit.sha !== head || object(object(commit.commit).verification).verified !== true)
@@ -188,9 +183,9 @@ export async function verifyHistoricalRelease(
     head = await ensureProposalHead(root, remote, pull);
   const source = sha(marker.sourceSha),
     tag = `v${version}`;
-  await verifyHistoricalTag(root, remote, pull, landing, head, version, tag);
+  await verifyHistoricalTag(root, remote, pull, { landing, head, version, tag });
   await verifyHistoricalAncestry(root, remote, landing, head, source);
-  await verifyHistoricalEvidence(root, remote, pull, marker, landing, head, source);
+  await verifyHistoricalEvidence(root, remote, pull, marker, { landing, head, source });
   const expected = historicalFiles(marker);
   await verifyHistoricalFiles(root, source, head, expected);
   return landing;

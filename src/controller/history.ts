@@ -237,15 +237,10 @@ async function verifiedAutomationAt(context: AutomationContext, cursor: string, 
 }
 
 async function automationLandings(
-  root: string,
-  repository: string,
-  branch: string,
-  base: string,
+  context: AutomationContext,
   head: string,
-  token: string,
-  read: GitHubRead,
-  verify?: VerifyAutomation,
 ): Promise<readonly { landing: string; parent: string }[]> {
+  const { root, base } = context;
   const result: { landing: string; parent: string }[] = [];
   let cursor = head;
   for (let count = 0; cursor !== base; count++) {
@@ -254,13 +249,7 @@ async function automationLandings(
     const parent = commit.parentShas[0];
     if (!parent)
       throw new Error(`Baseline ${base} is not on the first-parent history at ${cursor}.`);
-    result.push(
-      ...(await verifiedAutomationAt(
-        { root, repository, branch, base, token, read, verify },
-        cursor,
-        parent,
-      )),
-    );
+    result.push(...(await verifiedAutomationAt(context, cursor, parent)));
     cursor = parent;
   }
   return result.toReversed();
@@ -345,9 +334,15 @@ export async function readChanges(
   repository: string,
   base: string | null,
   head: string,
-  read: GitHubRead = fetch,
-  verifyAutomation?: VerifyAutomation,
-  membershipOnly = false,
+  {
+    read = fetch,
+    verifyAutomation,
+    membershipOnly = false,
+  }: {
+    read?: GitHubRead;
+    verifyAutomation?: VerifyAutomation | undefined;
+    membershipOnly?: boolean;
+  } = {},
 ): Promise<readonly Change[]> {
   validateRepositoryIdentity(repository);
   const token = process.env.GITHUB_TOKEN;
@@ -357,15 +352,11 @@ export async function readChanges(
     const rootSha = await inspectRootBaseline(root, head);
     await inspectCommit(root, rootSha);
     const first = await rootChange(repository, releaseBranch, rootSha, token, read);
-    const remaining = await readChanges(
-      root,
-      repository,
-      rootSha,
-      head,
+    const remaining = await readChanges(root, repository, rootSha, head, {
       read,
       verifyAutomation,
       membershipOnly,
-    );
+    });
     if (remaining.some((change) => change.number === first.number))
       throw new Error(`Root PR #${first.number} also owns another landing.`);
     return [first, ...remaining].toSorted((a, b) => a.number - b.number);
@@ -373,14 +364,16 @@ export async function readChanges(
   const range = await inspectPendingRelease(root, { kind: "bootstrap", commitSha: base }, head);
   const verify = verifyAutomation ?? defaultAutomationVerifier(root, repository, token);
   const automation = await automationLandings(
-    root,
-    repository,
-    releaseBranch,
-    range.baseline.commitSha,
+    {
+      root,
+      repository,
+      branch: releaseBranch,
+      base: range.baseline.commitSha,
+      token,
+      read,
+      verify,
+    },
     range.sourceCommitSha,
-    token,
-    read,
-    verify,
   );
   return collectSegments(
     { root, repository, releaseBranch, token, membershipOnly, read },
@@ -396,7 +389,7 @@ export async function releaseMembers(
   base: string,
   source: string,
 ) {
-  return (await readChanges(root, repository, base, source, fetch, undefined, true)).map(
-    (change) => change.number,
-  );
+  return (
+    await readChanges(root, repository, base, source, { read: fetch, membershipOnly: true })
+  ).map((change) => change.number);
 }
