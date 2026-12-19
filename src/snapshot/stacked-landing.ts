@@ -255,8 +255,10 @@ function assignPullCommits(
   pull: StackPull,
   root: StackPull,
   base: StackBase,
-  footprint: ReadonlyMap<string, GitCommitEvidence>,
-  owners: Map<string, number>,
+  {
+    footprint,
+    owners,
+  }: { footprint: ReadonlyMap<string, GitCommitEvidence>; owners: Map<string, number> },
   fail: (message: string) => never,
 ): void {
   const headHistory = ancestors(pull.headSha, footprint);
@@ -292,8 +294,10 @@ function nextStackMember(
   byBase: ReadonlyMap<string, StackPull>,
   base: StackBase,
   visited: ReadonlySet<number>,
-  landing: GitCommitEvidence,
-  footprint: ReadonlyMap<string, GitCommitEvidence>,
+  {
+    landing,
+    footprint,
+  }: { landing: GitCommitEvidence; footprint: ReadonlyMap<string, GitCommitEvidence> },
   fail: (message: string) => never,
 ): StackPull {
   const pull = byBase.get(base.ref);
@@ -327,10 +331,10 @@ export function stackedLandingOwners(
   let base = { ref: releaseBranch, sha: firstParent };
   const visited = new Set<number>();
   while (base.sha !== finalHead) {
-    const pull = nextStackMember(byBase, base, visited, landing, footprint, fail);
+    const pull = nextStackMember(byBase, base, visited, { landing, footprint }, fail);
     visited.add(pull.number);
 
-    assignPullCommits(pull, root, base, footprint, owners, fail);
+    assignPullCommits(pull, root, base, { footprint, owners }, fail);
     base = { ref: pull.headRef, sha: pull.headSha };
   }
   if (visited.size !== pulls.length) return fail("contains a PR outside the verified branch chain");

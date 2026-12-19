@@ -54,13 +54,17 @@ async function uvWorkspacePaths(
   return paths;
 }
 
+type UvWorkspaceUpdate = {
+  previousVersion: string | null;
+  nextVersion: string;
+  output: Map<string, string>;
+};
+
 async function uvWorkspaceMembers(
   root: string,
   rootText: string,
   paths: Set<string>,
-  previousVersion: string | null,
-  nextVersion: string,
-  output: Map<string, string>,
+  { previousVersion, nextVersion, output }: UvWorkspaceUpdate,
 ) {
   const members = new Map<string, { path: string; version: string }>();
   for (const path of [...paths].toSorted()) {
@@ -85,9 +89,7 @@ async function updateUvManifests(
   rootText: string,
   paths: Set<string>,
   members: Map<string, { path: string; version: string }>,
-  previousVersion: string | null,
-  nextVersion: string,
-  output: Map<string, string>,
+  { previousVersion, nextVersion, output }: UvWorkspaceUpdate,
 ) {
   const rootSources = uvSources(rootText);
   for (const path of [...new Set([...paths, "pyproject.toml"])].toSorted()) {
@@ -223,15 +225,9 @@ export async function planPythonWorkspace(
     throw new Error("Unsupported uv workspace members or exclusions.");
   const paths = await uvWorkspacePaths(root, rootData, workspace.members);
   const output = new Map<string, string>();
-  const members = await uvWorkspaceMembers(
-    root,
-    rootText,
-    paths,
-    previousVersion,
-    nextVersion,
-    output,
-  );
-  await updateUvManifests(root, rootText, paths, members, previousVersion, nextVersion, output);
+  const update = { previousVersion, nextVersion, output };
+  const members = await uvWorkspaceMembers(root, rootText, paths, update);
+  await updateUvManifests(root, rootText, paths, members, update);
   await updateUvWorkspaceLock(root, members, previousVersion, nextVersion, output);
   return output;
 }
