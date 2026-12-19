@@ -16,7 +16,7 @@ jobs:
     with:
       enabled: true
       publish-conversations: true
-      app-id: '5874043'
+      app-id: "5874043"
       source-workflow: source-complexity.yml
       scanner-workflow: lhajoosten/lint-gate/.github/workflows/source-complexity.yml@9d31705b5de3a2829b42fd2be9bda4894845a9e3 # v0.8.0
       analysis-job: complexity / complexity
