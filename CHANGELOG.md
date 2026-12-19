@@ -1,5 +1,19 @@
 # Changelog
 
+## v1.1.1
+
+### 🐛 Fixes
+
+- resolve strict lint gate findings ([#241](https://github.com/lhajoosten/rolling-release/pull/241)) by [@lhajoosten](https://github.com/lhajoosten)
+
+### 🔧 Internal maintenance
+
+- Update @types/node from 26.6.6 to 26.6.12 ([#237](https://github.com/lhajoosten/rolling-release/pull/237)) by [@up-keep-bot&#91;bot&#93;](https://github.com/up-keep-bot%5Bbot%5D)
+- pin upkeep v0.11.0 ([#238](https://github.com/lhajoosten/rolling-release/pull/238)) by [@lhajoosten](https://github.com/lhajoosten)
+- enforce lint and configure dependency maintenance ([#239](https://github.com/lhajoosten/rolling-release/pull/239)) by [@lhajoosten](https://github.com/lhajoosten)
+
+[Full changelog v1.1.0...v1.1.1](https://github.com/lhajoosten/rolling-release/compare/v1.1.0...v1.1.1)
+
 ## v1.1.0
 
 ### ✨ Features
