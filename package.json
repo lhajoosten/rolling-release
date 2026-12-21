@@ -42,8 +42,8 @@
     "yaml": "2.9.1"
   },
   "devDependencies": {
-    "@commitlint/cli": "21.2.4",
-    "@commitlint/config-conventional": "21.2.4",
+    "@commitlint/cli": "21.3.0",
+    "@commitlint/config-conventional": "21.3.0",
     "@commitlint/types": "21.2.3",
     "@types/eslint": "9.6.1",
     "@types/node": "26.6.12",
