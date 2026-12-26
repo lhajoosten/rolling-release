@@ -10,7 +10,12 @@ import { readReleaseConfig } from "../src/controller/config.ts";
 import { serializeReview } from "../src/controller/review.ts";
 import { planSource, previewSource, sourceChanges } from "../src/source/preview.ts";
 import { publishLandedSourcePilot } from "../src/source/publish.ts";
-import { planFromSource, type sourceRefs, verifySourceLanding } from "../src/source/lifecycle.ts";
+import {
+  planFromSource,
+  type sourceRefs,
+  verifySourceLanding,
+  verifySourceTags,
+} from "../src/source/lifecycle.ts";
 import { mergedPull, type SourceReader } from "../src/source/remote.ts";
 
 void test("Source write commands always stop before GitHub or credential access", async () => {
@@ -319,6 +324,35 @@ void test("Source preview binds a complete linear range and reproduces reviewed 
   );
 });
 
+void test("Source reconciles only a missing exact landing tag", () => {
+  const old = "refs/tags/v0.1.0";
+  const ref = "refs/tags/v0.2.0";
+  const baseline = "a".repeat(40);
+  const landing = "b".repeat(40);
+  const annotated = "c".repeat(40);
+  const expected = { tag: "v0.2.0", landing };
+  const local = new Map([[old, baseline]]);
+  const remote = new Map(local);
+  verifySourceTags(local, remote, expected);
+  remote.set(ref, landing);
+  assert.throws(() => verifySourceTags(local, remote), /stable tags differ/u);
+  verifySourceTags(local, remote, expected);
+  remote.set(ref, annotated);
+  assert.throws(() => verifySourceTags(local, remote, expected), /stable tags differ/u);
+  remote.set(ref + "^{}", landing);
+  verifySourceTags(local, remote, expected);
+  assert.throws(
+    () => verifySourceTags(new Map([...local, [ref, landing]]), remote, expected),
+    /stable tags differ/u,
+  );
+  verifySourceTags(new Map([...local, [ref, annotated]]), remote, expected);
+  remote.set(old, landing);
+  assert.throws(
+    () => verifySourceTags(local, remote, expected),
+    /stable tags differ at refs\/tags\/v0\.1\.0/u,
+  );
+});
+
 void test("the protected CLI publishes exact Source landings without PR access", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "source-protected-"));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -374,11 +408,20 @@ void test("the protected CLI publishes exact Source landings without PR access",
     TANSTACK_SOURCE_SHA: landing,
     NX_BASE: source,
   };
-  const refs = new Map([["refs/heads/main", landing]]);
-  const readRefs: typeof sourceRefs = async (location, remote, _checkTags, protectedOrigin) => {
+  const local = new Map([["refs/tags/v0.1.0", baseline]]);
+  const refs = new Map([...local, ["refs/heads/main", landing]]);
+  const readRefs: typeof sourceRefs = async (
+    location,
+    remote,
+    checkTags,
+    protectedOrigin,
+    expectedTag,
+  ) => {
     assert.equal(location, root);
     assert.equal(remote.repository, repo);
     assert.equal(protectedOrigin, origin);
+    assert.equal(checkTags, true);
+    verifySourceTags(local, refs, expectedTag);
     return refs;
   };
   let requirePull = true;
@@ -388,7 +431,8 @@ void test("the protected CLI publishes exact Source landings without PR access",
     ROLLING_RELEASE_SOURCE_CONTEXT_HEAD: head,
     NX_BASE: base,
   });
-  let published: unknown = null;
+  let published: Record<string, unknown> | null = null;
+  let notesConflict = false;
   let writes = 0;
   t.mock.method(globalThis, "fetch", async (url: string, request: RequestInit) => {
     const prefix = forge + "/repos/" + repo;
@@ -414,7 +458,9 @@ void test("the protected CLI publishes exact Source landings without PR access",
       case "/tag-rules":
         return Response.json([{ pattern: "v*" }]);
       case "/releases/tags/" + tag:
-        return published ? Response.json(published) : new Response(null, { status: 404 });
+        return published
+          ? Response.json(notesConflict ? { ...published, body: "conflicting notes" } : published)
+          : new Response(null, { status: 404 });
       case "/releases": {
         assert.equal(request.method, "POST");
         assert.equal(
@@ -473,13 +519,31 @@ void test("the protected CLI publishes exact Source landings without PR access",
   );
   assert.equal(writes, 0);
 
+  const reuseOnly = { ...env, ROLLING_RELEASE_SOURCE_REQUIRE_EXISTING: "true" };
+  await assert.rejects(
+    run("source-protected-publish", readRefs, reuseOnly),
+    /requires the matching tag and published release/u,
+  );
+
   // Model a protected run that tagged successfully and stopped before publication.
+  // The checkout still has no local tag for the current release.
   refs.set("refs/tags/" + tag, source);
-  await assert.rejects(run("source-protected-publish", readRefs, env), /tag conflicts/u);
+  await assert.rejects(run("source-protected-publish", readRefs, env), /stable tags differ/u);
   refs.set("refs/tags/" + tag, landing);
+  await assert.rejects(
+    run("source-protected-publish", readRefs, reuseOnly),
+    /requires the matching tag and published release/u,
+  );
   await run("source-protected-publish", readRefs, env);
+  await run("source-protected-publish", readRefs, reuseOnly);
   await run("source-protected-publish", readRefs, env);
+  assert.deepEqual(output.mock.calls.at(-1)?.arguments, [
+    JSON.stringify({ kind: "published", tag, landing, reused: true }),
+  ]);
   assert.equal(writes, 1);
+  notesConflict = true;
+  await assert.rejects(run("source-protected-publish", readRefs, reuseOnly), /release conflicts/u);
+  notesConflict = false;
 
   await writeFile(join(root, "later.txt"), "ordinary merged change\n");
   const unrelated = await commit("docs: unrelated merge");

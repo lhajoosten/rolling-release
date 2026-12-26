@@ -9,6 +9,7 @@ import { planSource, sourceBlocker, sourceChanges } from "./preview.ts";
 import { type SourceReader, sourceNumber } from "./remote.ts";
 
 type Reader = Pick<SourceReader, "repository" | "pull" | "release">;
+type ExpectedLandingTag = { tag: string; landing: string };
 const stable = /^refs\/tags\/v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/u;
 
 function readRefs(raw: string) {
@@ -27,6 +28,7 @@ export async function sourceRefs(
   remote: Pick<Reader, "repository">,
   checkTags = true,
   protectedOrigin?: string,
+  expectedTag?: ExpectedLandingTag,
 ) {
   const canonical = "https://source.tanstack.com/@" + remote.repository + ".git";
   const url = (await git(root, "remote", "get-url", "--all", "origin")).trim();
@@ -55,11 +57,33 @@ export async function sourceRefs(
   const local = readRefs(
     await git(root, "for-each-ref", "--format=%(objectname)%9%(refname)", "refs/tags"),
   );
-  const names = new Set([...local.keys(), ...refs.keys()]);
-  for (const name of names)
-    if (stable.test(name) && local.get(name) !== refs.get(name))
-      throw new Error("Local and Source stable tags differ at " + name);
+  verifySourceTags(local, refs, expectedTag);
   return refs;
+}
+
+/** The release tag may be newer than the checkout's tag snapshot. Every
+ * baseline tag and any locally present release tag must still match exactly. */
+export function verifySourceTags(
+  local: ReadonlyMap<string, string>,
+  remote: ReadonlyMap<string, string>,
+  expectedTag?: ExpectedLandingTag,
+) {
+  const names = new Set([...local.keys(), ...remote.keys()]);
+  const releaseRef = expectedTag && "refs/tags/" + expectedTag.tag;
+  for (const name of names) {
+    if (!stable.test(name)) continue;
+    const localObject = local.get(name);
+    const remoteObject = remote.get(name);
+    if (localObject === remoteObject) continue;
+    if (
+      name === releaseRef &&
+      localObject === undefined &&
+      remoteObject &&
+      (remote.get(name + "^{}") ?? remoteObject) === expectedTag?.landing
+    )
+      continue;
+    throw new Error("Local and Source stable tags differ at " + name);
+  }
 }
 
 export function sourcePullNumbers(input: string): number[] {

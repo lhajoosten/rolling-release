@@ -124,7 +124,6 @@ export async function publishSourceFromProtectedJob(
   const expected = { landing, tag, notes: plan.review.markdown };
   const remote = { repository: pilotRepository };
   const origin = await protectedPilotGitOrigin(root);
-  await readRefs(root, remote, true, origin);
   const inspect = async () => {
     verifySourceJobRepository(await job.read(""));
     const rules = await job.read("/ci/rules");
@@ -145,11 +144,12 @@ export async function publishSourceFromProtectedJob(
     )
       throw new Error("Source pilot requires native main pull-request and stable tag protection");
 
-    const refs = await readRefs(root, remote, false, origin);
+    const refs = await readRefs(root, remote, true, origin, { tag, landing });
     if (!(await ancestor(root, landing, sha(refs.get("refs/heads/main")))))
       throw new Error("Source release landing is outside protected main");
     const ref = "refs/tags/" + tag;
-    const target = refs.get(ref + "^{}") ?? refs.get(ref);
+    const object = refs.get(ref);
+    const target = object && (refs.get(ref + "^{}") ?? object);
     if (target && target !== landing)
       throw new Error("Source stable tag conflicts with the landing");
     const raw = await job.read(`/releases/tags/${tag}`);
@@ -176,6 +176,12 @@ export async function publishSourceFromProtectedJob(
       tagged: checked.tagged,
       published: checked.published,
     };
+  }
+  if (env.ROLLING_RELEASE_SOURCE_REQUIRE_EXISTING === "true") {
+    const checked = await inspect();
+    if (!checked.tagged || !checked.published)
+      throw new Error("Source retry requires the matching tag and published release");
+    return { kind: "published", tag, landing, reused: true };
   }
   return publishLandedSourcePilot(
     expected,
