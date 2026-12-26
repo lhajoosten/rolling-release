@@ -5,7 +5,7 @@ export default defineWorkflow("rolling-release-quality", {
 }).job("verify", {
   egress: ["nodejs.org", "registry.npmjs.org"],
   steps: [
-    setup.node(),
+    setup.node({ version: "26.15.1" }),
     setup.pnpm(),
     { name: "Install", run: "pnpm install --frozen-lockfile" },
     {

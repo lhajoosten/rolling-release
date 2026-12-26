@@ -39,10 +39,19 @@ export async function run(
   }
   const root = resolve(environment.ROLLING_RELEASE_ROOT || process.cwd());
   if (
-    command === "source-protected-publish" &&
+    (command === "source-protected-publish" || command === "source-protected-preflight") &&
     environment.ROLLING_RELEASE_SOURCE_PROTECTED_JOB === "true"
   ) {
-    console.log(JSON.stringify(await publishSourceFromProtectedJob(root, environment)));
+    console.log(
+      JSON.stringify(
+        await publishSourceFromProtectedJob(
+          root,
+          environment,
+          command === "source-protected-preflight",
+          readSourceRefs,
+        ),
+      ),
+    );
     return;
   }
   if (

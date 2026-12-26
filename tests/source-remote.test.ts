@@ -89,7 +89,7 @@ void test("Source accepts only one exact repository and the two required read ac
 void test("pilot proposal uses an absent-ref compare-and-set and reuses only its exact open pull", async () => {
   const repository = "lhajoosten/source-app-pilot";
   const installationId = "27ba623e-1f3a-43ad-881f-fed6f072e31b";
-  const branch = "release/pilot-" + parent;
+  const branch = "release/next";
   const ref = "refs/heads/" + branch;
   const refs = new Map([["refs/heads/main", parent]]);
   const title = "chore(release): prepare v0.1.0";

@@ -8,7 +8,7 @@ import { createReview, serializeReview } from "../controller/review.ts";
 import { planRelease, type Change } from "../release/core.ts";
 
 export const sourceBlocker =
-  "Source writes disabled: installation access, exclusive branch protection, review provenance, trusted CI and publication capabilities have not been verified.";
+  "Source writes disabled: installation access, native branch protection, trusted CI and publication capabilities have not been verified.";
 
 function record(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value))
