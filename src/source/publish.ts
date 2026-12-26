@@ -1,4 +1,4 @@
-import { requireSourceJob, sourcePilotApi } from "./job-context.ts";
+import { requireSourceJob, sourcePilotApi, verifySourceJobRepository } from "./job-context.ts";
 import { preparePilotCommit } from "./proposal.ts";
 import { git } from "../controller/local.ts";
 import { sha } from "../controller/remote.ts";
@@ -6,7 +6,6 @@ import { planFromSource, sourceRefs, sourcePullNumbers, verifySourceLanding } fr
 import {
   mergedPull,
   pilotRepository,
-  pilotRepositoryId,
   sourceNumber,
   sourceObject,
   sourceRelease,
@@ -120,13 +119,7 @@ export async function publishSourceFromProtectedJob(root: string, env: NodeJS.Pr
     if (!res.ok) throw new Error("Source protected release request failed (" + res.status + ")");
     return (await res.json()) as unknown;
   };
-  const repo = sourceObject(await request(""));
-  if (
-    repo.id !== pilotRepositoryId ||
-    repo.visibility !== "private" ||
-    repo.defaultBranch !== "main"
-  )
-    throw new Error("Source publisher requires the approved private pilot repository");
+  await verifySourceJobRepository(token);
   const checkProtection = async () => {
     const branches = await request("/ci/rules");
     const tags = await request("/tag-rules");
