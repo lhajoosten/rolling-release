@@ -1,6 +1,9 @@
 import { isFullGitObjectId } from "../git.ts";
 import { repoName } from "../controller/remote.ts";
 
+export const pilotRepository = "lhajoosten/source-app-pilot";
+export const pilotRepositoryId = "11719152-f6ba-441b-b92a-0b72d1a4cce5";
+const pilotInstallation = "27ba623e-1f3a-43ad-881f-fed6f072e31b";
 const api = "https://source.tanstack.com/api/v1/";
 const stableTag = /^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/u;
 const readActions = ["pulls:read", "contents:read"] as const;
@@ -63,12 +66,13 @@ export function mergedPull(raw: unknown, expected: number) {
 class SourceReadError extends Error {
   readonly status: number;
 
-  constructor(status: number) {
+  constructor(status: number, path: string) {
     super(
       status === 401 || status === 403
         ? "Source refused installation access (" + status + ")"
         : "Source request failed (" + status + ")",
     );
+    this.message += " at " + path;
     this.status = status;
   }
 }
@@ -78,6 +82,7 @@ export class SourceReader {
   readonly #install: string;
   readonly #secret: string;
   readonly #fetch: typeof fetch;
+  readonly #canPropose: boolean;
   readonly #actions: readonly string[];
   #token: Promise<{ token: string; expiresAt: number }> | undefined;
 
@@ -97,6 +102,9 @@ export class SourceReader {
       throw new Error(
         "Source disposable pilot does not match the approved repository and installation",
       );
+    this.#canPropose = Boolean(
+      pilot && this.#repository === pilotRepository && install === pilotInstallation,
+    );
     this.#actions = pilot ? pilotActions : readActions;
     this.#fetch = options.request ?? fetch;
   }
@@ -125,12 +133,31 @@ export class SourceReader {
       throw new Error("Source request is outside the read-only allowlist");
     }
     if (!token) throw new Error("Source request requires an installation credential");
+    return this.#exchange(path, method, token);
+  }
+
+  async #exchange(
+    path: string,
+    method: "GET" | "POST" | "PUT",
+    token: string,
+    body?: string | ArrayBuffer,
+  ) {
     for (let attempt = 0; ; attempt++) {
       let response: Response;
       try {
         response = await this.#fetch(api + path, {
           method,
-          headers: { authorization: "Bearer " + token, accept: "application/json" },
+          headers: {
+            authorization: "Bearer " + token,
+            accept: "application/json",
+            ...(body === undefined
+              ? {}
+              : {
+                  "content-type":
+                    typeof body === "string" ? "application/json" : "application/octet-stream",
+                }),
+          },
+          ...(body === undefined ? {} : { body }),
           redirect: "error",
           signal: AbortSignal.timeout(10_000),
         });
@@ -150,7 +177,7 @@ export class SourceReader {
         seconds > 2 ||
         ![429, 502, 503, 504].includes(response.status)
       )
-        throw new SourceReadError(response.status);
+        throw new SourceReadError(response.status, path);
       await response.body?.cancel();
       await new Promise((resolve) =>
         setTimeout(resolve, Math.max(seconds * 1000, 100 * 2 ** attempt)),
@@ -210,6 +237,108 @@ export class SourceReader {
       if ((await this.#token) === credential) this.#token = undefined;
       return request((await this.#credential()).token);
     }
+  }
+
+  async pilotProposal(
+    input: { source: string; head: string; title: string; notes: string; pack: ArrayBuffer },
+    readRefs: () => Promise<ReadonlyMap<string, string>>,
+  ) {
+    if (
+      !this.#canPropose ||
+      !isFullGitObjectId(input.source) ||
+      !isFullGitObjectId(input.head) ||
+      input.source.length !== input.head.length ||
+      input.pack.byteLength > 1024 * 1024 ||
+      !/^chore\(release\): prepare v[0-9]+\.[0-9]+\.[0-9]+$/u.test(input.title)
+    )
+      throw new Error("Source disposable proposal writes disabled");
+    const { token } = await this.#credential();
+    const repo = "repos/" + pilotRepository;
+    const call = (path: string, method: "GET" | "POST" | "PUT", body?: string | ArrayBuffer) =>
+      this.#exchange(repo + path, method, token, body);
+    const meta = sourceObject(await call("", "GET"));
+    if (
+      meta.id !== pilotRepositoryId ||
+      meta.visibility !== "private" ||
+      meta.defaultBranch !== "main"
+    )
+      throw new Error("Source proposal requires the exact private pilot repository");
+    const branch = "release/pilot-" + input.source;
+    const ref = "refs/heads/" + branch;
+    const list = async () => {
+      const page = sourceObject(
+        await call("/pulls?state=all&head=" + encodeURIComponent(branch), "GET"),
+      );
+      if (!Array.isArray(page.items) || page.items.length > 1 || page.next !== null)
+        throw new Error("Source proposal history is ambiguous");
+      if (!page.items.length) return null;
+      const number = sourceNumber(sourceObject(page.items[0]).number);
+      const pr = sourceObject(await call("/pulls/" + number, "GET"));
+      if (
+        pr.number !== number ||
+        pr.state !== "open" ||
+        pr.draft !== false ||
+        pr.author !== "rolling-release[app]" ||
+        pr.headRepo !== pilotRepository ||
+        pr.base !== "main" ||
+        pr.head !== branch ||
+        pr.baseSha !== input.source ||
+        pr.headSha !== input.head ||
+        pr.title !== input.title ||
+        pr.body !== input.notes
+      )
+        throw new Error("Source proposal evidence conflicts with the expected plan");
+      return number;
+    };
+    const verifyRefs = async () => {
+      const refs = await readRefs();
+      const head = refs.get(ref);
+      if (refs.get("refs/heads/main") !== input.source || (head && head !== input.head))
+        throw new Error("Source main or proposal branch conflicts with the expected plan");
+      return head;
+    };
+    if (!(await verifyRefs())) {
+      if (await list()) throw new Error("Existing Source proposal has no matching remote branch");
+      const upload = sourceObject(await call("/git/uploads", "POST", "{}"));
+      if (
+        typeof upload.id !== "string" ||
+        !/^[a-zA-Z0-9_-]+$/u.test(upload.id) ||
+        typeof upload.partBytes !== "number" ||
+        input.pack.byteLength > upload.partBytes
+      )
+        throw new Error("Source rejected the bounded pilot pack");
+      const path = "/git/uploads/" + upload.id;
+      await call(path + "/parts/1", "PUT", input.pack);
+      await call(
+        path + "/finish",
+        "POST",
+        JSON.stringify({
+          parts: 1,
+          updates: [{ ref, old: "0".repeat(input.head.length), new: input.head }],
+        }),
+      );
+      if (!(await verifyRefs()))
+        throw new Error("Source proposal branch creation was not confirmed");
+    }
+    const existing = await list();
+    if (existing) return { number: existing, branch, head: input.head, created: false };
+    if (!(await verifyRefs())) throw new Error("Source proposal branch disappeared");
+    const created = sourceObject(
+      await call(
+        "/pulls",
+        "POST",
+        JSON.stringify({
+          base: "main",
+          head: branch,
+          title: input.title,
+          body: input.notes,
+        }),
+      ),
+    );
+    const number = sourceNumber(created.number);
+    if ((await list()) !== number || !(await verifyRefs()))
+      throw new Error("Source proposal creation was not confirmed");
+    return { number, branch, head: input.head, created: true };
   }
 
   async pull(number: number) {

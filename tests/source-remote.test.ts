@@ -85,3 +85,77 @@ void test("Source accepts only one exact repository and the two required read ac
   assert.throws(() => mergedPull({ ...response, mergeCommitSha: null }, 7), /unsupported/u);
   assert.throws(() => mergedPull({ ...response, number: 8 }, 7), /unsupported/u);
 });
+
+void test("pilot proposal uses an absent-ref compare-and-set and reuses only its exact open pull", async () => {
+  const repository = "lhajoosten/source-app-pilot";
+  const installationId = "27ba623e-1f3a-43ad-881f-fed6f072e31b";
+  const branch = "release/pilot-" + parent;
+  const ref = "refs/heads/" + branch;
+  const refs = new Map([["refs/heads/main", parent]]);
+  const title = "chore(release): prepare v0.1.0";
+  const notes = "Reviewed notes";
+  let created = false;
+  let uploads = 0;
+  const reader = new SourceReader(repository, installationId, "fixture-secret", {
+    disposablePilot: { repository, installation: installationId },
+    request: async (url, init) => {
+      const path = new URL(url instanceof Request ? url.url : url).pathname;
+      if (path.endsWith("/token"))
+        return Response.json({
+          ...installation,
+          repos: [repository],
+          actions: [...scopes, "contents:write", "pulls:create", "surfaces:write"],
+        });
+      if (path.endsWith("/source-app-pilot"))
+        return Response.json({
+          id: "11719152-f6ba-441b-b92a-0b72d1a4cce5",
+          visibility: "private",
+          defaultBranch: "main",
+        });
+      if (path.endsWith("/git/uploads")) {
+        uploads++;
+        return Response.json({ id: "fixture", partBytes: 1024 });
+      }
+      if (path.endsWith("/parts/1")) return Response.json({ n: 1, bytes: 1 });
+      if (path.endsWith("/finish")) {
+        assert.equal(
+          init?.body,
+          JSON.stringify({ parts: 1, updates: [{ ref, old: "0".repeat(40), new: head }] }),
+        );
+        refs.set(ref, head);
+        return Response.json({ refs: [{ ref, ok: true }] });
+      }
+      if (path.endsWith("/pulls") && init?.method === "POST") {
+        assert.equal(created, false);
+        created = true;
+        return Response.json({ number: 7 });
+      }
+      if (path.endsWith("/pulls"))
+        return Response.json({ items: created ? [{ number: 7 }] : [], next: null });
+      assert.ok(path.endsWith("/pulls/7"));
+      return Response.json({
+        number: 7,
+        state: "open",
+        draft: false,
+        author: "rolling-release[app]",
+        headRepo: repository,
+        base: "main",
+        head: branch,
+        baseSha: parent,
+        headSha: head,
+        title,
+        body: notes,
+      });
+    },
+  });
+  const propose = () =>
+    reader.pilotProposal(
+      { source: parent, head, title, notes, pack: new ArrayBuffer(1) },
+      async () => refs,
+    );
+  assert.equal((await propose()).created, true);
+  assert.equal((await propose()).created, false);
+  refs.set(ref, landing);
+  await assert.rejects(propose(), /conflicts/u);
+  assert.equal(uploads, 1);
+});
