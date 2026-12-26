@@ -178,6 +178,11 @@ export async function publishSourceFromProtectedJob(root: string, env: NodeJS.Pr
       });
     },
     tag: async (tag, target) => {
+      const destination = (
+        await git(root, "remote", "get-url", "--push", "--all", "origin")
+      ).trim();
+      if (destination !== "https://source.tanstack.com/@" + pilotRepository + ".git")
+        throw new Error("Source tag push requires the exact pilot remote");
       await git(root, "push", "--no-follow-tags", "origin", target + ":refs/tags/" + tag);
     },
     create: async (tag, body) => {
