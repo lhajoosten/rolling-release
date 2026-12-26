@@ -120,7 +120,7 @@ void test("pilot proposal uses an absent-ref compare-and-set and reuses only its
       if (path.endsWith("/finish")) {
         assert.equal(
           init?.body,
-          JSON.stringify({ parts: 1, updates: [{ ref, old: "0".repeat(40), new: head }] }),
+          JSON.stringify({ parts: 1, updates: [{ ref, old: null, new: head }] }),
         );
         refs.set(ref, head);
         return Response.json({ refs: [{ ref, ok: true }] });

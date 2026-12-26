@@ -314,7 +314,7 @@ export class SourceReader {
         "POST",
         JSON.stringify({
           parts: 1,
-          updates: [{ ref, old: "0".repeat(input.head.length), new: input.head }],
+          updates: [{ ref, old: null, new: input.head }],
         }),
       );
       if (!(await verifyRefs()))
@@ -349,29 +349,33 @@ export class SourceReader {
     if (typeof tag !== "string" || !stableTag.test(tag))
       throw new Error("Expected a stable Source release tag");
     try {
-      const raw = sourceObject(await this.#read({ kind: "release", tag }));
-      if (
-        raw.tag !== tag ||
-        !isFullGitObjectId(raw.targetOid) ||
-        typeof raw.name !== "string" ||
-        typeof raw.body !== "string" ||
-        typeof raw.draft !== "boolean" ||
-        typeof raw.prerelease !== "boolean" ||
-        !Array.isArray(raw.files)
-      )
-        throw new Error("Invalid Source release response");
-      return {
-        tag,
-        target: raw.targetOid,
-        name: raw.name,
-        body: raw.body,
-        draft: raw.draft,
-        prerelease: raw.prerelease,
-        fileCount: raw.files.length,
-      };
+      return sourceRelease(await this.#read({ kind: "release", tag }), tag);
     } catch (error) {
       if (error instanceof SourceReadError && error.status === 404) return null;
       throw error;
     }
   }
+}
+
+export function sourceRelease(data: unknown, tag: string) {
+  const raw = sourceObject(data);
+  if (
+    raw.tag !== tag ||
+    !isFullGitObjectId(raw.targetOid) ||
+    typeof raw.name !== "string" ||
+    typeof raw.body !== "string" ||
+    typeof raw.draft !== "boolean" ||
+    typeof raw.prerelease !== "boolean" ||
+    !Array.isArray(raw.files)
+  )
+    throw new Error("Invalid Source release response");
+  return {
+    tag,
+    target: raw.targetOid,
+    name: raw.name,
+    body: raw.body,
+    draft: raw.draft,
+    prerelease: raw.prerelease,
+    fileCount: raw.files.length,
+  };
 }

@@ -1,6 +1,6 @@
 # TanStack Source preview and pilot
 
-[Issue 247](https://source.tanstack.com/@lhajoosten/rolling-release/issues/247) covers the migration. Source can preview releases and inspect a landed proposal. All Source release writes are disabled pending a disposable repository pilot. The corresponding architecture decision in `docs/adr/0006-source-release-cycle.md` records the verified API surface and the rollout gates.
+[Issue 247](https://source.tanstack.com/@lhajoosten/rolling-release/issues/247) covers the migration. Source can preview releases and inspect a landed proposal. Production Source writes remain disabled. The write rehearsal is restricted to the approved private pilot. The corresponding architecture decision in `docs/adr/0006-source-release-cycle.md` records the verified API surface and the rollout gates.
 
 ## Preview with an installation
 
@@ -35,3 +35,11 @@ With the installation settings, set `ROLLING_RELEASE_SOURCE_PROPOSAL` to the mer
 If any existing output conflicts, stop and retain it for the maintainer. Record the original proposal, landing, version and verified output details before retrying. Never move a tag, overwrite an artifact, or use the latest main tip as the retry target.
 
 The [read-only Source workflow example](../examples/source-quality.ts) runs this project's standard verification. Copy it under `.source/workflows/` in a disposable checkout, with the appropriate verification command for the consumer. It has no publication permissions or credentials. Removing the example workflow and Source settings rolls back the preview setup.
+
+## Create-only proposal and protected publication rehearsal
+
+Only in the approved private `lhajoosten/source-app-pilot` installation, explicitly set `ROLLING_RELEASE_SOURCE_CREATE_PROPOSAL=true` in disposable mode and run `release-log source-propose` from a checkout of current main. Use the same original merged PR list and producer SHA as preview. The writer opens or reuses the exact app-authored PR on a commit-specific branch. It never updates an existing ref.
+
+Have an authorized human review the exact proposal head. Pilot main must require a pull request, an up-to-date branch, linear history and at least one non-stale approval. Protect stable tags with `v*`. The [protected publication workflow](../examples/source-publish.ts) is a template for `.source/workflows/` on pilot main. Pin the publisher checkout to a reviewed commit and configure the proposal number, approved head, original plan producer SHA, and ordinary PR list in the named pilot CI variables. Only a protected main landing push may create a missing tag. To retry an interrupted publication, set `ROLLING_RELEASE_RETRY_LANDING` to the original landing and use the workflow's protected manual trigger. The retry requires an existing matching tag. The runtime declines artifacts or images for this notes-only pilot.
+
+The current proposal predates workflow installation. Keep it open for exact-head human review. Installing a tracked workflow first advances main and requires a new proposal from that reviewed baseline before a normal protected merge. Hidden workflows cannot publish. Use a confirmed non-billable protected runner or obtain owner authorization for hosted CI before triggering a live publication run.

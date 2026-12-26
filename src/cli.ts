@@ -10,6 +10,7 @@ import {
   sourceRefs,
   verifySourceLanding,
 } from "./source/lifecycle.ts";
+import { publishSourceFromProtectedJob } from "./source/publish.ts";
 import { createPilotProposal } from "./source/proposal.ts";
 import { SourceReader, sourceNumber } from "./source/remote.ts";
 import { git } from "./controller/local.ts";
@@ -37,6 +38,13 @@ export async function run(
     return;
   }
   const root = resolve(environment.ROLLING_RELEASE_ROOT || process.cwd());
+  if (
+    command === "source-protected-publish" &&
+    environment.ROLLING_RELEASE_SOURCE_PROTECTED_JOB === "true"
+  ) {
+    console.log(JSON.stringify(await publishSourceFromProtectedJob(root, environment)));
+    return;
+  }
   if (
     command.startsWith("source-") ||
     environment.ROLLING_RELEASE_PROVIDER === "source" ||

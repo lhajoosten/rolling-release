@@ -1,0 +1,187 @@
+import { git } from "../controller/local.ts";
+import { sha } from "../controller/remote.ts";
+import { sourceRefs, sourcePullNumbers, verifySourceLanding } from "./lifecycle.ts";
+import {
+  mergedPull,
+  pilotRepository,
+  pilotRepositoryId,
+  sourceNumber,
+  sourceObject,
+  sourceRelease,
+} from "./remote.ts";
+
+type Inspected = Awaited<ReturnType<typeof verifySourceLanding>>;
+type Publication = {
+  approvedHead: string;
+  eventHead: string;
+  reread: () => Promise<Inspected>;
+  tag: (version: string, landing: string) => Promise<void>;
+  create: (version: string, notes: string) => Promise<void>;
+};
+
+export async function publishReviewedSourcePilot(input: Publication) {
+  const validate = (review: Inspected) => {
+    if (
+      review.head !== input.approvedHead ||
+      review.branch !== "release/pilot-" + review.review.source ||
+      review.image !== "disabled" ||
+      review.release === "matching-draft"
+    )
+      throw new Error(
+        "Source pilot release lacks an approved exact head or has conflicting outputs",
+      );
+  };
+  const first = await input.reread();
+  validate(first);
+  const tag = "v" + first.review.version;
+  const verify = async () => {
+    const next = await input.reread();
+    validate(next);
+    if (
+      next.landing !== first.landing ||
+      next.review.markdown !== first.review.markdown ||
+      next.review.version !== first.review.version
+    )
+      throw new Error("Source pilot release changed during publication");
+    return next;
+  };
+  if (first.tag === "missing") {
+    if (first.landing !== input.eventHead)
+      throw new Error("Only the protected landing event can create the pilot tag");
+    await input.tag(tag, first.landing);
+  }
+  const tagged = await verify();
+  if (tagged.tag !== "matching") throw new Error("Source exact landing tag was not confirmed");
+  if (tagged.release !== "matching-published") {
+    await input.create(tag, tagged.review.markdown);
+    const result = await verify();
+    if (result.tag !== "matching" || result.release !== "matching-published")
+      throw new Error("Source release publication was not confirmed");
+  }
+  return {
+    kind: "published",
+    tag,
+    landing: first.landing,
+    reused: tagged.release === "matching-published",
+  };
+}
+
+export function requireSourceApproval(data: unknown, head: string) {
+  const checks = sourceObject(data);
+  const rules = sourceObject(checks.rules);
+  const reviews = sourceObject(checks.reviews);
+  if (
+    checks.base !== "main" ||
+    checks.headSha !== head ||
+    rules.requirePull !== true ||
+    rules.requireUpToDate !== true ||
+    rules.requireLinearHistory !== true ||
+    rules.dismissStaleApprovals !== true ||
+    typeof rules.requiredApprovals !== "number" ||
+    !Number.isSafeInteger(rules.requiredApprovals) ||
+    rules.requiredApprovals < 1 ||
+    typeof reviews.approvals !== "number" ||
+    !Number.isSafeInteger(reviews.approvals) ||
+    reviews.approvals < rules.requiredApprovals ||
+    reviews.needed !== 0 ||
+    !Array.isArray(reviews.changesRequestedBy) ||
+    reviews.changesRequestedBy.length !== 0
+  )
+    throw new Error("Source has no verified human approval on the exact pilot proposal head");
+}
+
+export async function publishSourceFromProtectedJob(root: string, env: NodeJS.ProcessEnv) {
+  const base = "https://source.tanstack.com/api/v1";
+  const eventHead = sha(env.TANSTACK_SOURCE_SHA);
+  const landing = sha(env.ROLLING_RELEASE_SOURCE_LANDING);
+  const approvedHead = sha(env.ROLLING_RELEASE_SOURCE_APPROVED_HEAD);
+  const producer = sha(env.ROLLING_RELEASE_PRODUCER_SHA);
+  const proposal = sourceNumber(env.ROLLING_RELEASE_SOURCE_PROPOSAL);
+  const token = env.TSS_TOKEN;
+  if (
+    env.TSS_FORGE_URL?.replace(/\/$/u, "") !== base ||
+    env.TSS_REPO !== pilotRepository ||
+    !token ||
+    /^(?:tsi_|tsp_|tsk_|gfp_|gfa_)/u.test(token) ||
+    !env.TANSTACK_SOURCE_JOB_ID ||
+    env.TANSTACK_SOURCE_REF !== "refs/heads/main" ||
+    env.ROLLING_RELEASE_SOURCE_PROTECTED_JOB !== "true" ||
+    env.ROLLING_RELEASE_SOURCE_APP_SECRET ||
+    (await git(root, "rev-parse", "HEAD")).trim() !== eventHead
+  )
+    throw new Error("Source publishing requires the approved private pilot's protected main job");
+
+  const request = async (
+    path: string,
+    write?: { tag: string; name: string; body: string; draft: false },
+  ) => {
+    const res = await fetch(base + "/repos/" + pilotRepository + path, {
+      method: write ? "POST" : "GET",
+      redirect: "error",
+      signal: AbortSignal.timeout(10_000),
+      headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+      ...(write ? { body: JSON.stringify(write) } : {}),
+    });
+    if (res.status === 404 && path.startsWith("/releases/tags/")) return null;
+    if (!res.ok) throw new Error("Source protected release request failed (" + res.status + ")");
+    return (await res.json()) as unknown;
+  };
+  const repo = sourceObject(await request(""));
+  if (
+    repo.id !== pilotRepositoryId ||
+    repo.visibility !== "private" ||
+    repo.defaultBranch !== "main"
+  )
+    throw new Error("Source publisher requires the approved private pilot repository");
+  const checkProtection = async () => {
+    const branches = await request("/ci/rules");
+    const tags = await request("/tag-rules");
+    if (
+      !Array.isArray(branches) ||
+      !branches.some((row: unknown) => {
+        const r = sourceObject(row);
+        return (
+          r.pattern === "main" &&
+          r.requirePull === true &&
+          r.dismissStaleApprovals === true &&
+          typeof r.requiredApprovals === "number" &&
+          r.requiredApprovals >= 1
+        );
+      }) ||
+      !Array.isArray(tags) ||
+      !tags.some((row: unknown) => sourceObject(row).pattern === "v*")
+    )
+      throw new Error("Source pilot requires main review and stable tag protection");
+  };
+  const remote = {
+    repository: pilotRepository,
+    pull: async (number: number) =>
+      mergedPull(await request("/pulls/" + sourceNumber(number)), number),
+    release: async (tag: string) => {
+      const release = await request("/releases/tags/" + encodeURIComponent(tag));
+      return release === null ? null : sourceRelease(release, tag);
+    },
+  };
+  await sourceRefs(root, remote);
+  return publishReviewedSourcePilot({
+    approvedHead,
+    eventHead: env.ROLLING_RELEASE_SOURCE_RETRY_ONLY === "true" ? "" : eventHead,
+    reread: async () => {
+      await checkProtection();
+      requireSourceApproval(await request("/pulls/" + proposal + "/checks"), approvedHead);
+      return verifySourceLanding(root, remote, await sourceRefs(root, remote, false), {
+        producer,
+        proposal,
+        landing,
+        bot: "rolling-release[app]",
+        numbers: sourcePullNumbers(env.ROLLING_RELEASE_SOURCE_PULLS ?? ""),
+      });
+    },
+    tag: async (tag, target) => {
+      await git(root, "push", "--no-follow-tags", "origin", target + ":refs/tags/" + tag);
+    },
+    create: async (tag, body) => {
+      await request("/releases", { tag, name: tag, body, draft: false });
+    },
+  });
+}

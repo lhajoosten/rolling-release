@@ -4,7 +4,7 @@
 
 Reuse release planning, reviewed records, git ancestry, generated-tree validation and version adapters across providers. Bind Source API reads to one named repository and an installation grant. Source-native Markdown uses Source PR and author links. Offline parity retains the established GitHub rendering. Source-native output omits the compare footer until there is a supported Source equivalent. The release plan derives membership from Git ancestry and captures the provider in its review record.
 
-Leave all Source writes disabled. The provider documents usable write surfaces, but a disposable pilot must establish who can use them, prove approval provenance, and demonstrate recovery before a workflow can enable writes.
+Leave production Source writes disabled. The isolated private pilot has an explicitly enabled create-only proposal path and a protected publication example. Automatic refresh remains disabled.
 
 ## Capability evidence
 
@@ -32,3 +32,9 @@ The earlier private [Source fixture PR](https://source.tanstack.com/@lhajoosten/
 - **Publication trigger.** A Source tag push runs at `trusted` trust. Release and asset writes with a job token require a `protected` run with `permissions: { push: ['tags'] }`. A dispatch from a scoped token is also capped at `trusted`. Tag protection limits who may move the ref but does not change the trust of its runs. Supplying the app credential to a tag job would move write authority outside the protected review gate. [Source branch rules](https://source.tanstack.com/docs/ci/branch-rules#protected-ci-pushes), [Source release permissions](https://source.tanstack.com/docs/releases#make-a-release-from-a-ci-job), [Source tag rules](https://source.tanstack.com/docs/ci/tag-rules), [Source workflow events](https://source.tanstack.com/docs/ci/triggers)
 
 Source documents a protected-main workflow that can create the tag and publish in the same protected run. This matches the GitHub caller's control flow more closely and would preserve the review boundary, but publication would be driven by the protected main event. A literal tag-triggered publisher needs a protected tag identity from Source or a separately trusted, authorized event receiver that keeps publishing authority outside tag jobs. The disposable pilot still needs an exclusive proposal writer and evidence of exact-head human approvals before enabling either publication path.
+
+## Create-only proposal and protected-run rehearsal
+
+The private pilot creates a single proposal on a branch derived from the exact source commit. The uploaded pack can only create an absent ref. The writer verifies the expected tree, reads the resulting branch and app-authored PR back, and reuses only an exact existing proposal. The live pilot [release proposal](https://source.tanstack.com/@lhajoosten/source-app-pilot/pull/3) was created for `v0.1.0` at head `2fc94a05a69e1a062a1a6954e83371f1f9c30dfa`. A second call returned that proposal without creating another. This does not establish exclusive ongoing write access to the branch. Any changed proposal, main advance or stale approval fails closed.
+
+The protected publisher checks the independently recorded reviewed head against Source's effective PR checks, requires current human approvals and stable-tag protection, and replays the landed tree before creating a missing tag. It reads the tag back before creating a notes-only release. Matching published releases are reused. Conflicting, drafted, asset-bearing or image-enabled releases stop. A retry after main advances requires the original matching tag and original landing. The job uses Source's protected CI token rather than an app credential. Hosted tag and release publication are still unverified.

@@ -7,6 +7,7 @@ import { run } from "../src/cli.ts";
 import { git } from "../src/controller/local.ts";
 import { serializeReview } from "../src/controller/review.ts";
 import { previewSource, sourceChanges } from "../src/source/preview.ts";
+import { publishReviewedSourcePilot, requireSourceApproval } from "../src/source/publish.ts";
 import { planFromSource, verifySourceLanding } from "../src/source/lifecycle.ts";
 import { mergedPull, type SourceReader } from "../src/source/remote.ts";
 
@@ -253,6 +254,64 @@ void test("Source preview binds a complete linear range and reproduces reviewed 
   const check = () => verifySourceLanding(root, remote, refs, input);
   const inspection = await check();
   assert.equal(inspection.landing, landing);
+  const approval = {
+    base: "main",
+    headSha: landing,
+    rules: {
+      requirePull: true,
+      requireUpToDate: true,
+      requireLinearHistory: true,
+      dismissStaleApprovals: true,
+      requiredApprovals: 1,
+    },
+    reviews: { approvals: 1, needed: 0, changesRequestedBy: [] },
+  };
+  requireSourceApproval(approval, landing);
+  assert.throws(() => requireSourceApproval(approval, main), /no verified human approval/u);
+  assert.throws(
+    () =>
+      requireSourceApproval(
+        { ...approval, reviews: { ...approval.reviews, approvals: 0 } },
+        landing,
+      ),
+    /no verified human approval/u,
+  );
+  const sequence: string[] = [];
+  let evidence: Awaited<ReturnType<typeof verifySourceLanding>> = {
+    ...inspection,
+    branch: "release/pilot-" + source,
+    image: "disabled",
+  };
+  const publication = {
+    approvedHead: landing,
+    eventHead: landing,
+    reread: async () => evidence,
+    tag: async (tag: string, target: string) => {
+      assert.equal(target, landing);
+      sequence.push(tag);
+      evidence = { ...evidence, tag: "matching" };
+    },
+    create: async (tag: string, notes: string) => {
+      assert.equal(notes, native.review.markdown);
+      sequence.push("publish:" + tag);
+      evidence = { ...evidence, release: "matching-published" };
+    },
+  };
+  await assert.rejects(
+    publishReviewedSourcePilot({ ...publication, approvedHead: main }),
+    /approved exact head/u,
+  );
+  await assert.rejects(
+    publishReviewedSourcePilot({ ...publication, eventHead: main }),
+    /protected landing event/u,
+  );
+  assert.deepEqual(sequence, []);
+  assert.equal((await publishReviewedSourcePilot(publication)).reused, false);
+  assert.equal(
+    (await publishReviewedSourcePilot({ ...publication, eventHead: main })).reused,
+    true,
+  );
+  assert.deepEqual(sequence, ["v1.3.0", "publish:v1.3.0"]);
   assert.equal(inspection.approvalVerified, false);
   assert.equal(inspection.tag, "missing");
   assert.equal(inspection.release, "not-visible");
