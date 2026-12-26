@@ -10,6 +10,8 @@ import {
   sourceRefs,
   verifySourceLanding,
 } from "./source/lifecycle.ts";
+import { publishSourceFromProtectedJob } from "./source/publish.ts";
+import { createPilotProposal } from "./source/proposal.ts";
 import { SourceReader, sourceNumber } from "./source/remote.ts";
 import { git } from "./controller/local.ts";
 import { propose, finalize, checkProposal } from "./controller/cycle.ts";
@@ -37,17 +39,28 @@ export async function run(
   }
   const root = resolve(environment.ROLLING_RELEASE_ROOT || process.cwd());
   if (
+    command === "source-protected-publish" &&
+    environment.ROLLING_RELEASE_SOURCE_PROTECTED_JOB === "true"
+  ) {
+    console.log(JSON.stringify(await publishSourceFromProtectedJob(root, environment)));
+    return;
+  }
+  if (
     command.startsWith("source-") ||
     environment.ROLLING_RELEASE_PROVIDER === "source" ||
     environment.ROLLING_RELEASE_SOURCE_MODE !== undefined
   ) {
-    if (!["source-preview", "preview", "source-check-landing"].includes(command))
+    const proposal =
+      command === "source-propose" &&
+      environment.ROLLING_RELEASE_SOURCE_MODE === "disposable-pilot" &&
+      environment.ROLLING_RELEASE_SOURCE_CREATE_PROPOSAL === "true";
+    if (!proposal && !["source-preview", "preview", "source-check-landing"].includes(command))
       throw new Error(sourceBlocker);
     const repository = repoName(environment.ROLLING_RELEASE_SOURCE_REPOSITORY);
     const producer = sha(environment.ROLLING_RELEASE_PRODUCER_SHA);
     const path = environment.ROLLING_RELEASE_SOURCE_EVIDENCE;
     const result =
-      command !== "source-check-landing" && path
+      !proposal && command !== "source-check-landing" && path
         ? await previewSource(root, repository, producer, JSON.parse(await readFile(path, "utf8")))
         : await inspectSource(command, root, repository, producer, readSourceRefs, environment);
     console.log(
@@ -95,6 +108,8 @@ async function inspectSource(
       : {},
   );
   const numbers = sourcePullNumbers(environment.ROLLING_RELEASE_SOURCE_PULLS ?? "");
+  if (command === "source-propose")
+    return createPilotProposal(root, remote, producer, numbers, () => readSourceRefs(root, remote));
   const refs = await readSourceRefs(root, remote);
   if (command === "source-check-landing") {
     return verifySourceLanding(root, remote, refs, {

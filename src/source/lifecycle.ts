@@ -22,7 +22,11 @@ function readRefs(raw: string) {
 }
 
 /** Check that local Git's boundary inputs match the canonical Source remote. */
-export async function sourceRefs(root: string, remote: Reader) {
+export async function sourceRefs(
+  root: string,
+  remote: Pick<Reader, "repository">,
+  checkTags = true,
+) {
   const url = "https://source.tanstack.com/@" + remote.repository + ".git";
   if ((await git(root, "remote", "get-url", "origin")).trim() !== url)
     throw new Error("Source requires the canonical repository as Git origin");
@@ -36,6 +40,7 @@ export async function sourceRefs(root: string, remote: Reader) {
     throw new Error("Cannot read canonical Source Git refs");
   });
   const refs = readRefs(stdout);
+  if (!checkTags) return refs;
   const local = readRefs(
     await git(root, "for-each-ref", "--format=%(objectname)%9%(refname)", "refs/tags"),
   );
@@ -99,7 +104,7 @@ export async function verifySourceLanding(
   if (
     !/^[\w-]+\[app\]$/u.test(input.bot) ||
     pull.author !== input.bot ||
-    pull.headRef !== "release/next" ||
+    !["release/next", "release/pilot-" + pull.parent].includes(pull.headRef) ||
     pull.headRepository !== remote.repository ||
     pull.landing !== sha(input.landing) ||
     !(await ancestor(root, pull.landing, main)) ||
@@ -137,6 +142,8 @@ export async function verifySourceLanding(
     blocker: sourceBlocker,
     proposal: input.proposal,
     mergedBy: pull.mergedBy,
+    head: pull.head,
+    branch: pull.headRef,
     approvalVerified: false,
     landing: pull.landing,
     tag: target ? "matching" : "missing",
