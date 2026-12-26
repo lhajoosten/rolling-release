@@ -406,7 +406,7 @@ void test("the protected CLI publishes exact Source landings without PR access",
     TSS_TOKEN: "fixture",
     TANSTACK_SOURCE_JOB_ID: "job",
     TANSTACK_SOURCE_SHA: landing,
-    NX_BASE: source,
+    ROLLING_RELEASE_SOURCE_CONTEXT_BEFORE: source,
   };
   const local = new Map([["refs/tags/v0.1.0", baseline]]);
   const refs = new Map([...local, ["refs/heads/main", landing]]);
@@ -429,7 +429,7 @@ void test("the protected CLI publishes exact Source landings without PR access",
     ...env,
     TANSTACK_SOURCE_SHA: head,
     ROLLING_RELEASE_SOURCE_CONTEXT_HEAD: head,
-    NX_BASE: base,
+    ROLLING_RELEASE_SOURCE_CONTEXT_BEFORE: base,
   });
   let published: Record<string, unknown> | null = null;
   let notesConflict = false;
@@ -492,7 +492,10 @@ void test("the protected CLI publishes exact Source landings without PR access",
     /protected workflow context/u,
   );
   await assert.rejects(
-    run("source-protected-preflight", readRefs, { ...env, NX_BASE: baseline }),
+    run("source-protected-preflight", readRefs, {
+      ...env,
+      ROLLING_RELEASE_SOURCE_CONTEXT_BEFORE: baseline,
+    }),
     /protected push base/u,
   );
   requirePull = false;

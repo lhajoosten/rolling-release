@@ -8,7 +8,7 @@ import { promisify } from "node:util";
 
 const exec = promisify(execFile);
 const digestPattern = /^sha256:[a-f0-9]{64}$/u;
-const mediaTypes = [
+export const mediaTypes = [
   "application/vnd.oci.image.manifest.v1+json",
   "application/vnd.docker.distribution.manifest.v2+json",
 ];
@@ -22,7 +22,7 @@ function object(value: unknown): Record<string, unknown> {
   return value;
 }
 
-function hash(bytes: Uint8Array): string {
+export function hash(bytes: Uint8Array): string {
   return `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
 }
 
@@ -74,7 +74,7 @@ function redirectedConfig(location: string | null) {
   return target;
 }
 
-function verifyConfigIdentity(
+export function verifyConfigIdentity(
   data: Record<string, unknown>,
   source: string,
   landing: string,
@@ -111,7 +111,7 @@ function verifyBuiltIdentity(
   return local.Id;
 }
 
-function configDescriptor(manifest: Record<string, unknown>) {
+export function configDescriptor(manifest: Record<string, unknown>) {
   const configDigest = object(manifest.config).digest;
   if (
     manifest.schemaVersion !== 2 ||

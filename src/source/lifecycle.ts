@@ -161,13 +161,22 @@ export async function verifySourceLanding(
   if (target !== undefined && target !== pull.landing)
     throw new Error("Source stable tag conflicts with the exact landing");
   const release = await remote.release(tag);
+  const notes = plan.review.markdown;
+  const ociNotes = release?.body.slice(notes.length);
+  const matchingNotes =
+    release?.body === notes ||
+    (plan.review.publishImage !== false &&
+      release?.body.startsWith(notes) &&
+      /^\nOCI image: [a-z0-9.-]+(?::\d+)?\/[a-z0-9._/-]+@sha256:[a-f0-9]{64}\n$/u.test(
+        ociNotes ?? "",
+      ));
   if (
     release &&
     (!target ||
       release.target !== pull.landing ||
       release.name !== tag ||
       release.prerelease ||
-      release.body !== plan.review.markdown ||
+      !matchingNotes ||
       release.fileCount !== 0)
   )
     throw new Error("Source release conflicts with the reviewed landing or output");

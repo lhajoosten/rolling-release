@@ -3,6 +3,7 @@ import { readReleaseConfig } from "../controller/config.ts";
 import { boundary, verifyGeneratedTree } from "../controller/cycle.ts";
 import { ancestor, blob, git } from "../controller/local.ts";
 import { sha } from "../controller/remote.ts";
+import { buildSourceImage, sourceRegistry } from "../registry/source.ts";
 import { planSource } from "./preview.ts";
 import { sourceRefs } from "./lifecycle.ts";
 import { pilotRepository, sourceObject, sourceRelease } from "./remote.ts";
@@ -79,7 +80,7 @@ export async function publishSourceFromProtectedJob(
 
   // The push trigger skips CI direct pushes. The native pull-required rule
   // governs human merges; the event's prior tip must be the landing's sole parent.
-  if (!recovering && env.NX_BASE !== source)
+  if (!recovering && env.ROLLING_RELEASE_SOURCE_CONTEXT_BEFORE !== source)
     throw new Error("Source release must be a single landing on the protected push base");
   if ((await git(root, "show", "-s", "--format=%P", landing)).trim() !== source)
     throw new Error("Source release requires a linear landing");
@@ -113,7 +114,6 @@ export async function publishSourceFromProtectedJob(
   );
   if (
     plan.kind !== "release" ||
-    plan.review.publishImage !== false ||
     (recovering && plan.review.version !== recovery.version) ||
     plan.files.get(path) !== record
   )
@@ -122,6 +122,19 @@ export async function publishSourceFromProtectedJob(
   await verifyGeneratedTree(root, source, landing, plan.files);
   const tag = "v" + plan.review.version;
   const expected = { landing, tag, notes: plan.review.markdown };
+  const imageInput = { repository: pilotRepository, landing, tag };
+  const image =
+    plan.review.publishImage === false
+      ? null
+      : sourceRegistry({
+          ...imageInput,
+          destination: env.ROLLING_RELEASE_SOURCE_OCI_REPOSITORY ?? "",
+          authorization: env.ROLLING_RELEASE_SOURCE_OCI_AUTHORIZATION ?? "",
+        });
+  const releaseBody = (digest: string | null) =>
+    image && digest
+      ? expected.notes + "\nOCI image: " + image.image + "@" + digest + "\n"
+      : expected.notes;
   const remote = { repository: pilotRepository };
   const origin = await protectedPilotGitOrigin(root);
   const inspect = async () => {
@@ -154,12 +167,16 @@ export async function publishSourceFromProtectedJob(
       throw new Error("Source stable tag conflicts with the landing");
     const raw = await job.read(`/releases/tags/${tag}`);
     const release = raw === null ? null : sourceRelease(raw, tag);
+    const digest = image ? await image.existing() : null;
+    if (release && image && !digest)
+      throw new Error("Published Source release has no matching OCI image digest.");
+
     if (
       release &&
       (!target ||
         release.target !== landing ||
         release.name !== tag ||
-        release.body !== expected.notes ||
+        release.body !== releaseBody(digest) ||
         release.draft ||
         release.prerelease ||
         release.fileCount !== 0)
@@ -201,8 +218,28 @@ export async function publishSourceFromProtectedJob(
         throw new Error("Source protected tag push failed for the exact pilot remote");
       });
     },
-    async (version, body) => {
-      await job.publish({ tag: version, name: version, body, draft: false });
+    async (version) => {
+      const digest = image
+        ? await image.publish(
+            (directory) => buildSourceImage(root, imageInput, directory),
+            async () => {
+              const current = await inspect();
+              if (!current.tagged || current.published)
+                throw new Error("Source release changed before OCI publication.");
+            },
+          )
+        : null;
+      const current = await inspect();
+      if (!current.tagged) throw new Error("Source tag changed before release publication.");
+      if (current.published) return;
+      if (image && (await image.existing()) !== digest)
+        throw new Error("Source OCI image changed before release publication.");
+      await job.publish({
+        tag: version,
+        name: version,
+        body: releaseBody(digest),
+        draft: false,
+      });
     },
   );
 }
