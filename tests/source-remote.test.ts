@@ -53,22 +53,35 @@ void test("Source reads share an installation token, refresh once on 401 and nev
   assert.equal(reads, 3);
 });
 
-void test("Source rejects broad, mismatched and merge-capable installation grants", async () => {
-  for (const grant of [
-    { ...installation, repos: "all" },
-    { ...installation, repos: ["other/widget"] },
-    { ...installation, actions: [...scopes, "pulls:merge"] },
-  ]) {
+void test("Source accepts only one exact repository and the two required read actions", async () => {
+  for (const [reason, scope] of [
+    ["all repositories", { repos: "all" }],
+    ["another repository", { repos: ["other/widget"] }],
+    ["extra repository", { repos: ["acme/widget", "other/widget"] }],
+    ["duplicate repository", { repos: ["acme/widget", "acme/widget"] }],
+    ["repository as a scalar", { repos: "acme/widget" }],
+    ["malformed repository element", { repos: [123] }],
+    ["missing contents scope", { actions: ["pulls:read"] }],
+    ["missing pulls scope", { actions: ["contents:read"] }],
+    ["duplicate action", { actions: [...scopes, "pulls:read"] }],
+    ["two copies of one action", { actions: ["pulls:read", "pulls:read"] }],
+    ["content writes", { actions: [...scopes, "contents:write"] }],
+    ["PR creation", { actions: [...scopes, "pulls:create"] }],
+    ["PR merges", { actions: [...scopes, "pulls:merge"] }],
+    ["unknown permission", { actions: [...scopes, "unknown:read"] }],
+    ["malformed action element", { actions: ["pulls:read", { name: "contents:read" }] }],
+    ["malformed action list", { actions: "pulls:read,contents:read" }],
+  ] as const) {
     const reader = new SourceReader(
       "acme/widget",
       "install",
       "fixture-app",
       async (_input, init) => {
-        assert.equal(init?.method, "POST");
-        return Response.json(grant);
+        assert.equal(init?.method, "POST", "rejected grants must never reach a repository read");
+        return Response.json({ ...installation, ...scope });
       },
     );
-    await assert.rejects(reader.pull(7), /does not match/u);
+    await assert.rejects(reader.pull(7), /does not match/u, reason);
   }
   assert.throws(() => mergedPull({ ...response, mergeCommitSha: null }, 7), /unsupported/u);
   assert.throws(() => mergedPull({ ...response, number: 8 }, 7), /unsupported/u);

@@ -92,6 +92,8 @@ void test("Source preview binds a complete linear range and reproduces reviewed 
   await assert.rejects(sourceChanges(root, repository, source, source, [pull]), /exactly/u);
   assert.equal(await git(root, "status", "--porcelain"), "");
 
+  const appAuthor = "upkeep-bot[app]";
+  await assert.rejects(preview([{ ...pull, author: appAuthor }]), /Invalid author for PR #7/u);
   const feature = mergedPull(
     {
       ...pull,
@@ -102,6 +104,7 @@ void test("Source preview binds a complete linear range and reproduces reviewed 
       mergedBy: "maintainer",
       mergedAt: 123,
       headRepo: repository,
+      author: appAuthor,
     },
     7,
   );
@@ -115,7 +118,28 @@ void test("Source preview binds a complete linear range and reproduces reviewed 
   const native = await planFromSource(root, remote, baseline, source, [7]);
   if (native.kind !== "release") throw new Error("Expected a native release preview");
   assert.equal(native.review.version, result.review.version);
-  assert.deepEqual(native.changes, result.changes);
+  assert.deepEqual(
+    native.changes,
+    result.changes.map((change) => ({ ...change, author: appAuthor })),
+  );
+  assert.ok(
+    native.review.markdown.includes(
+      "[@upkeep-bot&#91;app&#93;](https://source.tanstack.com/apps/upkeep-bot)",
+    ),
+  );
+  await assert.rejects(
+    planFromSource(
+      root,
+      {
+        ...remote,
+        pull: async () => ({ ...feature, author: "upkeep-bot)[app]" }),
+      },
+      baseline,
+      source,
+      [7],
+    ),
+    /Invalid author for PR #7/u,
+  );
   assert.equal(native.files.get("package.json"), result.files.get("package.json"));
   assert.match(native.review.markdown, /https:\/\/source\.tanstack\.com\/@acme\/widget\/pull\/7/u);
   assert.equal(native.review.provider, "source");

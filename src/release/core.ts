@@ -27,17 +27,23 @@ const versions = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u;
 const repositoryPattern = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
 const authorPattern = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?(?:\[bot\])?$/u;
 
+const sourceAppPattern = /^([A-Za-z0-9][A-Za-z0-9-]*)\[app\]$/u;
+
 function versionParts(version: string): [bigint, bigint, bigint] {
   const match = versions.exec(version);
   if (!match?.[1] || !match[2] || !match[3]) throw new Error(`Invalid stable version: ${version}`);
   return [BigInt(match[1]), BigInt(match[2]), BigInt(match[3])];
 }
 
-function verifyChange(change: Change, numbers: Set<number>): void {
+function verifyChange(change: Change, numbers: Set<number>, provider: Input["provider"]): void {
   if (!Number.isSafeInteger(change.number) || change.number <= 0 || numbers.has(change.number))
     throw new Error(`Invalid or duplicate PR number: ${change.number}`);
   numbers.add(change.number);
-  if (change.author !== null && !authorPattern.test(change.author))
+  if (
+    change.author !== null &&
+    !authorPattern.test(change.author) &&
+    !(provider === "source" && sourceAppPattern.test(change.author))
+  )
     throw new Error(`Invalid author for PR #${change.number}.`);
   if (
     change.requiredAction !== null &&
@@ -109,7 +115,7 @@ function parse(input: Input): ParsedChange[] {
   const numbers = new Set<number>();
   return input.changes
     .map((change) => {
-      verifyChange(change, numbers);
+      verifyChange(change, numbers, input.provider);
       return summarizeChange(change);
     })
     .toSorted((a, b) => a.change.number - b.change.number);
@@ -137,6 +143,14 @@ export function renderRelease(input: Input & { readonly version: string }): stri
   const host =
     input.provider === "source" ? "https://source.tanstack.com/@" : "https://github.com/";
   const ref = (number: number) => `[#${number}](${host}${input.repository}/pull/${number})`;
+  const credit = (author: string | null) => {
+    if (author === null) return "";
+    const app = input.provider === "source" ? sourceAppPattern.exec(author)?.[1] : undefined;
+    const url = app
+      ? "https://source.tanstack.com/apps/" + encodeURIComponent(app)
+      : host + encodeURIComponent(author);
+    return ` by [@${literal(author)}](${url})`;
+  };
   const content: string[] = [`## v${input.version}`];
   for (const [section, heading] of sections) {
     if (section === "maintenance") {
@@ -149,7 +163,7 @@ export function renderRelease(input: Input & { readonly version: string }): stri
     const entries = changes.filter((change) => change.section === section);
     if (!entries.length) continue;
     content.push(
-      `### ${heading}\n\n${entries.map(({ change, description, breaking }) => `- ${breaking ? "**Breaking:** " : ""}${literal(description)} (${ref(change.number)})${change.author ? ` by [@${literal(change.author)}](${host}${encodeURIComponent(change.author)})` : ""}`).join("\n")}`,
+      `### ${heading}\n\n${entries.map(({ change, description, breaking }) => `- ${breaking ? "**Breaking:** " : ""}${literal(description)} (${ref(change.number)})${credit(change.author)}`).join("\n")}`,
     );
   }
   if (input.previousVersion !== null && input.provider !== "source")

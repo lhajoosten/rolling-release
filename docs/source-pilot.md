@@ -10,13 +10,13 @@ Use a complete local Source clone with canonical HTTPS `origin`, all stable tags
 | ------------------------------------- | ------------------------------------------------------------------------------ |
 | `ROLLING_RELEASE_SOURCE_REPOSITORY`   | Exact Source repository, for example `acme/widget`                             |
 | `ROLLING_RELEASE_PRODUCER_SHA`        | Full commit ID of the trusted Rolling Release revision running the calculation |
-| `ROLLING_RELEASE_SOURCE_INSTALLATION` | ID of the app installation on picked repositories                              |
+| `ROLLING_RELEASE_SOURCE_INSTALLATION` | ID of the app installation on the one selected repository                      |
 | `ROLLING_RELEASE_SOURCE_APP_SECRET`   | App secret supplied from a protected environment                               |
 | `ROLLING_RELEASE_SOURCE_PULLS`        | Comma-separated candidate PR numbers since the stable boundary                 |
 
 Run `release-log source-preview` from the clone. The planner fetches each specified PR from Source, binds it to its recorded landing and requires exactly one verified association for every commit in the range. Missing or extra candidates, duplicate landings, mismatched trees and unsupported stacks stop the preview. Source reports the proposed version, PR membership, notes and generated file hashes. It does not need a GitHub token. The Git data path requires independent read access to the Source clone and remote. Keep that access scoped for private repositories.
 
-For an approved disposable pilot, the owner can register private app `lhajoosten/rolling-release` and install it on picked repositories. Start with `contents:read` and `pulls:read`. The client rejects grants for all repositories, grants that omit the selected repository, and grants that include `pulls:merge`. Evaluate `contents:write` and `pulls:create` only in the writer pilot. Add `surfaces:write` only if a reviewed workflow requires an app card or status. Keep the app secret and temporary installation token separate from registry credentials. This flow uses no webhook or external service.
+For an approved disposable pilot, the owner can register private app `lhajoosten/rolling-release` and install it on the one selected repository. Grant exactly `contents:read` and `pulls:read`. Preview and landing inspection require that single-repository read-only grant. Evaluate `contents:write` and `pulls:create` only in the writer pilot. Add `surfaces:write` only if a reviewed workflow requires an app card or status. Keep the app secret and temporary installation token separate from registry credentials. This flow uses no webhook or external service.
 
 ## Offline parity preview
 

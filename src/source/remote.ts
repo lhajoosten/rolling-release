@@ -130,11 +130,12 @@ export class SourceReader {
       !Number.isFinite(expiresAt) ||
       expiresAt <= Date.now() + 30_000 ||
       !Array.isArray(raw.actions) ||
+      raw.actions.length !== 2 ||
       !raw.actions.includes("pulls:read") ||
       !raw.actions.includes("contents:read") ||
-      raw.actions.includes("pulls:merge") ||
       !Array.isArray(raw.repos) ||
-      !raw.repos.includes(this.repository)
+      raw.repos.length !== 1 ||
+      raw.repos[0] !== this.repository
     )
       throw new Error(
         "Source installation token does not match the selected repository and read permissions",
