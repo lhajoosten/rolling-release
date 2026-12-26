@@ -1,12 +1,32 @@
-import { execFileSync } from "node:child_process";
-
-export const sourcePilotApi = "https://source.tanstack.com/api/v1";
 export const sourcePilotRepo = "lhajoosten/source-app-pilot";
 export const sourcePilotId = "11719152-f6ba-441b-b92a-0b72d1a4cce5";
+
+function protectedForgeBase(env: NodeJS.ProcessEnv) {
+  const base = env.ROLLING_RELEASE_SOURCE_CONTEXT_FORGE;
+  if (!base || base !== env.TSS_FORGE_URL) return null;
+  // The protected workflow copies this value from Source's own ctx.env, never from
+  // an input, variable, repository file or Git remote. The runner enforces the
+  // credential's destination independently.
+  if (!/^https:\/\/[a-z0-9.-]+(?::[0-9]+)?\/api\/v1\/?$/iu.test(base)) return null;
+  const url = URL.parse(base);
+  return url ? base.replace(/\/$/u, "") : null;
+}
+
+type SourceJobRoute =
+  | ""
+  | "/ci/rules"
+  | "/tag-rules"
+  | `/pulls/${number}`
+  | `/pulls/${number}/checks`
+  | `/ci/runs/${string}`
+  | `/releases/tags/${string}`;
+
+type PublishedRelease = { tag: string; name: string; body: string; draft: false };
 
 /** Diagnostics are constant labels only. CI credentials and environment values never appear. */
 export function sourceJobFailures(env: NodeJS.ProcessEnv, checkout: string | null): string[] {
   const checks: [boolean, string][] = [
+    [protectedForgeBase(env) !== null, "Source workflow forge base"],
     [env.TSS_REPO === sourcePilotRepo, "exact pilot repository"],
     [Boolean(env.TSS_TOKEN), "Source run credential present"],
     [
@@ -28,24 +48,58 @@ export function sourceJobFailures(env: NodeJS.ProcessEnv, checkout: string | nul
   return checks.filter(([ok]) => !ok).map(([, label]) => label);
 }
 
-export function requireSourceJob(env: NodeJS.ProcessEnv, checkout: string | null) {
+export function requireSourceJob(
+  env: NodeJS.ProcessEnv,
+  checkout: string | null,
+  fetcher: typeof fetch = fetch,
+) {
   const failures = sourceJobFailures(env, checkout);
   if (failures.length)
     throw new Error("Source protected job preflight failed: " + failures.join(", "));
+  const base = protectedForgeBase(env);
+  const token = env.TSS_TOKEN;
+  if (!base || !token) throw new Error("Missing protected Source runtime transport");
+
+  async function request(path: SourceJobRoute | "/releases", release?: PublishedRelease) {
+    if ((path === "/releases") !== Boolean(release))
+      throw new Error("Invalid Source protected release operation");
+    if (
+      !/^(?:|\/ci\/rules|\/tag-rules|\/pulls\/[1-9]\d*(?:\/checks)?|\/ci\/runs\/[0-9a-f-]{36}|\/releases(?:\/tags\/v\d+\.\d+\.\d+)?)$/u.test(
+        path,
+      )
+    )
+      throw new Error("Invalid Source protected repository route");
+    const response = await fetcher(base + "/repos/" + sourcePilotRepo + path, {
+      method: release ? "POST" : "GET",
+      headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+      redirect: "error",
+      signal: AbortSignal.timeout(10_000),
+      ...(release ? { body: JSON.stringify(release) } : {}),
+    }).catch(() => {
+      throw new Error("Source protected job could not reach its workflow forge API (" + path + ")");
+    });
+    if (response.status === 404 && path.startsWith("/releases/tags/")) return null;
+    if (!response.ok)
+      throw new Error(
+        "Source protected job forge API rejected " +
+          (path || "repository read") +
+          " (HTTP " +
+          response.status +
+          ")",
+      );
+    return (await response.json().catch(() => {
+      throw new Error("Source protected job forge API did not return JSON (" + path + ")");
+    })) as unknown;
+  }
+
+  return {
+    origin: new URL(base).origin,
+    read: (path: SourceJobRoute) => request(path),
+    publish: (release: PublishedRelease) => request("/releases", release),
+  };
 }
 
-export async function verifySourceJobRepository(token: string, request: typeof fetch = fetch) {
-  const response = await request(sourcePilotApi + "/repos/" + sourcePilotRepo, {
-    method: "GET",
-    headers: { authorization: "Bearer " + token, accept: "application/json" },
-    redirect: "error",
-    signal: AbortSignal.timeout(10_000),
-  }).catch(() => {
-    throw new Error("Source protected job could not reach the canonical HTTPS repository endpoint");
-  });
-  if (!response.ok)
-    throw new Error("Source protected job repository read rejected (HTTP " + response.status + ")");
-  const metadata: unknown = await response.json().catch(() => null);
+export function verifySourceJobRepository(metadata: unknown) {
   if (
     !metadata ||
     typeof metadata !== "object" ||
@@ -57,17 +111,4 @@ export async function verifySourceJobRepository(token: string, request: typeof f
     metadata.defaultBranch !== "main"
   )
     throw new Error("Source protected job repository response does not match the private pilot");
-}
-
-if (import.meta.main) {
-  const checkout = execFileSync("git", ["--no-replace-objects", "rev-parse", "HEAD"], {
-    encoding: "utf8",
-    timeout: 10_000,
-    stdio: ["ignore", "pipe", "ignore"],
-  }).trim();
-  requireSourceJob(process.env, checkout);
-  const token = process.env.TSS_TOKEN;
-  if (!token) throw new Error("Source run credential missing after preflight");
-  await verifySourceJobRepository(token);
-  console.log("Source protected job preflight passed");
 }

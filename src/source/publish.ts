@@ -1,4 +1,4 @@
-import { requireSourceJob, sourcePilotApi, verifySourceJobRepository } from "./job-context.ts";
+import { requireSourceJob, verifySourceJobRepository } from "./job-context.ts";
 import { preparePilotCommit } from "./proposal.ts";
 import { git } from "../controller/local.ts";
 import { sha } from "../controller/remote.ts";
@@ -93,33 +93,42 @@ export function requireSourceApproval(data: unknown, head: string) {
     throw new Error("Source has no verified human approval on the exact pilot proposal head");
 }
 
-export async function publishSourceFromProtectedJob(root: string, env: NodeJS.ProcessEnv) {
-  const base = sourcePilotApi;
-  requireSourceJob(env, (await git(root, "rev-parse", "HEAD")).trim());
-  const eventHead = sha(env.TANSTACK_SOURCE_SHA);
-  const landing = sha(env.ROLLING_RELEASE_SOURCE_LANDING);
-  const approvedHead = sha(env.ROLLING_RELEASE_SOURCE_APPROVED_HEAD);
-  const producer = sha(env.ROLLING_RELEASE_PRODUCER_SHA);
-  const proposal = sourceNumber(env.ROLLING_RELEASE_SOURCE_PROPOSAL);
-  const token = env.TSS_TOKEN;
-  if (!token) throw new Error("Source run credential missing after preflight");
+const pilotRecovery = {
+  proposal: 8,
+  approvedHead: "3dc9bc92e2b12ebd09688515f84bbcc32989f0ef",
+  landing: "5bdc1ecfeb014c0adff8b866625abab33898cf7f",
+  producer: "63e337682d10070e8a805f00237ed35d053ec30a",
+  pulls: "1,6,7",
+  run: "d67fe80d-8f2e-95ce-0337-67580ff63678",
+};
 
-  const request = async (
-    path: string,
-    write?: { tag: string; name: string; body: string; draft: false },
-  ) => {
-    const res = await fetch(base + "/repos/" + pilotRepository + path, {
-      method: write ? "POST" : "GET",
-      redirect: "error",
-      signal: AbortSignal.timeout(10_000),
-      headers: { authorization: "Bearer " + token, "content-type": "application/json" },
-      ...(write ? { body: JSON.stringify(write) } : {}),
-    });
-    if (res.status === 404 && path.startsWith("/releases/tags/")) return null;
-    if (!res.ok) throw new Error("Source protected release request failed (" + res.status + ")");
-    return (await res.json()) as unknown;
+export async function publishSourceFromProtectedJob(
+  root: string,
+  env: NodeJS.ProcessEnv,
+  inspectOnly = false,
+) {
+  const job = requireSourceJob(env, (await git(root, "rev-parse", "HEAD")).trim());
+  const eventHead = sha(env.TANSTACK_SOURCE_SHA);
+  const { landing, approvedHead, producer, proposal, pulls } = inspectOnly
+    ? pilotRecovery
+    : {
+        landing: sha(env.ROLLING_RELEASE_SOURCE_LANDING),
+        approvedHead: sha(env.ROLLING_RELEASE_SOURCE_APPROVED_HEAD),
+        producer: sha(env.ROLLING_RELEASE_PRODUCER_SHA),
+        proposal: sourceNumber(env.ROLLING_RELEASE_SOURCE_PROPOSAL),
+        pulls: env.ROLLING_RELEASE_SOURCE_PULLS ?? "",
+      };
+  const request = job.read;
+  verifySourceJobRepository(await request(""));
+  const nativeGit = job.origin + "/@" + pilotRepository + ".git";
+  const checkGitPush = async () => {
+    const destination = (await git(root, "remote", "get-url", "--push", "--all", "origin")).trim();
+    if (
+      destination !== nativeGit &&
+      destination !== "https://source.tanstack.com/@" + pilotRepository + ".git"
+    )
+      throw new Error("Source tag push requires the exact pilot remote");
   };
-  await verifySourceJobRepository(token);
   const checkProtection = async () => {
     const branches = await request("/ci/rules");
     const tags = await request("/tag-rules");
@@ -145,15 +154,16 @@ export async function publishSourceFromProtectedJob(root: string, env: NodeJS.Pr
   const remote = {
     repository: pilotRepository,
     pull: async (number: number) =>
-      mergedPull(await request("/pulls/" + sourceNumber(number)), number),
+      mergedPull(await request(`/pulls/${sourceNumber(number)}`), number),
     release: async (tag: string) => {
-      const release = await request("/releases/tags/" + encodeURIComponent(tag));
+      const release = await request(`/releases/tags/${encodeURIComponent(tag)}`);
       return release === null ? null : sourceRelease(release, tag);
     },
   };
-  await sourceRefs(root, remote);
+  await sourceRefs(root, remote, true, nativeGit);
+  await checkGitPush();
   await checkProtection();
-  requireSourceApproval(await request("/pulls/" + proposal + "/checks"), approvedHead);
+  requireSourceApproval(await request(`/pulls/${proposal}/checks`), approvedHead);
   const landed = await remote.pull(proposal);
   if (
     landed.head !== approvedHead ||
@@ -163,7 +173,7 @@ export async function publishSourceFromProtectedJob(root: string, env: NodeJS.Pr
     landed.headRepository !== pilotRepository
   )
     throw new Error("Source protected job did not identify the exact approved pilot proposal");
-  const numbers = sourcePullNumbers(env.ROLLING_RELEASE_SOURCE_PULLS ?? "");
+  const numbers = sourcePullNumbers(pulls);
   const plan = await planFromSource(root, remote, producer, landed.parent, numbers);
   if (plan.kind !== "release") throw new Error("Cannot replay the approved Source proposal");
   const { head: replayed } = await preparePilotCommit(
@@ -176,19 +186,19 @@ export async function publishSourceFromProtectedJob(root: string, env: NodeJS.Pr
     throw new Error("Recreated Source proposal commit differs from the approved head");
   // The original approved push failed before tagging. Only this one private
   // v0.1.0 landing may be promoted by a protected manual recovery.
-  const retry = env.ROLLING_RELEASE_SOURCE_RETRY_ONLY === "true";
-  const recover = env.ROLLING_RELEASE_SOURCE_RECOVER_UNTAGGED === "true";
+  const retry = inspectOnly || env.ROLLING_RELEASE_SOURCE_RETRY_ONLY === "true";
+  const recover = inspectOnly || env.ROLLING_RELEASE_SOURCE_RECOVER_UNTAGGED === "true";
   if (recover) {
     if (
       !retry ||
-      proposal !== 8 ||
+      proposal !== pilotRecovery.proposal ||
       plan.review.version !== "0.1.0" ||
-      approvedHead !== "3dc9bc92e2b12ebd09688515f84bbcc32989f0ef" ||
-      landing !== "5bdc1ecfeb014c0adff8b866625abab33898cf7f" ||
-      producer !== "63e337682d10070e8a805f00237ed35d053ec30a"
+      approvedHead !== pilotRecovery.approvedHead ||
+      landing !== pilotRecovery.landing ||
+      producer !== pilotRecovery.producer
     )
       throw new Error("Source untagged recovery is limited to the original approved pilot release");
-    const original = sourceObject(await request("/ci/runs/d67fe80d-8f2e-95ce-0337-67580ff63678"));
+    const original = sourceObject(await request(`/ci/runs/${pilotRecovery.run}`));
     if (
       original.trust !== "protected" ||
       original.event !== "push" ||
@@ -200,31 +210,56 @@ export async function publishSourceFromProtectedJob(root: string, env: NodeJS.Pr
       throw new Error("Source cannot confirm the original failed protected landing run");
   }
 
+  const reread = async () => {
+    await checkProtection();
+    requireSourceApproval(await request(`/pulls/${proposal}/checks`), approvedHead);
+    return verifySourceLanding(root, remote, await sourceRefs(root, remote, false, nativeGit), {
+      producer,
+      proposal,
+      landing,
+      bot: "rolling-release[app]",
+      numbers,
+    });
+  };
+  if (inspectOnly) {
+    const review = await reread();
+    if (
+      review.head !== approvedHead ||
+      review.image !== "disabled" ||
+      review.release === "matching-draft"
+    )
+      throw new Error("Source pilot preflight found conflicting release outputs");
+    return {
+      kind: "preflight",
+      forge: job.origin + "/api/v1",
+      landing: review.landing,
+      version: review.review.version,
+      tag: review.tag,
+      release: review.release,
+    };
+  }
+
   return publishReviewedSourcePilot({
     approvedHead,
     eventHead: retry ? "" : eventHead,
     ...(recover ? { recoveryLanding: landing } : {}),
-    reread: async () => {
-      await checkProtection();
-      requireSourceApproval(await request("/pulls/" + proposal + "/checks"), approvedHead);
-      return verifySourceLanding(root, remote, await sourceRefs(root, remote, false), {
-        producer,
-        proposal,
-        landing,
-        bot: "rolling-release[app]",
-        numbers,
+    reread,
+    tag: async (tag, target) => {
+      await checkGitPush();
+      await git(
+        root,
+        "-c",
+        "http.followRedirects=false",
+        "push",
+        "--no-follow-tags",
+        "origin",
+        target + ":refs/tags/" + tag,
+      ).catch(() => {
+        throw new Error("Source protected tag push failed for the exact pilot remote");
       });
     },
-    tag: async (tag, target) => {
-      const destination = (
-        await git(root, "remote", "get-url", "--push", "--all", "origin")
-      ).trim();
-      if (destination !== "https://source.tanstack.com/@" + pilotRepository + ".git")
-        throw new Error("Source tag push requires the exact pilot remote");
-      await git(root, "push", "--no-follow-tags", "origin", target + ":refs/tags/" + tag);
-    },
     create: async (tag, body) => {
-      await request("/releases", { tag, name: tag, body, draft: false });
+      await job.publish({ tag, name: tag, body, draft: false });
     },
   });
 }

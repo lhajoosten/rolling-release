@@ -26,18 +26,29 @@ export async function sourceRefs(
   root: string,
   remote: Pick<Reader, "repository">,
   checkTags = true,
+  protectedOrigin?: string,
 ) {
-  const url = "https://source.tanstack.com/@" + remote.repository + ".git";
-  if ((await git(root, "remote", "get-url", "origin")).trim() !== url)
-    throw new Error("Source requires the canonical repository as Git origin");
+  const canonical = "https://source.tanstack.com/@" + remote.repository + ".git";
+  const url = (await git(root, "remote", "get-url", "--all", "origin")).trim();
+  if (url !== canonical && url !== protectedOrigin)
+    throw new Error("Source requires the exact repository as Git origin");
   const env = gitEnvironment();
   delete env.ROLLING_RELEASE_SOURCE_APP_SECRET;
   const { stdout } = await promisify(execFile)(
     "git",
-    ["-C", root, "ls-remote", "--heads", "--tags", url],
+    [
+      "-C",
+      root,
+      "-c",
+      "http.followRedirects=false",
+      "ls-remote",
+      "--heads",
+      "--tags",
+      protectedOrigin ? "origin" : url,
+    ],
     { encoding: "utf8", env, timeout: 30_000, maxBuffer: 8 * 1024 * 1024 },
   ).catch(() => {
-    throw new Error("Cannot read canonical Source Git refs");
+    throw new Error("Cannot read Source Git refs");
   });
   const refs = readRefs(stdout);
   if (!checkTags) return refs;

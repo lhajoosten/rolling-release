@@ -35,9 +35,12 @@ export default defineWorkflow("rolling-release-pilot", {
           ctx.env.TSS_REPO !== "lhajoosten/source-app-pilot"
         )
           throw new Error("The publisher requires a protected push of the approved pilot's main");
-        await ctx.sh`env ROLLING_RELEASE_SOURCE_PROTECTED_JOB=true ROLLING_RELEASE_SOURCE_CONTEXT_TRUST=${ctx.trust} ROLLING_RELEASE_SOURCE_CONTEXT_REF=${ctx.ref} ROLLING_RELEASE_SOURCE_CONTEXT_HEAD=${ctx.head} node rolling-release-tool/src/source/job-context.ts`;
+        const forgeBase = ctx.env.TSS_FORGE_URL;
+        if (!forgeBase) throw new Error("Source did not supply its protected workflow forge base");
+        await ctx.sh`npm exec --yes --package=pnpm@12.14.0 -- pnpm --dir rolling-release-tool install --prod --frozen-lockfile --ignore-scripts`;
         if (ctx.vars.ROLLING_RELEASE_PILOT_PUBLISH_ENABLED !== "true") {
-          ctx.summary("Protected pilot preflight verified. Release writes are disabled.");
+          await ctx.sh`env ROLLING_RELEASE_SOURCE_PROTECTED_JOB=true ROLLING_RELEASE_SOURCE_CONTEXT_TRUST=${ctx.trust} ROLLING_RELEASE_SOURCE_CONTEXT_REF=${ctx.ref} ROLLING_RELEASE_SOURCE_CONTEXT_HEAD=${ctx.head} ROLLING_RELEASE_SOURCE_CONTEXT_FORGE=${forgeBase} node rolling-release-tool/src/cli.ts source-protected-preflight`;
+          ctx.summary("Protected pilot checks passed. Release writes are disabled.");
           return;
         }
         const {
@@ -52,8 +55,7 @@ export default defineWorkflow("rolling-release-pilot", {
         const landing = retry ? retryLanding : ctx.head;
         if (!proposal || !approvedHead || !producer || !pulls || !landing)
           throw new Error("The owner must bind the pilot publisher to the exact approved proposal");
-        await ctx.sh`npm exec --yes --package=pnpm@12.14.0 -- pnpm --dir rolling-release-tool install --frozen-lockfile --ignore-scripts`;
-        await ctx.sh`env ROLLING_RELEASE_SOURCE_PROTECTED_JOB=true ROLLING_RELEASE_SOURCE_CONTEXT_TRUST=${ctx.trust} ROLLING_RELEASE_SOURCE_CONTEXT_REF=${ctx.ref} ROLLING_RELEASE_SOURCE_CONTEXT_HEAD=${ctx.head} ROLLING_RELEASE_SOURCE_PROPOSAL=${proposal} ROLLING_RELEASE_SOURCE_APPROVED_HEAD=${approvedHead} ROLLING_RELEASE_PRODUCER_SHA=${producer} ROLLING_RELEASE_SOURCE_LANDING=${landing} ROLLING_RELEASE_SOURCE_RETRY_ONLY=${String(retry)} ROLLING_RELEASE_SOURCE_RECOVER_UNTAGGED=${recover ?? ""} ROLLING_RELEASE_SOURCE_PULLS=${pulls} node rolling-release-tool/src/cli.ts source-protected-publish`;
+        await ctx.sh`env ROLLING_RELEASE_SOURCE_PROTECTED_JOB=true ROLLING_RELEASE_SOURCE_CONTEXT_TRUST=${ctx.trust} ROLLING_RELEASE_SOURCE_CONTEXT_REF=${ctx.ref} ROLLING_RELEASE_SOURCE_CONTEXT_HEAD=${ctx.head} ROLLING_RELEASE_SOURCE_CONTEXT_FORGE=${forgeBase} ROLLING_RELEASE_SOURCE_PROPOSAL=${proposal} ROLLING_RELEASE_SOURCE_APPROVED_HEAD=${approvedHead} ROLLING_RELEASE_PRODUCER_SHA=${producer} ROLLING_RELEASE_SOURCE_LANDING=${landing} ROLLING_RELEASE_SOURCE_RETRY_ONLY=${String(retry)} ROLLING_RELEASE_SOURCE_RECOVER_UNTAGGED=${recover ?? ""} ROLLING_RELEASE_SOURCE_PULLS=${pulls} node rolling-release-tool/src/cli.ts source-protected-publish`;
       },
     },
   ],
