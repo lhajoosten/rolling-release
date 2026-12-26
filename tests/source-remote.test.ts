@@ -31,18 +31,20 @@ const installation = {
 void test("Source reads share an installation token, refresh once on 401 and never redirect", async () => {
   let mints = 0;
   let reads = 0;
-  const reader = new SourceReader("acme/widget", "install", "fixture-app", async (input, init) => {
-    assert.equal(init?.redirect, "error");
-    const { pathname, origin } = new URL(input instanceof Request ? input.url : input);
-    assert.equal(origin, "https://source.tanstack.com");
-    if (init?.method === "POST") {
-      assert.equal(pathname, "/api/v1/app/installs/install/token");
-      assert.equal(new Headers(init.headers).get("authorization"), "Bearer fixture-app");
-      return Response.json({ ...installation, token: "fixture-" + ++mints });
-    }
-    assert.equal(pathname, "/api/v1/repos/acme/widget/pulls/7");
-    if (++reads === 1) return new Response("sensitive body", { status: 401 });
-    return Response.json(response);
+  const reader = new SourceReader("acme/widget", "install", "fixture-app", {
+    request: async (input, init) => {
+      assert.equal(init?.redirect, "error");
+      const { pathname, origin } = new URL(input instanceof Request ? input.url : input);
+      assert.equal(origin, "https://source.tanstack.com");
+      if (init?.method === "POST") {
+        assert.equal(pathname, "/api/v1/app/installs/install/token");
+        assert.equal(new Headers(init.headers).get("authorization"), "Bearer fixture-app");
+        return Response.json({ ...installation, token: "fixture-" + ++mints });
+      }
+      assert.equal(pathname, "/api/v1/repos/acme/widget/pulls/7");
+      if (++reads === 1) return new Response("sensitive body", { status: 401 });
+      return Response.json(response);
+    },
   });
   const results = await Promise.all([reader.pull(7), reader.pull(7)]);
   assert.deepEqual(
@@ -72,15 +74,12 @@ void test("Source accepts only one exact repository and the two required read ac
     ["malformed action element", { actions: ["pulls:read", { name: "contents:read" }] }],
     ["malformed action list", { actions: "pulls:read,contents:read" }],
   ] as const) {
-    const reader = new SourceReader(
-      "acme/widget",
-      "install",
-      "fixture-app",
-      async (_input, init) => {
+    const reader = new SourceReader("acme/widget", "install", "fixture-app", {
+      request: async (_input, init) => {
         assert.equal(init?.method, "POST", "rejected grants must never reach a repository read");
         return Response.json({ ...installation, ...scope });
       },
-    );
+    });
     await assert.rejects(reader.pull(7), /does not match/u, reason);
   }
   assert.throws(() => mergedPull({ ...response, mergeCommitSha: null }, 7), /unsupported/u);

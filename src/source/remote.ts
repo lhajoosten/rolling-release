@@ -2,6 +2,15 @@ import { isFullGitObjectId } from "../git.ts";
 import { repoName } from "../controller/remote.ts";
 
 const api = "https://source.tanstack.com/api/v1/";
+const stableTag = /^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/u;
+const readActions = ["pulls:read", "contents:read"] as const;
+const pilotActions = [...readActions, "contents:write", "pulls:create", "surfaces:write"] as const;
+
+type Read = { kind: "pull"; number: number } | { kind: "release"; tag: string };
+type SourceReaderOptions = {
+  request?: typeof fetch;
+  disposablePilot?: { repository: string; installation: string };
+};
 
 export function sourceObject(raw: unknown): Record<string, unknown> {
   if (!raw || typeof raw !== "object" || Array.isArray(raw))
@@ -65,22 +74,57 @@ class SourceReadError extends Error {
 }
 
 export class SourceReader {
-  readonly repository: string;
+  readonly #repository: string;
   readonly #install: string;
   readonly #secret: string;
   readonly #fetch: typeof fetch;
+  readonly #actions: readonly string[];
   #token: Promise<{ token: string; expiresAt: number }> | undefined;
 
-  constructor(repository: string, install: string, secret: string, request: typeof fetch = fetch) {
-    this.repository = repoName(repository);
+  constructor(
+    repository: string,
+    install: string,
+    secret: string,
+    options: SourceReaderOptions = {},
+  ) {
+    this.#repository = repoName(repository);
     if (!/^[\w-]{1,128}$/u.test(install) || !secret)
       throw new Error("Source requires an installation ID and app secret");
     this.#install = install;
     this.#secret = secret;
-    this.#fetch = request;
+    const pilot = options.disposablePilot;
+    if (pilot && (pilot.repository !== this.#repository || pilot.installation !== install))
+      throw new Error(
+        "Source disposable pilot does not match the approved repository and installation",
+      );
+    this.#actions = pilot ? pilotActions : readActions;
+    this.#fetch = options.request ?? fetch;
   }
 
-  async #request(path: string, token: string, method: "GET" | "POST"): Promise<unknown> {
+  get repository() {
+    return this.#repository;
+  }
+
+  async #request(operation: "mint" | Read, token?: string): Promise<unknown> {
+    const repo = "repos/" + this.#repository + "/";
+    let path: string;
+    let method: "GET" | "POST" = "GET";
+    if (operation === "mint") {
+      path = "app/installs/" + this.#install + "/token";
+      method = "POST";
+      token = this.#secret;
+    } else if (operation.kind === "pull") {
+      path = repo + "pulls/" + sourceNumber(operation.number);
+    } else if (
+      operation.kind === "release" &&
+      typeof operation.tag === "string" &&
+      stableTag.test(operation.tag)
+    ) {
+      path = repo + "releases/tags/" + operation.tag;
+    } else {
+      throw new Error("Source request is outside the read-only allowlist");
+    }
+    if (!token) throw new Error("Source request requires an installation credential");
     for (let attempt = 0; ; attempt++) {
       let response: Response;
       try {
@@ -115,30 +159,30 @@ export class SourceReader {
   }
 
   async #mint() {
-    const raw = sourceObject(
-      await this.#request("app/installs/" + this.#install + "/token", this.#secret, "POST"),
-    );
+    const raw = sourceObject(await this.#request("mint"));
     const expiresAt =
       typeof raw.expiresAt === "number"
         ? raw.expiresAt
         : typeof raw.expiresAt === "string"
           ? Date.parse(raw.expiresAt)
           : NaN;
+    const now = Date.now();
+    const { actions } = raw;
     if (
       typeof raw.token !== "string" ||
       !raw.token ||
       !Number.isFinite(expiresAt) ||
-      expiresAt <= Date.now() + 30_000 ||
-      !Array.isArray(raw.actions) ||
-      raw.actions.length !== 2 ||
-      !raw.actions.includes("pulls:read") ||
-      !raw.actions.includes("contents:read") ||
+      expiresAt <= now + 30_000 ||
+      expiresAt > now + 65 * 60_000 ||
+      !Array.isArray(actions) ||
+      actions.length !== this.#actions.length ||
+      !this.#actions.every((action) => actions.includes(action)) ||
       !Array.isArray(raw.repos) ||
       raw.repos.length !== 1 ||
-      raw.repos[0] !== this.repository
+      raw.repos[0] !== this.#repository
     )
       throw new Error(
-        "Source installation token does not match the selected repository and read permissions",
+        "Source installation token does not match the selected repository, permissions or expiry",
       );
     return { token: raw.token, expiresAt };
   }
@@ -156,9 +200,8 @@ export class SourceReader {
     return this.#token;
   }
 
-  async #read(path: string) {
-    const request = (token: string) =>
-      this.#request("repos/" + this.repository + "/" + path, token, "GET");
+  async #read(operation: Read) {
+    const request = (token: string) => this.#request(operation, token);
     const credential = await this.#credential();
     try {
       return await request(credential.token);
@@ -170,14 +213,14 @@ export class SourceReader {
   }
 
   async pull(number: number) {
-    return mergedPull(await this.#read("pulls/" + sourceNumber(number)), number);
+    return mergedPull(await this.#read({ kind: "pull", number: sourceNumber(number) }), number);
   }
 
   async release(tag: string) {
-    if (!/^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/u.test(tag))
+    if (typeof tag !== "string" || !stableTag.test(tag))
       throw new Error("Expected a stable Source release tag");
     try {
-      const raw = sourceObject(await this.#read("releases/tags/" + tag));
+      const raw = sourceObject(await this.#read({ kind: "release", tag }));
       if (
         raw.tag !== tag ||
         !isFullGitObjectId(raw.targetOid) ||

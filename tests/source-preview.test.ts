@@ -143,6 +143,95 @@ void test("Source preview binds a complete linear range and reproduces reviewed 
   assert.equal(native.files.get("package.json"), result.files.get("package.json"));
   assert.match(native.review.markdown, /https:\/\/source\.tanstack\.com\/@acme\/widget\/pull\/7/u);
   assert.equal(native.review.provider, "source");
+  const requests: string[] = [];
+  const readScopes = ["contents:read", "pulls:read"];
+  const pilotScopes = [...readScopes, "contents:write", "pulls:create", "surfaces:write"];
+  let grant = { actions: pilotScopes, repos: [repository], expiresAt: Date.now() + 3_600_000 };
+  t.mock.method(globalThis, "fetch", async (url: string, options: RequestInit) => {
+    assert.equal(options.redirect, "error");
+    requests.push(options.method + " " + url);
+    if (options.method === "POST")
+      return Response.json({ ...grant, token: "offline-install-token" });
+    return Response.json({
+      ...pull,
+      head: pull.headRef,
+      headRepo: repository,
+      baseSha: baseline,
+      headSha: source,
+      mergeCommitSha: source,
+      mergedBy: "maintainer",
+      mergedAt: 123,
+      author: appAuthor,
+    });
+  });
+  const output = t.mock.method(console, "log", (_line: string) => {});
+  const env = {
+    ROLLING_RELEASE_ROOT: root,
+    ROLLING_RELEASE_PROVIDER: "source",
+    ROLLING_RELEASE_PRODUCER_SHA: baseline,
+    ROLLING_RELEASE_SOURCE_REPOSITORY: repository,
+    ROLLING_RELEASE_SOURCE_INSTALLATION: "offline-install",
+    ROLLING_RELEASE_SOURCE_APP_SECRET: "offline-app-secret",
+    ROLLING_RELEASE_SOURCE_PULLS: "7",
+  };
+  const pilot = {
+    ...env,
+    ROLLING_RELEASE_SOURCE_MODE: "disposable-pilot",
+    ROLLING_RELEASE_SOURCE_PILOT_REPOSITORY: repository,
+    ROLLING_RELEASE_SOURCE_PILOT_INSTALLATION: "offline-install",
+  };
+  const readRefs = async () => new Map([["refs/heads/main", source]]);
+  const mint = "POST https://source.tanstack.com/api/v1/app/installs/offline-install/token";
+  await assert.rejects(run("source-preview", readRefs, env), /does not match/u);
+  assert.deepEqual(requests.splice(0), [mint]);
+  await assert.rejects(
+    run("source-preview", readRefs, {
+      ...pilot,
+      ROLLING_RELEASE_SOURCE_PILOT_INSTALLATION: "unapproved",
+    }),
+    /approved repository and installation/u,
+  );
+  await assert.rejects(
+    run("source-preview", readRefs, {
+      ...pilot,
+      ROLLING_RELEASE_SOURCE_PILOT_REPOSITORY: "other/widget",
+    }),
+    /approved repository and installation/u,
+  );
+  for (const command of ["propose", "promote", "publish", "source-propose", "source-retry"])
+    await assert.rejects(
+      run(command, readRefs, { ...pilot, ROLLING_RELEASE_PROVIDER: undefined }),
+      /Source writes disabled/u,
+    );
+  assert.deepEqual(requests, []);
+  for (const scope of [
+    { actions: [...pilotScopes, "pulls:merge"] },
+    { actions: [...pilotScopes.slice(0, -1), "contents:read"] },
+    { actions: [...pilotScopes.slice(0, -1), "unknown:read"] },
+    { actions: readScopes },
+    { repos: ["all"] },
+    { repos: [repository, "other/widget"] },
+    { expiresAt: Date.now() - 1 },
+    { expiresAt: Date.now() + 24 * 3_600_000 },
+  ]) {
+    const valid = grant;
+    grant = { ...valid, ...scope };
+    await assert.rejects(run("source-preview", readRefs, pilot), /does not match/u);
+    assert.deepEqual(requests.splice(0), [mint]);
+    grant = valid;
+  }
+  await run("source-preview", readRefs, pilot);
+  assert.deepEqual(requests, [
+    mint,
+    "GET https://source.tanstack.com/api/v1/repos/acme/widget/pulls/7",
+  ]);
+  assert.equal(output.mock.callCount(), 1);
+  const rendered = output.mock.calls[0]?.arguments[0];
+  assert.equal(typeof rendered, "string");
+  assert.match(rendered, /"writes":false/u);
+  assert.doesNotMatch(rendered, /offline-(?:app-secret|install-token)/u);
+  output.mock.restore();
+
   await mkdir(join(root, ".rolling-release"));
   for (const [path, bytes] of native.files) await writeFile(join(root, path), bytes);
   const landing = await commit();

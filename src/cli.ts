@@ -23,7 +23,11 @@ async function printVersion() {
   console.log(version);
 }
 
-export async function run(command: string | undefined) {
+export async function run(
+  command: string | undefined,
+  readSourceRefs = sourceRefs,
+  environment = process.env,
+) {
   if (command === "--version") return printVersion();
   if (command === "--help" || !command) {
     console.log(
@@ -31,17 +35,21 @@ export async function run(command: string | undefined) {
     );
     return;
   }
-  const root = resolve(process.env.ROLLING_RELEASE_ROOT || process.cwd());
-  if (command.startsWith("source-") || process.env.ROLLING_RELEASE_PROVIDER === "source") {
+  const root = resolve(environment.ROLLING_RELEASE_ROOT || process.cwd());
+  if (
+    command.startsWith("source-") ||
+    environment.ROLLING_RELEASE_PROVIDER === "source" ||
+    environment.ROLLING_RELEASE_SOURCE_MODE !== undefined
+  ) {
     if (!["source-preview", "preview", "source-check-landing"].includes(command))
       throw new Error(sourceBlocker);
-    const repository = repoName(process.env.ROLLING_RELEASE_SOURCE_REPOSITORY);
-    const producer = sha(process.env.ROLLING_RELEASE_PRODUCER_SHA);
-    const path = process.env.ROLLING_RELEASE_SOURCE_EVIDENCE;
+    const repository = repoName(environment.ROLLING_RELEASE_SOURCE_REPOSITORY);
+    const producer = sha(environment.ROLLING_RELEASE_PRODUCER_SHA);
+    const path = environment.ROLLING_RELEASE_SOURCE_EVIDENCE;
     const result =
       command !== "source-check-landing" && path
         ? await previewSource(root, repository, producer, JSON.parse(await readFile(path, "utf8")))
-        : await inspectSource(command, root, repository, producer);
+        : await inspectSource(command, root, repository, producer, readSourceRefs, environment);
     console.log(
       JSON.stringify(result, (key, value: unknown) =>
         key === "files" && value instanceof Map ? undefined : value,
@@ -62,21 +70,39 @@ export async function run(command: string | undefined) {
   await runReleaseCommand(command, root, remote);
 }
 
-async function inspectSource(command: string, root: string, repository: string, producer: string) {
+async function inspectSource(
+  command: string,
+  root: string,
+  repository: string,
+  producer: string,
+  readSourceRefs: typeof sourceRefs,
+  environment: NodeJS.ProcessEnv,
+) {
+  const mode = environment.ROLLING_RELEASE_SOURCE_MODE ?? "read-only";
+  if (mode !== "read-only" && mode !== "disposable-pilot")
+    throw new Error("Unknown Source installation mode");
   const remote = new SourceReader(
     repository,
-    process.env.ROLLING_RELEASE_SOURCE_INSTALLATION ?? "",
-    process.env.ROLLING_RELEASE_SOURCE_APP_SECRET ?? "",
+    environment.ROLLING_RELEASE_SOURCE_INSTALLATION ?? "",
+    environment.ROLLING_RELEASE_SOURCE_APP_SECRET ?? "",
+    mode === "disposable-pilot"
+      ? {
+          disposablePilot: {
+            repository: environment.ROLLING_RELEASE_SOURCE_PILOT_REPOSITORY ?? "",
+            installation: environment.ROLLING_RELEASE_SOURCE_PILOT_INSTALLATION ?? "",
+          },
+        }
+      : {},
   );
-  const numbers = sourcePullNumbers(process.env.ROLLING_RELEASE_SOURCE_PULLS ?? "");
-  const refs = await sourceRefs(root, remote);
+  const numbers = sourcePullNumbers(environment.ROLLING_RELEASE_SOURCE_PULLS ?? "");
+  const refs = await readSourceRefs(root, remote);
   if (command === "source-check-landing") {
     return verifySourceLanding(root, remote, refs, {
       producer,
       numbers,
-      proposal: sourceNumber(process.env.ROLLING_RELEASE_SOURCE_PROPOSAL),
-      landing: sha(process.env.ROLLING_RELEASE_SOURCE_LANDING),
-      bot: process.env.ROLLING_RELEASE_SOURCE_BOT ?? "",
+      proposal: sourceNumber(environment.ROLLING_RELEASE_SOURCE_PROPOSAL),
+      landing: sha(environment.ROLLING_RELEASE_SOURCE_LANDING),
+      bot: environment.ROLLING_RELEASE_SOURCE_BOT ?? "",
     });
   }
   const source = sha(refs.get("refs/heads/main"));
