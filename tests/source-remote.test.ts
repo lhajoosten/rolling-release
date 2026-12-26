@@ -95,6 +95,7 @@ void test("pilot proposal uses an absent-ref compare-and-set and reuses only its
   const title = "chore(release): prepare v0.1.0";
   const notes = "Reviewed notes";
   let created = false;
+  let draft = true;
   let uploads = 0;
   const reader = new SourceReader(repository, installationId, "fixture-secret", {
     disposablePilot: { repository, installation: installationId },
@@ -127,16 +128,29 @@ void test("pilot proposal uses an absent-ref compare-and-set and reuses only its
       }
       if (path.endsWith("/pulls") && init?.method === "POST") {
         assert.equal(created, false);
+        assert.equal(
+          init.body,
+          JSON.stringify({
+            base: "main",
+            head: branch,
+            title,
+            body: notes,
+            draft: true,
+          }),
+        );
         created = true;
         return Response.json({ number: 7 });
       }
-      if (path.endsWith("/pulls"))
+      if (path.endsWith("/pulls")) {
+        assert.equal(init?.method, "GET");
         return Response.json({ items: created ? [{ number: 7 }] : [], next: null });
+      }
       assert.ok(path.endsWith("/pulls/7"));
+      assert.equal(init?.method, "GET");
       return Response.json({
         number: 7,
         state: "open",
-        draft: false,
+        draft,
         author: "rolling-release[app]",
         headRepo: repository,
         base: "main",
@@ -153,8 +167,10 @@ void test("pilot proposal uses an absent-ref compare-and-set and reuses only its
       { source: parent, head, title, notes, pack: new ArrayBuffer(1) },
       async () => refs,
     );
-  assert.equal((await propose()).created, true);
-  assert.equal((await propose()).created, false);
+  assert.deepEqual(await propose(), { number: 7, branch, head, draft: true, created: true });
+  assert.deepEqual(await propose(), { number: 7, branch, head, draft: true, created: false });
+  draft = false;
+  assert.deepEqual(await propose(), { number: 7, branch, head, draft: false, created: false });
   refs.set(ref, landing);
   await assert.rejects(propose(), /conflicts/u);
   assert.equal(uploads, 1);

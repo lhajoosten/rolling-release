@@ -20,18 +20,30 @@ const pull = (head: string, title = "Old title", body = "Old body") => ({
 class Fixture extends Remote {
   reads: unknown[] = [];
   patched = false;
+  pullPatch: unknown;
+  listedPulls: unknown[] = [pull(previous)];
+  createPayload: unknown;
   head = previous;
   refReads: string[] = [];
   constructor() {
     super(repository, "synthetic", "release[bot]");
   }
-  override async request(path: string, method: "GET" | "POST" | "PATCH" = "GET"): Promise<unknown> {
+  override async request(
+    path: string,
+    method: "GET" | "POST" | "PATCH" = "GET",
+    body?: unknown,
+  ): Promise<unknown> {
     if (path === "git/ref/heads/main") return { object: { sha: source } };
     if (path === "git/ref/heads/" + branch) {
       const sha = this.head === next ? (this.refReads.shift() ?? next) : this.head;
       return { object: { sha } };
     }
-    if (path.startsWith("pulls?")) return [pull(previous)];
+    if (path.startsWith("pulls?")) return this.listedPulls;
+    if (path === "pulls" && method === "POST") {
+      this.createPayload = body;
+      this.listedPulls = [{ ...pull(previous, "New title", "New body"), draft: true }];
+      return this.listedPulls[0];
+    }
     if (path === "git/commits/" + source) return { tree: { sha: source } };
     if (path === "git/trees") return { sha: source };
     if (path === "git/commits") return { sha: next };
@@ -41,6 +53,7 @@ class Fixture extends Remote {
     }
     if (path === "pulls/7" && method === "PATCH") {
       this.patched = true;
+      this.pullPatch = body;
       return {};
     }
     if (path === "pulls/7") {
@@ -76,6 +89,42 @@ void test("refresh waits for the exact pull request to reflect the ref and text 
   await fixture.refresh();
   assert.equal(fixture.patched, true);
   assert.equal(fixture.reads.length, 0);
+});
+
+void test("new release proposals are posted as drafts", async () => {
+  const fixture = new Fixture();
+  fixture.listedPulls = [];
+  await fixture.createProposalPull(
+    { branch, source, title: "New title", body: "New body" },
+    previous,
+  );
+  assert.deepEqual(fixture.createPayload, {
+    head: branch,
+    base: "main",
+    title: "New title",
+    body: "New body",
+    draft: true,
+  });
+});
+
+void test("refresh writes text only for both draft and human-ready release proposals", async () => {
+  for (const draft of [true, false]) {
+    const fixture = new Fixture();
+    const current = (head: string, title?: string, body?: string) => ({
+      ...pull(head, title, body),
+      draft,
+    });
+    fixture.listedPulls = [current(previous)];
+    fixture.reads = [
+      current(next),
+      current(next),
+      current(next),
+      current(next, "New title", "New body"),
+    ];
+    await fixture.refresh();
+    assert.deepEqual(fixture.pullPatch, { title: "New title", body: "New body" });
+    assert.equal(fixture.createPayload, undefined);
+  }
 });
 
 void test("refresh rejects concurrent edits, unowned pulls and unrelated heads", async (t) => {

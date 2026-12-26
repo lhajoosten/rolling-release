@@ -319,7 +319,7 @@ export class Remote {
     const { branch, title, body } = input;
     await input.recheck?.();
     await this.assertFresh({ ...input, previous: next, number: null });
-    await this.request("pulls", "POST", { head: branch, base: "main", title, body });
+    await this.request("pulls", "POST", { head: branch, base: "main", title, body, draft: true });
     const saved = await this.openProposal(branch);
     if (!saved || saved.head !== next || saved.title !== title || saved.body !== body)
       throw new Error("Proposal write was not confirmed");

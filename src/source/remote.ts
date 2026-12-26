@@ -277,7 +277,7 @@ export class SourceReader {
       if (
         pr.number !== number ||
         pr.state !== "open" ||
-        pr.draft !== false ||
+        typeof pr.draft !== "boolean" ||
         pr.author !== "rolling-release[app]" ||
         pr.headRepo !== pilotRepository ||
         pr.base !== "main" ||
@@ -288,7 +288,7 @@ export class SourceReader {
         pr.body !== input.notes
       )
         throw new Error("Source proposal evidence conflicts with the expected plan");
-      return number;
+      return { number, draft: pr.draft };
     };
     const verifyRefs = async () => {
       const refs = await readRefs();
@@ -321,7 +321,7 @@ export class SourceReader {
         throw new Error("Source proposal branch creation was not confirmed");
     }
     const existing = await list();
-    if (existing) return { number: existing, branch, head: input.head, created: false };
+    if (existing) return { ...existing, branch, head: input.head, created: false };
     if (!(await verifyRefs())) throw new Error("Source proposal branch disappeared");
     const created = sourceObject(
       await call(
@@ -332,13 +332,15 @@ export class SourceReader {
           head: branch,
           title: input.title,
           body: input.notes,
+          draft: true,
         }),
       ),
     );
     const number = sourceNumber(created.number);
-    if ((await list()) !== number || !(await verifyRefs()))
+    const saved = await list();
+    if (saved?.number !== number || !saved.draft || !(await verifyRefs()))
       throw new Error("Source proposal creation was not confirmed");
-    return { number, branch, head: input.head, created: true };
+    return { number, branch, head: input.head, draft: true, created: true };
   }
 
   async pull(number: number) {
