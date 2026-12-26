@@ -361,7 +361,12 @@ function validProposalText(
   return pull.title === title(review.version) && pull.body === review.markdown;
 }
 
-export async function verifyLandingTree(root: string, landing: string, head: string, source: string) {
+export async function verifyLandingTree(
+  root: string,
+  landing: string,
+  head: string,
+  source: string,
+) {
   const parents = (await git(root, "show", "-s", "--format=%P", landing)).trim().split(" ");
   return (
     parents[0] === source &&

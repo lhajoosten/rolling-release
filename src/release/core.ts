@@ -7,6 +7,7 @@ export interface Change {
 }
 
 interface Input {
+  readonly provider?: "source";
   readonly targetMajor?: number | undefined;
   readonly repository: string;
   readonly previousVersion: string | null;
@@ -133,8 +134,9 @@ export function renderRelease(input: Input & { readonly version: string }): stri
     ["documentation", "📚 Documentation"],
     ["maintenance", "🔧 Internal maintenance"],
   ];
-  const ref = (number: number) =>
-    `[#${number}](https://github.com/${input.repository}/pull/${number})`;
+  const host =
+    input.provider === "source" ? "https://source.tanstack.com/@" : "https://github.com/";
+  const ref = (number: number) => `[#${number}](${host}${input.repository}/pull/${number})`;
   const content: string[] = [`## v${input.version}`];
   for (const [section, heading] of sections) {
     if (section === "maintenance") {
@@ -147,10 +149,10 @@ export function renderRelease(input: Input & { readonly version: string }): stri
     const entries = changes.filter((change) => change.section === section);
     if (!entries.length) continue;
     content.push(
-      `### ${heading}\n\n${entries.map(({ change, description, breaking }) => `- ${breaking ? "**Breaking:** " : ""}${literal(description)} (${ref(change.number)})${change.author ? ` by [@${literal(change.author)}](https://github.com/${encodeURIComponent(change.author)})` : ""}`).join("\n")}`,
+      `### ${heading}\n\n${entries.map(({ change, description, breaking }) => `- ${breaking ? "**Breaking:** " : ""}${literal(description)} (${ref(change.number)})${change.author ? ` by [@${literal(change.author)}](${host}${encodeURIComponent(change.author)})` : ""}`).join("\n")}`,
     );
   }
-  if (input.previousVersion !== null)
+  if (input.previousVersion !== null && input.provider !== "source")
     content.push(
       `[Full changelog v${input.previousVersion}...v${input.version}](https://github.com/${input.repository}/compare/v${input.previousVersion}...v${input.version})`,
     );

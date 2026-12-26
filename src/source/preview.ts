@@ -50,7 +50,11 @@ export async function sourceChanges(
   source: string,
   rows: unknown,
 ): Promise<Change[]> {
-  const range = await inspectPendingRelease(root, { kind: "bootstrap", commitSha: baseline }, source);
+  const range = await inspectPendingRelease(
+    root,
+    { kind: "bootstrap", commitSha: baseline },
+    source,
+  );
   if (!Array.isArray(rows) || rows.length > 1000 || range.commitShas.length > 1000)
     throw new Error("Invalid or oversized Source association set");
   const byLanding = new Map<string, ReturnType<typeof landingEvidence>>();
@@ -87,7 +91,12 @@ export async function sourceChanges(
   return changes.toSorted((a, b) => a.number - b.number);
 }
 
-export async function previewSource(root: string, repository: string, producer: string, raw: unknown) {
+export async function previewSource(
+  root: string,
+  repository: string,
+  producer: string,
+  raw: unknown,
+) {
   const evidence = record(raw);
   const source = sha(evidence.source);
   if (
@@ -102,7 +111,28 @@ export async function previewSource(root: string, repository: string, producer: 
   if (baseline !== evidence.baseline || previousVersion !== evidence.previousVersion)
     throw new Error("Source stable boundary differs from local Git history");
   const changes = await sourceChanges(root, repository, baseline, source, evidence.pulls);
-  const input = { repository, previousVersion, changes, targetMajor: config.targetMajor };
+  return planSource(root, repository, producer, source, baseline, previousVersion, changes, config);
+}
+
+export async function planSource(
+  root: string,
+  repository: string,
+  producer: string,
+  source: string,
+  baseline: string,
+  previousVersion: string | null,
+  changes: Change[],
+  config: Awaited<ReturnType<typeof readReleaseConfig>>,
+  provider?: "source",
+) {
+  const input = {
+    repository,
+    previousVersion,
+    changes,
+    targetMajor: config.targetMajor,
+    ...(provider ? { provider } : {}),
+  };
+
   const plan = planRelease(input);
   const status = { writes: false, blocker: sourceBlocker, source, baseline, changes };
   if (plan.kind === "pending") return { ...status, kind: plan.kind };

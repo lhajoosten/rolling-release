@@ -1,0 +1,147 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { readReleaseConfig } from "../controller/config.ts";
+import { boundary, verifyGeneratedTree, verifyLandingTree } from "../controller/cycle.ts";
+import { ancestor, git } from "../controller/local.ts";
+import { sha } from "../controller/remote.ts";
+import { gitEnvironment } from "../git.ts";
+import { planSource, sourceBlocker, sourceChanges } from "./preview.ts";
+import { type SourceReader, sourceNumber } from "./remote.ts";
+
+type Reader = Pick<SourceReader, "repository" | "pull" | "release">;
+const stable = /^refs\/tags\/v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/u;
+
+function readRefs(raw: string) {
+  const refs = new Map<string, string>();
+  for (const line of raw.split("\n").filter(Boolean)) {
+    const [oid, ref] = line.split("\t");
+    if (!ref || refs.has(ref)) throw new Error("Invalid or ambiguous Source Git refs");
+    refs.set(ref, sha(oid));
+  }
+  return refs;
+}
+
+/** Check that local Git's boundary inputs match the canonical Source remote. */
+export async function sourceRefs(root: string, remote: Reader) {
+  const url = "https://source.tanstack.com/@" + remote.repository + ".git";
+  if ((await git(root, "remote", "get-url", "origin")).trim() !== url)
+    throw new Error("Source requires the canonical repository as Git origin");
+  const env = gitEnvironment();
+  delete env.ROLLING_RELEASE_SOURCE_APP_SECRET;
+  const { stdout } = await promisify(execFile)(
+    "git",
+    ["-C", root, "ls-remote", "--heads", "--tags", url],
+    { encoding: "utf8", env, timeout: 30_000, maxBuffer: 8 * 1024 * 1024 },
+  ).catch(() => {
+    throw new Error("Cannot read canonical Source Git refs");
+  });
+  const refs = readRefs(stdout);
+  const local = readRefs(
+    await git(root, "for-each-ref", "--format=%(objectname)%9%(refname)", "refs/tags"),
+  );
+  const names = new Set([...local.keys(), ...refs.keys()]);
+  for (const name of names)
+    if (stable.test(name) && local.get(name) !== refs.get(name))
+      throw new Error("Local and Source stable tags differ at " + name);
+  return refs;
+}
+
+export function sourcePullNumbers(input: string): number[] {
+  const numbers = input ? input.split(",").map(sourceNumber) : [];
+  if (numbers.length > 1000 || new Set(numbers).size !== numbers.length)
+    throw new Error("Duplicated or oversized Source pull request list");
+  return numbers;
+}
+
+export async function planFromSource(
+  root: string,
+  remote: Reader,
+  producer: string,
+  source: string,
+  numbers: readonly number[],
+) {
+  const config = await readReleaseConfig(root, source);
+  const { baseline, previousVersion } = await boundary(root, source, config.startSha);
+  const ids = sourcePullNumbers(numbers.join(","));
+  const pulls = [];
+  for (const number of ids) {
+    const pull = await remote.pull(number);
+    pulls.push({ ...pull, repository: remote.repository, state: "merged", base: "main" });
+  }
+  const changes = await sourceChanges(root, remote.repository, baseline, source, pulls);
+  return planSource(
+    root,
+    remote.repository,
+    producer,
+    source,
+    baseline,
+    previousVersion,
+    changes,
+    config,
+    "source",
+  );
+}
+
+export async function verifySourceLanding(
+  root: string,
+  remote: Reader,
+  refs: ReadonlyMap<string, string>,
+  input: {
+    producer: string;
+    proposal: number;
+    landing: string;
+    bot: string;
+    numbers: readonly number[];
+  },
+) {
+  const pull = await remote.pull(input.proposal);
+  const main = sha(refs.get("refs/heads/main"));
+  if (
+    !/^[\w-]+\[app\]$/u.test(input.bot) ||
+    pull.author !== input.bot ||
+    pull.headRef !== "release/next" ||
+    pull.headRepository !== remote.repository ||
+    pull.landing !== sha(input.landing) ||
+    !(await ancestor(root, pull.landing, main)) ||
+    !(await verifyLandingTree(root, pull.landing, pull.head, pull.parent))
+  )
+    throw new Error("Source proposal identity or exact landing does not match");
+  const plan = await planFromSource(root, remote, input.producer, pull.parent, input.numbers);
+  if (
+    plan.kind !== "release" ||
+    pull.title !== "chore(release): prepare v" + plan.review.version ||
+    pull.body !== plan.review.markdown
+  )
+    throw new Error("Source proposal text differs from the deterministic release plan");
+  await verifyGeneratedTree(root, pull.parent, pull.head, plan.files);
+
+  const tag = "v" + plan.review.version;
+  const ref = "refs/tags/" + tag;
+  const target = refs.get(ref + "^{}") ?? refs.get(ref);
+  if (target !== undefined && target !== pull.landing)
+    throw new Error("Source stable tag conflicts with the exact landing");
+  const release = await remote.release(tag);
+  if (
+    release &&
+    (!target ||
+      release.target !== pull.landing ||
+      release.name !== tag ||
+      release.prerelease ||
+      release.body !== plan.review.markdown ||
+      release.fileCount !== 0)
+  )
+    throw new Error("Source release conflicts with the reviewed landing or output");
+  return {
+    kind: "landing-inspection",
+    writes: false,
+    blocker: sourceBlocker,
+    proposal: input.proposal,
+    mergedBy: pull.mergedBy,
+    approvalVerified: false,
+    landing: pull.landing,
+    tag: target ? "matching" : "missing",
+    release: release ? (release.draft ? "matching-draft" : "matching-published") : "not-visible",
+    image: plan.review.publishImage === false ? "disabled" : "unverified",
+    review: plan.review,
+  };
+}

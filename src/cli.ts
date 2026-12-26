@@ -4,8 +4,16 @@ import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { runBackfill } from "./controller/backfill.ts";
 import { previewSource, sourceBlocker } from "./source/preview.ts";
+import {
+  planFromSource,
+  sourcePullNumbers,
+  sourceRefs,
+  verifySourceLanding,
+} from "./source/lifecycle.ts";
+import { SourceReader, sourceNumber } from "./source/remote.ts";
+import { git } from "./controller/local.ts";
 import { propose, finalize, checkProposal } from "./controller/cycle.ts";
-import { Remote, repoName, object } from "./controller/remote.ts";
+import { Remote, repoName, object, sha } from "./controller/remote.ts";
 
 async function printVersion() {
   const path = findPackageJSON(".", import.meta.url);
@@ -18,21 +26,27 @@ async function printVersion() {
 export async function run(command: string | undefined) {
   if (command === "--version") return printVersion();
   if (command === "--help" || !command) {
-    console.log("release-log preview | propose | promote | publish | backfill | source-preview");
+    console.log(
+      "release-log preview | propose | promote | publish | backfill | source-preview | source-check-landing",
+    );
     return;
   }
   const root = resolve(process.env.ROLLING_RELEASE_ROOT || process.cwd());
   if (command.startsWith("source-") || process.env.ROLLING_RELEASE_PROVIDER === "source") {
-    if (command !== "source-preview" && command !== "preview") throw new Error(sourceBlocker);
+    if (!["source-preview", "preview", "source-check-landing"].includes(command))
+      throw new Error(sourceBlocker);
+    const repository = repoName(process.env.ROLLING_RELEASE_SOURCE_REPOSITORY);
+    const producer = sha(process.env.ROLLING_RELEASE_PRODUCER_SHA);
     const path = process.env.ROLLING_RELEASE_SOURCE_EVIDENCE;
-    if (!path) throw new Error("ROLLING_RELEASE_SOURCE_EVIDENCE is required");
-    const result = await previewSource(
-      root,
-      repoName(process.env.ROLLING_RELEASE_SOURCE_REPOSITORY),
-      process.env.ROLLING_RELEASE_PRODUCER_SHA ?? "",
-      JSON.parse(await readFile(path, "utf8")),
+    const result =
+      command !== "source-check-landing" && path
+        ? await previewSource(root, repository, producer, JSON.parse(await readFile(path, "utf8")))
+        : await inspectSource(command, root, repository, producer);
+    console.log(
+      JSON.stringify(result, (key, value: unknown) =>
+        key === "files" && value instanceof Map ? undefined : value,
+      ),
     );
-    console.log(JSON.stringify(result, (key, value: unknown) => (key === "files" && value instanceof Map ? undefined : value)));
     return;
   }
   const repository = repoName(process.env.GITHUB_REPOSITORY);
@@ -46,6 +60,29 @@ export async function run(command: string | undefined) {
     process.env.ROLLING_RELEASE_BOT ?? "",
   );
   await runReleaseCommand(command, root, remote);
+}
+
+async function inspectSource(command: string, root: string, repository: string, producer: string) {
+  const remote = new SourceReader(
+    repository,
+    process.env.ROLLING_RELEASE_SOURCE_INSTALLATION ?? "",
+    process.env.ROLLING_RELEASE_SOURCE_APP_SECRET ?? "",
+  );
+  const numbers = sourcePullNumbers(process.env.ROLLING_RELEASE_SOURCE_PULLS ?? "");
+  const refs = await sourceRefs(root, remote);
+  if (command === "source-check-landing") {
+    return verifySourceLanding(root, remote, refs, {
+      producer,
+      numbers,
+      proposal: sourceNumber(process.env.ROLLING_RELEASE_SOURCE_PROPOSAL),
+      landing: sha(process.env.ROLLING_RELEASE_SOURCE_LANDING),
+      bot: process.env.ROLLING_RELEASE_SOURCE_BOT ?? "",
+    });
+  }
+  const source = sha(refs.get("refs/heads/main"));
+  if ((await git(root, "rev-parse", "HEAD")).trim() !== source)
+    throw new Error("Source main differs from the preview checkout");
+  return planFromSource(root, remote, producer, source, numbers);
 }
 
 async function runReleaseCommand(command: string, root: string, remote: Remote) {

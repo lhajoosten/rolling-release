@@ -11,6 +11,32 @@ import { Remote, object, sha } from "../src/controller/remote.ts";
 const exec = promisify(execFile);
 const digest = (text: string) => createHash("sha256").update(text).digest("hex");
 
+// Imported PR heads can be unreachable from main and tags. Stage the captured
+// Source commit object in a temporary clone so the test never fetches GitHub.
+async function historicalCheckout(root: string, number: number, head: string) {
+  const checkout = await mkdtemp(join(tmpdir(), "legacy-captured-"));
+  try {
+    await exec("git", ["clone", "-q", "--shared", "--no-checkout", root, checkout]);
+    const fixture = join(root, "tests", "fixtures", `legacy-release-${number}.commit.base64`);
+    const capturedHead = join(checkout, ".git", "captured-head");
+    await writeFile(capturedHead, Buffer.from(await readFile(fixture, "utf8"), "base64"));
+    const { stdout } = await exec("git", [
+      "-C",
+      checkout,
+      "hash-object",
+      "-t",
+      "commit",
+      "-w",
+      capturedHead,
+    ]);
+    assert.equal(stdout.trim(), head, "captured PR head object ID");
+    return checkout;
+  } catch (error) {
+    await rm(checkout, { recursive: true, force: true });
+    throw error;
+  }
+}
+
 void test("historical release requires its exact tag, trusted owner and reviewed generated files", async () => {
   const root = await mkdtemp(join(tmpdir(), "legacy-release-"));
   const git = async (...args: string[]) =>
@@ -104,7 +130,9 @@ for (const [version, number] of [
       ref: { value: async () => landing },
       request: { value: async () => ({ sha: head, commit: { verification: { verified: true } } }) },
     });
-    assert.equal(await verifyHistoricalRelease(root, remote, pull), landing);
+    const checkout = await historicalCheckout(root, number, head);
+    context.after(() => rm(checkout, { recursive: true, force: true }));
+    assert.equal(await verifyHistoricalRelease(checkout, remote, pull), landing);
   });
 }
 
@@ -121,6 +149,8 @@ void test("the unpublished cutover verifies reviewed evidence independently of l
     await readFile(join(root, "tests/fixtures/legacy-release-183.json"), "utf8"),
   );
   const head = sha(object(pull.head).sha);
+  const checkout = await historicalCheckout(root, 183, head);
+  context.after(() => rm(checkout, { recursive: true, force: true }));
   const remote = new Remote("lhajoosten/rolling-release", "synthetic", "rolling-release-log[bot]");
   Object.defineProperties(remote, {
     tag: {
@@ -131,21 +161,23 @@ void test("the unpublished cutover verifies reviewed evidence independently of l
     ref: { value: async () => landing },
     request: { value: async () => ({ sha: head, commit: { verification: { verified: true } } }) },
   });
-  assert.equal(await verifyHistoricalRelease(root, remote, pull), landing);
+  assert.equal(await verifyHistoricalRelease(checkout, remote, pull), landing);
 
   await assert.rejects(
-    verifyHistoricalRelease(root, remote, { ...pull, title: "chore(release): prepare v0.9.1" }),
+    verifyHistoricalRelease(checkout, remote, { ...pull, title: "chore(release): prepare v0.9.1" }),
     /cutover proposal identity/u,
   );
   await assert.rejects(
-    verifyHistoricalRelease(root, remote, {
+    verifyHistoricalRelease(checkout, remote, {
       ...pull,
       head: { ...object(pull.head), sha: landing },
     }),
     /cutover proposal identity/u,
   );
-  await assert.rejects(verifyHistoricalRelease(root, remote, { ...pull, number: 184 }));
-  await assert.rejects(verifyHistoricalRelease(root, remote, { ...pull, merge_commit_sha: head }));
+  await assert.rejects(verifyHistoricalRelease(checkout, remote, { ...pull, number: 184 }));
+  await assert.rejects(
+    verifyHistoricalRelease(checkout, remote, { ...pull, merge_commit_sha: head }),
+  );
   const body = String(pull.body);
   const encoded = /<!-- release-log:proposal:v1 ([A-Za-z0-9_-]+) -->/u.exec(body)?.[1];
   assert.ok(encoded);
@@ -153,11 +185,11 @@ void test("the unpublished cutover verifies reviewed evidence independently of l
   marker.snapshotId = "tampered";
   const tampered = Buffer.from(JSON.stringify(marker)).toString("base64url");
   await assert.rejects(
-    verifyHistoricalRelease(root, remote, { ...pull, body: body.replace(encoded, tampered) }),
+    verifyHistoricalRelease(checkout, remote, { ...pull, body: body.replace(encoded, tampered) }),
     /snapshot disagrees/u,
   );
   await assert.rejects(
-    verifyHistoricalRelease(root, remote, { ...pull, user: { ...object(pull.user), id: 1 } }),
+    verifyHistoricalRelease(checkout, remote, { ...pull, user: { ...object(pull.user), id: 1 } }),
     /identity is inconsistent/u,
   );
   const other = new Remote("acme/widget", "synthetic", "rolling-release-log[bot]");
@@ -170,5 +202,5 @@ void test("the unpublished cutover verifies reviewed evidence independently of l
     },
   };
   Object.defineProperty(other, "tag", { value: async () => null });
-  await assert.rejects(verifyHistoricalRelease(root, other, otherPull));
+  await assert.rejects(verifyHistoricalRelease(checkout, other, otherPull));
 });

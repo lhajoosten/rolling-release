@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -7,6 +7,8 @@ import { run } from "../src/cli.ts";
 import { git } from "../src/controller/local.ts";
 import { serializeReview } from "../src/controller/review.ts";
 import { previewSource, sourceChanges } from "../src/source/preview.ts";
+import { planFromSource, verifySourceLanding } from "../src/source/lifecycle.ts";
+import { mergedPull, type SourceReader } from "../src/source/remote.ts";
 
 void test("Source write commands always stop before GitHub or credential access", async () => {
   for (const command of ["source-propose", "source-promote", "source-publish", "source-retry"])
@@ -63,7 +65,8 @@ void test("Source preview binds a complete linear range and reproduces reviewed 
     source,
     pulls: [pull],
   };
-  const preview = (rows: unknown) => previewSource(root, repository, baseline, { ...snapshot, pulls: rows });
+  const preview = (rows: unknown) =>
+    previewSource(root, repository, baseline, { ...snapshot, pulls: rows });
   const result = await preview([pull]);
   assert.equal(result.writes, false);
   assert.equal(result.kind, "release");
@@ -71,9 +74,15 @@ void test("Source preview binds a complete linear range and reproduces reviewed 
   assert.equal(result.review.version, "1.3.0");
   assert.match(result.review.markdown, /enable export/u);
   assert.equal(result.files.get(".rolling-release/review.json"), serializeReview(result.review));
-  assert.equal(result.files.get("CHANGELOG.md"), previous.replace("## v1.2.3", result.review.markdown + "\n## v1.2.3"));
+  assert.equal(
+    result.files.get("CHANGELOG.md"),
+    previous.replace("## v1.2.3", result.review.markdown + "\n## v1.2.3"),
+  );
   assert.match(String(result.files.get("package.json")), /1\.3\.0/u);
-  assert.equal((await preview([{ ...pull, title: "docs(widget): explain export" }])).kind, "pending");
+  assert.equal(
+    (await preview([{ ...pull, title: "docs(widget): explain export" }])).kind,
+    "pending",
+  );
   await assert.rejects(preview([]), /Missing Source PR/u);
   await assert.rejects(preview([pull, { ...pull, number: 8 }]), /Ambiguous/u);
   await assert.rejects(preview([{ ...pull, repository: "other/widget" }]), /unsupported/u);
@@ -82,4 +91,81 @@ void test("Source preview binds a complete linear range and reproduces reviewed 
   await assert.rejects(preview([{ ...pull, headRef: "release/next" }]), /unsupported/u);
   await assert.rejects(sourceChanges(root, repository, source, source, [pull]), /exactly/u);
   assert.equal(await git(root, "status", "--porcelain"), "");
+
+  const feature = mergedPull(
+    {
+      ...pull,
+      head: pull.headRef,
+      baseSha: baseline,
+      headSha: source,
+      mergeCommitSha: source,
+      mergedBy: "maintainer",
+      mergedAt: 123,
+      headRepo: repository,
+    },
+    7,
+  );
+  let proposal = feature;
+  let release: Awaited<ReturnType<SourceReader["release"]>> = null;
+  const remote = {
+    repository,
+    pull: async (number: number) => (number === 7 ? feature : proposal),
+    release: async () => release,
+  };
+  const native = await planFromSource(root, remote, baseline, source, [7]);
+  if (native.kind !== "release") throw new Error("Expected a native release preview");
+  assert.equal(native.review.version, result.review.version);
+  assert.deepEqual(native.changes, result.changes);
+  assert.equal(native.files.get("package.json"), result.files.get("package.json"));
+  assert.match(native.review.markdown, /https:\/\/source\.tanstack\.com\/@acme\/widget\/pull\/7/u);
+  assert.equal(native.review.provider, "source");
+  await mkdir(join(root, ".rolling-release"));
+  for (const [path, bytes] of native.files) await writeFile(join(root, path), bytes);
+  const landing = await commit();
+  proposal = {
+    ...feature,
+    number: 8,
+    headRef: "release/next",
+    author: "release[app]",
+    title: "chore(release): prepare v1.3.0",
+    body: native.review.markdown,
+    head: landing,
+    landing,
+    parent: source,
+  };
+  await writeFile(join(root, "later.txt"), "main advanced\n");
+  const main = await commit();
+  const refs = new Map([["refs/heads/main", main]]);
+  const input = { producer: baseline, proposal: 8, landing, bot: "release[app]", numbers: [7] };
+  const check = () => verifySourceLanding(root, remote, refs, input);
+  const inspection = await check();
+  assert.equal(inspection.landing, landing);
+  assert.equal(inspection.approvalVerified, false);
+  assert.equal(inspection.tag, "missing");
+  assert.equal(inspection.release, "not-visible");
+  refs.set("refs/tags/v1.3.0", main);
+  await assert.rejects(check(), /tag conflicts/u);
+  refs.set("refs/tags/v1.3.0", landing);
+  assert.equal((await check()).tag, "matching");
+  release = {
+    tag: "v1.3.0",
+    target: landing,
+    name: "v1.3.0",
+    body: proposal.body,
+    draft: true,
+    prerelease: false,
+    fileCount: 0,
+  };
+  assert.equal((await check()).release, "matching-draft");
+  release.body = "altered release notes";
+  await assert.rejects(check(), /release conflicts/u);
+  await assert.rejects(
+    verifySourceLanding(root, remote, refs, { ...input, landing: main }),
+    /exact landing/u,
+  );
+  proposal = { ...proposal, head: main, landing: main };
+  await assert.rejects(
+    verifySourceLanding(root, remote, refs, { ...input, landing: main }),
+    /exact landing/u,
+  );
 });
