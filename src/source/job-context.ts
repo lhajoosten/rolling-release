@@ -2,14 +2,24 @@ export const sourcePilotRepo = "lhajoosten/source-app-pilot";
 export const sourcePilotId = "11719152-f6ba-441b-b92a-0b72d1a4cce5";
 
 function protectedForgeBase(env: NodeJS.ProcessEnv) {
+  // The protected workflow copies this value from Source's ctx.env. The runner
+  // independently enforces the placeholder's allowed destination.
   const base = env.ROLLING_RELEASE_SOURCE_CONTEXT_FORGE;
-  if (!base || base !== env.TSS_FORGE_URL) return null;
-  // The protected workflow copies this value from Source's own ctx.env, never from
-  // an input, variable, repository file or Git remote. The runner enforces the
-  // credential's destination independently.
-  if (!/^https:\/\/[a-z0-9.-]+(?::[0-9]+)?\/api\/v1\/?$/iu.test(base)) return null;
+  if (!base) return { error: "Source workflow forge base absent from context" };
+  if (!env.TSS_FORGE_URL) return { error: "Source workflow forge base absent from runner" };
+  if (base !== env.TSS_FORGE_URL)
+    return { error: "Source workflow forge base differs from runner" };
+  if (!/^https?:\/\/[a-z0-9.-]+(?::[0-9]+)?\/api\/v1\/?$/iu.test(base))
+    return { error: "Source workflow forge base has an unexpected scheme or path" };
   const url = URL.parse(base);
-  return url ? base.replace(/\/$/u, "") : null;
+  if (
+    !url ||
+    (url.protocol === "http:" && url.hostname.replace(/\.$/u, "") === "source.tanstack.com")
+  )
+    return { error: "Source workflow forge base is not an approved runtime URL" };
+  // Source's protected runner can supply an internal HTTP route. Do not replace
+  // its scheme, promote it to a public host, or follow an HTTP redirect.
+  return { url };
 }
 
 type SourceJobRoute =
@@ -25,8 +35,9 @@ type PublishedRelease = { tag: string; name: string; body: string; draft: false 
 
 /** Diagnostics are constant labels only. CI credentials and environment values never appear. */
 export function sourceJobFailures(env: NodeJS.ProcessEnv, checkout: string | null): string[] {
+  const forge = protectedForgeBase(env);
   const checks: [boolean, string][] = [
-    [protectedForgeBase(env) !== null, "Source workflow forge base"],
+    [Boolean(forge.url), forge.error ?? "Source workflow forge base"],
     [env.TSS_REPO === sourcePilotRepo, "exact pilot repository"],
     [Boolean(env.TSS_TOKEN), "Source run credential present"],
     [
@@ -56,9 +67,11 @@ export function requireSourceJob(
   const failures = sourceJobFailures(env, checkout);
   if (failures.length)
     throw new Error("Source protected job preflight failed: " + failures.join(", "));
-  const base = protectedForgeBase(env);
+  const { url } = protectedForgeBase(env);
   const token = env.TSS_TOKEN;
-  if (!base || !token) throw new Error("Missing protected Source runtime transport");
+  if (!url || !token) throw new Error("Missing protected Source runtime transport");
+
+  const base = url.href.replace(/\/$/u, "");
 
   async function request(path: SourceJobRoute | "/releases", release?: PublishedRelease) {
     if ((path === "/releases") !== Boolean(release))
@@ -93,7 +106,8 @@ export function requireSourceJob(
   }
 
   return {
-    origin: new URL(base).origin,
+    origin: url.origin,
+    scheme: url.protocol === "https:" ? "https" : "http",
     read: (path: SourceJobRoute) => request(path),
     publish: (release: PublishedRelease) => request("/releases", release),
   };

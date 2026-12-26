@@ -231,7 +231,7 @@ export async function publishSourceFromProtectedJob(
       throw new Error("Source pilot preflight found conflicting release outputs");
     return {
       kind: "preflight",
-      forge: job.origin + "/api/v1",
+      forgeScheme: job.scheme,
       landing: review.landing,
       version: review.review.version,
       tag: review.tag,

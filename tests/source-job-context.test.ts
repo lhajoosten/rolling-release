@@ -4,8 +4,8 @@ import { requireSourceJob, verifySourceJobRepository } from "../src/source/job-c
 
 const head = "a".repeat(40);
 const good = {
-  TSS_FORGE_URL: "https://fixture-runner-proxy.invalid/api/v1",
-  ROLLING_RELEASE_SOURCE_CONTEXT_FORGE: "https://fixture-runner-proxy.invalid/api/v1",
+  TSS_FORGE_URL: "http://fixture-runner-proxy.invalid/api/v1",
+  ROLLING_RELEASE_SOURCE_CONTEXT_FORGE: "http://fixture-runner-proxy.invalid/api/v1",
   TSS_REPO: "lhajoosten/source-app-pilot",
   TSS_TOKEN: "fixture-job-credential",
   TANSTACK_SOURCE_JOB_ID: "job-1",
@@ -21,8 +21,12 @@ void test("Source preflight identifies each rejected predicate without printing 
   requireSourceJob(good, head);
   assert.throws(() => requireSourceJob(good, "b".repeat(40)), /checkout equals Source event SHA/u);
   for (const [key, value, message] of [
-    ["TSS_FORGE_URL", "https://wrong.invalid/api/v1", "Source workflow forge base"],
-    ["ROLLING_RELEASE_SOURCE_CONTEXT_FORGE", "", "Source workflow forge base"],
+    [
+      "TSS_FORGE_URL",
+      "https://wrong.invalid/api/v1",
+      "Source workflow forge base differs from runner",
+    ],
+    ["ROLLING_RELEASE_SOURCE_CONTEXT_FORGE", "", "Source workflow forge base absent from context"],
     ["TSS_REPO", "wrong/repo", "exact pilot repository"],
     ["TSS_TOKEN", "", "Source run credential present"],
     ["TSS_TOKEN", "tsi_test_secret", "run credential is not a personal or app token"],
@@ -95,7 +99,7 @@ const noFetch: typeof fetch = () => assert.fail("must not send the credential");
 
 void test("an override or malformed runtime forge base cannot dispatch a request", () => {
   for (const base of [
-    "http://forge.invalid/api/v1",
+    "http://source.tanstack.com/api/v1",
     "https://forge.invalid@wrong.invalid/api/v1",
     "https://forge.invalid/api/v1?destination=wrong",
     "https://forge.invalid/api/v1/../../other",

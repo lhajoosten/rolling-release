@@ -24,7 +24,7 @@ export default defineWorkflow("rolling-release-pilot", {
     "ROLLING_RELEASE_RETRY_LANDING",
   ],
   steps: [
-    setup.node({ version: "26.13.1" }),
+    setup.node({ version: "26.15.1" }),
     {
       name: "Promote and publish the exact reviewed landing",
       do: async (ctx) => {
@@ -37,7 +37,8 @@ export default defineWorkflow("rolling-release-pilot", {
           throw new Error("The publisher requires a protected push of the approved pilot's main");
         const forgeBase = ctx.env.TSS_FORGE_URL;
         if (!forgeBase) throw new Error("Source did not supply its protected workflow forge base");
-        await ctx.sh`npm exec --yes --package=pnpm@12.14.0 -- pnpm --dir rolling-release-tool install --prod --frozen-lockfile --ignore-scripts`;
+        await ctx.sh`test "$(pnpm --version)" = 12.31.0`;
+        await ctx.sh`pnpm --dir rolling-release-tool install --prod --frozen-lockfile --ignore-scripts`;
         if (ctx.vars.ROLLING_RELEASE_PILOT_PUBLISH_ENABLED !== "true") {
           await ctx.sh`env ROLLING_RELEASE_SOURCE_PROTECTED_JOB=true ROLLING_RELEASE_SOURCE_CONTEXT_TRUST=${ctx.trust} ROLLING_RELEASE_SOURCE_CONTEXT_REF=${ctx.ref} ROLLING_RELEASE_SOURCE_CONTEXT_HEAD=${ctx.head} ROLLING_RELEASE_SOURCE_CONTEXT_FORGE=${forgeBase} node rolling-release-tool/src/cli.ts source-protected-preflight`;
           ctx.summary("Protected pilot checks passed. Release writes are disabled.");
