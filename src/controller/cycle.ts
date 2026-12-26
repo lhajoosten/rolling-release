@@ -72,7 +72,7 @@ async function checkedOut<T>(
   }
 }
 
-async function generated(
+export async function generated(
   { root, source, previousVersion }: Pick<ProposalContext, "root" | "source" | "previousVersion">,
   { version, markdown }: ReleasePlan,
   directories: VersionDirectories | undefined,
@@ -104,7 +104,7 @@ function captured(value: unknown): Change[] {
     };
   });
 }
-async function boundary(root: string, source: string, reviewedStart?: string) {
+export async function boundary(root: string, source: string, reviewedStart?: string) {
   const prior = (await stableHistory(root, source)).at(-1);
   const baseline = prior?.commit ?? sha(reviewedStart);
   if (!(await ancestor(root, baseline, source)))
@@ -278,7 +278,7 @@ async function replayReviewedHead(evidence: ReviewedHead) {
   return review;
 }
 
-async function verifyGeneratedTree(
+export async function verifyGeneratedTree(
   root: string,
   source: string,
   head: string,
@@ -361,7 +361,7 @@ function validProposalText(
   return pull.title === title(review.version) && pull.body === review.markdown;
 }
 
-async function verifyLandingTree(root: string, landing: string, head: string, source: string) {
+export async function verifyLandingTree(root: string, landing: string, head: string, source: string) {
   const parents = (await git(root, "show", "-s", "--format=%P", landing)).trim().split(" ");
   return (
     parents[0] === source &&

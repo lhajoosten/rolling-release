@@ -3,6 +3,7 @@ import { findPackageJSON } from "node:module";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { runBackfill } from "./controller/backfill.ts";
+import { previewSource, sourceBlocker } from "./source/preview.ts";
 import { propose, finalize, checkProposal } from "./controller/cycle.ts";
 import { Remote, repoName, object } from "./controller/remote.ts";
 
@@ -17,11 +18,24 @@ async function printVersion() {
 export async function run(command: string | undefined) {
   if (command === "--version") return printVersion();
   if (command === "--help" || !command) {
-    console.log("release-log preview | propose | promote | publish | backfill");
+    console.log("release-log preview | propose | promote | publish | backfill | source-preview");
+    return;
+  }
+  const root = resolve(process.env.ROLLING_RELEASE_ROOT || process.cwd());
+  if (command.startsWith("source-") || process.env.ROLLING_RELEASE_PROVIDER === "source") {
+    if (command !== "source-preview" && command !== "preview") throw new Error(sourceBlocker);
+    const path = process.env.ROLLING_RELEASE_SOURCE_EVIDENCE;
+    if (!path) throw new Error("ROLLING_RELEASE_SOURCE_EVIDENCE is required");
+    const result = await previewSource(
+      root,
+      repoName(process.env.ROLLING_RELEASE_SOURCE_REPOSITORY),
+      process.env.ROLLING_RELEASE_PRODUCER_SHA ?? "",
+      JSON.parse(await readFile(path, "utf8")),
+    );
+    console.log(JSON.stringify(result, (key, value: unknown) => (key === "files" && value instanceof Map ? undefined : value)));
     return;
   }
   const repository = repoName(process.env.GITHUB_REPOSITORY);
-  const root = resolve(process.env.ROLLING_RELEASE_ROOT || process.cwd());
   if (command === "backfill") {
     await runBackfill(root, repository);
     return;

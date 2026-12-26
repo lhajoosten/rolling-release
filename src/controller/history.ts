@@ -4,7 +4,7 @@ import { readGitHubJson } from "../github.ts";
 import type { GitHubRead } from "../github.ts";
 import type { Change } from "../release/core.ts";
 
-function action(body: string, number: number): string | null {
+export function action(body: string, number: number): string | null {
   const matches = [...body.matchAll(/^Required action:[ \t]*(.*)$/gimu)];
   if (matches.length > 1) throw new Error(`PR #${number} has multiple Required action lines.`);
   const value = matches[0]?.[1]?.trim();
