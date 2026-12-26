@@ -22,14 +22,7 @@ function protectedForgeBase(env: NodeJS.ProcessEnv) {
   return { url };
 }
 
-type SourceJobRoute =
-  | ""
-  | "/ci/rules"
-  | "/tag-rules"
-  | `/pulls/${number}`
-  | `/pulls/${number}/checks`
-  | `/ci/runs/${string}`
-  | `/releases/tags/${string}`;
+type SourceJobRoute = "" | "/ci/rules" | "/tag-rules" | `/releases/tags/${string}`;
 
 type PublishedRelease = { tag: string; name: string; body: string; draft: false };
 
@@ -46,6 +39,10 @@ export function sourceJobFailures(env: NodeJS.ProcessEnv, checkout: string | nul
     ],
     [Boolean(env.TANSTACK_SOURCE_JOB_ID), "Source job ID present"],
     [env.ROLLING_RELEASE_SOURCE_CONTEXT_TRUST === "protected", "Source protected workflow context"],
+    [
+      ["push", "manual"].includes(env.ROLLING_RELEASE_SOURCE_CONTEXT_EVENT ?? ""),
+      "Source protected publication event",
+    ],
     [env.ROLLING_RELEASE_SOURCE_CONTEXT_REF === "refs/heads/main", "Source protected main ref"],
     [
       Boolean(env.TANSTACK_SOURCE_SHA) &&
@@ -73,16 +70,16 @@ export function requireSourceJob(
 
   const base = url.href.replace(/\/$/u, "");
 
-  async function request(path: SourceJobRoute | "/releases", release?: PublishedRelease) {
+  async function request(
+    path: SourceJobRoute | "/releases" | "/pulls",
+    release?: PublishedRelease,
+    query = "",
+  ) {
     if ((path === "/releases") !== Boolean(release))
       throw new Error("Invalid Source protected release operation");
-    if (
-      !/^(?:|\/ci\/rules|\/tag-rules|\/pulls\/[1-9]\d*(?:\/checks)?|\/ci\/runs\/[0-9a-f-]{36}|\/releases(?:\/tags\/v\d+\.\d+\.\d+)?)$/u.test(
-        path,
-      )
-    )
+    if (!/^(?:|\/ci\/rules|\/tag-rules|\/pulls|\/releases(?:\/tags\/v\d+\.\d+\.\d+)?)$/u.test(path))
       throw new Error("Invalid Source protected repository route");
-    const response = await fetcher(base + "/repos/" + sourcePilotRepo + path, {
+    const response = await fetcher(base + "/repos/" + sourcePilotRepo + path + query, {
       method: release ? "POST" : "GET",
       headers: { authorization: "Bearer " + token, "content-type": "application/json" },
       redirect: "error",
@@ -106,9 +103,12 @@ export function requireSourceJob(
   }
 
   return {
-    origin: url.origin,
-    scheme: url.protocol === "https:" ? "https" : "http",
     read: (path: SourceJobRoute) => request(path),
+    pulls: (branch: string) => {
+      if (!/^release\/(?:next|pilot-(?:[a-f0-9]{40}|[a-f0-9]{64}))$/u.test(branch))
+        throw new Error("Invalid Source release proposal branch");
+      return request("/pulls", undefined, "?state=all&head=" + encodeURIComponent(branch));
+    },
     publish: (release: PublishedRelease) => request("/releases", release),
   };
 }

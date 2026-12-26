@@ -13,6 +13,7 @@ const good = {
   TANSTACK_SOURCE_SHA: head,
   ROLLING_RELEASE_SOURCE_PROTECTED_JOB: "true",
   ROLLING_RELEASE_SOURCE_CONTEXT_TRUST: "protected",
+  ROLLING_RELEASE_SOURCE_CONTEXT_EVENT: "push",
   ROLLING_RELEASE_SOURCE_CONTEXT_REF: "refs/heads/main",
   ROLLING_RELEASE_SOURCE_CONTEXT_HEAD: head,
 };
@@ -72,14 +73,12 @@ void test("the protected publisher sends its placeholder only to the runtime for
     /does not match/u,
   );
   await assert.rejects(job.read("/ci/rules"), /HTTP 302/u);
-  await assert.rejects(
-    job.read("/ci/runs/../../../malformed"),
-    /Invalid Source protected repository route/u,
-  );
   await job.read("/tag-rules");
-  await job.read("/pulls/8/checks");
-  await job.read("/pulls/8");
-  await job.read("/ci/runs/d67fe80d-8f2e-95ce-0337-67580ff63678");
+  await job.pulls("release/next");
+  assert.throws(
+    () => job.pulls("release/next&state=open"),
+    /Invalid Source release proposal branch/u,
+  );
   await job.read("/releases/tags/v0.1.0");
   await job.publish({ tag: "v0.1.0", name: "v0.1.0", body: "notes", draft: false });
   const base = good.TSS_FORGE_URL + "/repos/" + good.TSS_REPO;
@@ -87,9 +86,7 @@ void test("the protected publisher sends its placeholder only to the runtime for
     [base, "GET"],
     [base + "/ci/rules", "GET"],
     [base + "/tag-rules", "GET"],
-    [base + "/pulls/8/checks", "GET"],
-    [base + "/pulls/8", "GET"],
-    [base + "/ci/runs/d67fe80d-8f2e-95ce-0337-67580ff63678", "GET"],
+    [base + "/pulls?state=all&head=release%2Fnext", "GET"],
     [base + "/releases/tags/v0.1.0", "GET"],
     [base + "/releases", "POST"],
   ]);

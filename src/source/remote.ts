@@ -263,11 +263,11 @@ export class SourceReader {
       meta.defaultBranch !== "main"
     )
       throw new Error("Source proposal requires the exact private pilot repository");
-    const branch = "release/pilot-" + input.source;
+    const branch = "release/next";
     const ref = "refs/heads/" + branch;
     const list = async () => {
       const page = sourceObject(
-        await call("/pulls?state=all&head=" + encodeURIComponent(branch), "GET"),
+        await call("/pulls?state=open&head=" + encodeURIComponent(branch), "GET"),
       );
       if (!Array.isArray(page.items) || page.items.length > 1 || page.next !== null)
         throw new Error("Source proposal history is ambiguous");

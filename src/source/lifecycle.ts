@@ -155,7 +155,6 @@ export async function verifySourceLanding(
     mergedBy: pull.mergedBy,
     head: pull.head,
     branch: pull.headRef,
-    approvalVerified: false,
     landing: pull.landing,
     tag: target ? "matching" : "missing",
     release: release ? (release.draft ? "matching-draft" : "matching-published") : "not-visible",

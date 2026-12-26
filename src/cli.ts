@@ -48,6 +48,7 @@ export async function run(
           root,
           environment,
           command === "source-protected-preflight",
+          readSourceRefs,
         ),
       ),
     );
