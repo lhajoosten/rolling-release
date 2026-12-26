@@ -1,6 +1,7 @@
+import { preparePilotCommit } from "./proposal.ts";
 import { git } from "../controller/local.ts";
 import { sha } from "../controller/remote.ts";
-import { sourceRefs, sourcePullNumbers, verifySourceLanding } from "./lifecycle.ts";
+import { planFromSource, sourceRefs, sourcePullNumbers, verifySourceLanding } from "./lifecycle.ts";
 import {
   mergedPull,
   pilotRepository,
@@ -163,6 +164,28 @@ export async function publishSourceFromProtectedJob(root: string, env: NodeJS.Pr
     },
   };
   await sourceRefs(root, remote);
+  await checkProtection();
+  requireSourceApproval(await request("/pulls/" + proposal + "/checks"), approvedHead);
+  const landed = await remote.pull(proposal);
+  if (
+    landed.head !== approvedHead ||
+    landed.landing !== landing ||
+    landed.headRef !== "release/pilot-" + landed.parent ||
+    landed.author !== "rolling-release[app]" ||
+    landed.headRepository !== pilotRepository
+  )
+    throw new Error("Source protected job did not identify the exact approved pilot proposal");
+  const numbers = sourcePullNumbers(env.ROLLING_RELEASE_SOURCE_PULLS ?? "");
+  const plan = await planFromSource(root, remote, producer, landed.parent, numbers);
+  if (plan.kind !== "release") throw new Error("Cannot replay the approved Source proposal");
+  const { head: replayed } = await preparePilotCommit(
+    root,
+    landed.parent,
+    "chore(release): prepare v" + plan.review.version,
+    plan.files,
+  );
+  if (replayed !== approvedHead)
+    throw new Error("Recreated Source proposal commit differs from the approved head");
   return publishReviewedSourcePilot({
     approvedHead,
     eventHead: env.ROLLING_RELEASE_SOURCE_RETRY_ONLY === "true" ? "" : eventHead,
@@ -174,7 +197,7 @@ export async function publishSourceFromProtectedJob(root: string, env: NodeJS.Pr
         proposal,
         landing,
         bot: "rolling-release[app]",
-        numbers: sourcePullNumbers(env.ROLLING_RELEASE_SOURCE_PULLS ?? ""),
+        numbers,
       });
     },
     tag: async (tag, target) => {

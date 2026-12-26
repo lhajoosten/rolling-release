@@ -1,3 +1,4 @@
+import { preparePilotCommit } from "../src/source/proposal.ts";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -233,6 +234,12 @@ void test("Source preview binds a complete linear range and reproduces reviewed 
   assert.doesNotMatch(rendered, /offline-(?:app-secret|install-token)/u);
   output.mock.restore();
 
+  const title = "chore(release): prepare v" + native.review.version;
+  const packed = await preparePilotCommit(root, source, title, native.files, true);
+  const replayed = await preparePilotCommit(root, source, title, native.files);
+  assert.equal(replayed.head, packed.head);
+  assert.ok(packed.pack.byteLength > 0);
+  assert.equal(replayed.pack.byteLength, 0);
   await mkdir(join(root, ".rolling-release"));
   for (const [path, bytes] of native.files) await writeFile(join(root, path), bytes);
   const landing = await commit();

@@ -28,9 +28,28 @@ export async function createPilotProposal(
   await mkdir(lock).catch(() => {
     throw new Error("Cannot acquire the Source pilot proposal writer lock");
   });
-  let directory: string | undefined;
   try {
-    directory = await mkdtemp(join(tmpdir(), "source-proposal-"));
+    const title = "chore(release): prepare v" + plan.review.version;
+    const { head, pack } = await preparePilotCommit(root, source, title, plan.files, true);
+    const proposal = await remote.pilotProposal(
+      { source, head, title, notes: plan.review.markdown, pack },
+      readRefs,
+    );
+    return { ...proposal, version: plan.review.version, source };
+  } finally {
+    await rmdir(lock);
+  }
+}
+
+export async function preparePilotCommit(
+  root: string,
+  source: string,
+  title: string,
+  files: ReadonlyMap<string, string | Uint8Array>,
+  includePack = false,
+) {
+  const directory = await mkdtemp(join(tmpdir(), "source-proposal-"));
+  try {
     const env = gitEnvironment();
     delete env.ROLLING_RELEASE_SOURCE_APP_SECRET;
     const timestamp = (await git(root, "show", "-s", "--format=%ct", source)).trim();
@@ -59,24 +78,19 @@ export async function createPilotProposal(
       return result.stdout;
     };
     run(["read-tree", source]);
-    for (const [path, bytes] of plan.files) {
+    for (const [path, bytes] of files) {
       const oid = sha(run(["hash-object", "-w", "--stdin"], Buffer.from(bytes)).toString().trim());
       run(["update-index", "--add", "--cacheinfo", "100644", oid, path]);
     }
     const tree = sha(run(["write-tree"]).toString().trim());
-    const title = "chore(release): prepare v" + plan.review.version;
     const head = sha(run(["commit-tree", tree, "-p", source, "-m", title]).toString().trim());
-    await verifyGeneratedTree(root, source, head, plan.files);
-    const pack = Uint8Array.from(
-      run(["pack-objects", "--stdout", "--revs"], head + "\n^" + source + "\n"),
-    ).buffer;
-    const proposal = await remote.pilotProposal(
-      { source, head, title, notes: plan.review.markdown, pack },
-      readRefs,
-    );
-    return { ...proposal, version: plan.review.version, source };
+    await verifyGeneratedTree(root, source, head, files);
+    const pack = includePack
+      ? Uint8Array.from(run(["pack-objects", "--stdout", "--revs"], head + "\n^" + source + "\n"))
+          .buffer
+      : new ArrayBuffer(0);
+    return { head, pack };
   } finally {
-    if (directory) await rm(directory, { recursive: true, force: true });
-    await rmdir(lock);
+    await rm(directory, { recursive: true, force: true });
   }
 }
