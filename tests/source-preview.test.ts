@@ -271,7 +271,7 @@ void test("Source preview binds a complete linear range and reproduces reviewed 
       dismissStaleApprovals: true,
       requiredApprovals: 1,
     },
-    reviews: { approvals: 1, needed: 0, changesRequestedBy: [] },
+    reviews: { approvals: 1, needed: 1, stale: 0, changesRequestedBy: [] },
   };
   requireSourceApproval(approval, landing);
   assert.throws(() => requireSourceApproval(approval, main), /no verified human approval/u);
@@ -279,6 +279,28 @@ void test("Source preview binds a complete linear range and reproduces reviewed 
     () =>
       requireSourceApproval(
         { ...approval, reviews: { ...approval.reviews, approvals: 0 } },
+        landing,
+      ),
+    /no verified human approval/u,
+  );
+  assert.throws(
+    () =>
+      requireSourceApproval(
+        {
+          ...approval,
+          reviews: { ...approval.reviews, stale: 1 },
+        },
+        landing,
+      ),
+    /no verified human approval/u,
+  );
+  assert.throws(
+    () =>
+      requireSourceApproval(
+        {
+          ...approval,
+          rules: { ...approval.rules, requireLinearHistory: false },
+        },
         landing,
       ),
     /no verified human approval/u,
@@ -313,7 +335,20 @@ void test("Source preview binds a complete linear range and reproduces reviewed 
     /protected landing event/u,
   );
   assert.deepEqual(sequence, []);
-  assert.equal((await publishReviewedSourcePilot(publication)).reused, false);
+  await assert.rejects(
+    publishReviewedSourcePilot({ ...publication, eventHead: main, recoveryLanding: main }),
+    /protected landing event/u,
+  );
+  assert.equal(
+    (
+      await publishReviewedSourcePilot({
+        ...publication,
+        eventHead: main,
+        recoveryLanding: landing,
+      })
+    ).reused,
+    false,
+  );
   assert.equal(
     (await publishReviewedSourcePilot({ ...publication, eventHead: main })).reused,
     true,

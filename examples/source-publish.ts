@@ -6,6 +6,8 @@ const publisher = "0000000000000000000000000000000000000000";
 export default defineWorkflow("rolling-release-pilot", {
   on: [push({ branches: ["main"] }), manual()],
 }).job("publish", {
+  size: "small",
+  timeoutMinutes: 5,
   checkout: {
     depth: 0,
     extra: [{ repo: "lhajoosten/rolling-release", ref: publisher, path: "rolling-release-tool" }],
@@ -13,6 +15,8 @@ export default defineWorkflow("rolling-release-pilot", {
   permissions: { push: ["tags"] },
   egress: ["source.tanstack.com", "registry.npmjs.org", "nodejs.org"],
   vars: [
+    "ROLLING_RELEASE_PILOT_PUBLISH_ENABLED",
+    "ROLLING_RELEASE_RECOVER_UNTAGGED",
     "ROLLING_RELEASE_PROPOSAL",
     "ROLLING_RELEASE_APPROVED_HEAD",
     "ROLLING_RELEASE_PLAN_PRODUCER",
@@ -21,7 +25,6 @@ export default defineWorkflow("rolling-release-pilot", {
   ],
   steps: [
     setup.node({ version: "26.13.1" }),
-    setup.pnpm(),
     {
       name: "Promote and publish the exact reviewed landing",
       do: async (ctx) => {
@@ -32,7 +35,13 @@ export default defineWorkflow("rolling-release-pilot", {
           ctx.env.TSS_REPO !== "lhajoosten/source-app-pilot"
         )
           throw new Error("The publisher requires a protected push of the approved pilot's main");
+        await ctx.sh`env ROLLING_RELEASE_SOURCE_PROTECTED_JOB=true node rolling-release-tool/src/source/job-context.ts`;
+        if (ctx.vars.ROLLING_RELEASE_PILOT_PUBLISH_ENABLED !== "true") {
+          ctx.summary("Protected pilot preflight verified. Release writes are disabled.");
+          return;
+        }
         const {
+          ROLLING_RELEASE_RECOVER_UNTAGGED: recover,
           ROLLING_RELEASE_PROPOSAL: proposal,
           ROLLING_RELEASE_APPROVED_HEAD: approvedHead,
           ROLLING_RELEASE_PLAN_PRODUCER: producer,
@@ -43,8 +52,8 @@ export default defineWorkflow("rolling-release-pilot", {
         const landing = retry ? retryLanding : ctx.head;
         if (!proposal || !approvedHead || !producer || !pulls || !landing)
           throw new Error("The owner must bind the pilot publisher to the exact approved proposal");
-        await ctx.sh`pnpm --dir rolling-release-tool install --frozen-lockfile --ignore-scripts`;
-        await ctx.sh`env ROLLING_RELEASE_SOURCE_PROTECTED_JOB=true ROLLING_RELEASE_SOURCE_PROPOSAL=${proposal} ROLLING_RELEASE_SOURCE_APPROVED_HEAD=${approvedHead} ROLLING_RELEASE_PRODUCER_SHA=${producer} ROLLING_RELEASE_SOURCE_LANDING=${landing} ROLLING_RELEASE_SOURCE_RETRY_ONLY=${String(retry)} ROLLING_RELEASE_SOURCE_PULLS=${pulls} node rolling-release-tool/src/cli.ts source-protected-publish`;
+        await ctx.sh`npm exec --yes --package=pnpm@12.14.0 -- pnpm --dir rolling-release-tool install --frozen-lockfile --ignore-scripts`;
+        await ctx.sh`env ROLLING_RELEASE_SOURCE_PROTECTED_JOB=true ROLLING_RELEASE_SOURCE_PROPOSAL=${proposal} ROLLING_RELEASE_SOURCE_APPROVED_HEAD=${approvedHead} ROLLING_RELEASE_PRODUCER_SHA=${producer} ROLLING_RELEASE_SOURCE_LANDING=${landing} ROLLING_RELEASE_SOURCE_RETRY_ONLY=${String(retry)} ROLLING_RELEASE_SOURCE_RECOVER_UNTAGGED=${recover ?? ""} ROLLING_RELEASE_SOURCE_PULLS=${pulls} node rolling-release-tool/src/cli.ts source-protected-publish`;
       },
     },
   ],
