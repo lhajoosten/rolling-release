@@ -1,7 +1,6 @@
 import { requireSourceJob, verifySourceJobRepository } from "./job-context.ts";
-import { preparePilotCommit } from "./proposal.ts";
 import { readReleaseConfig } from "../controller/config.ts";
-import { boundary, verifyLandingTree } from "../controller/cycle.ts";
+import { boundary, verifyGeneratedTree } from "../controller/cycle.ts";
 import { ancestor, blob, git } from "../controller/local.ts";
 import { sha } from "../controller/remote.ts";
 import { planSource } from "./preview.ts";
@@ -46,30 +45,6 @@ export async function publishLandedSourcePilot(
   return { kind: "published", tag: tagged.tag, landing: tagged.landing, reused: tagged.published };
 }
 
-export function requireMergedSourceProposal(
-  data: unknown,
-  branch: string,
-  head: string,
-  title: string,
-) {
-  const page = sourceObject(data);
-  if (!Array.isArray(page.items)) throw new Error("Invalid Source proposal list");
-  const matches = page.items
-    .map(sourceObject)
-    .filter(
-      (row) =>
-        row.headSha === head &&
-        row.head === branch &&
-        row.base === "main" &&
-        row.author === "rolling-release[app]" &&
-        row.title === title &&
-        row.state === "merged" &&
-        row.draft === false,
-    );
-  if (matches.length !== 1)
-    throw new Error("Source did not confirm one ready, merged release proposal");
-}
-
 const recovery = {
   landing: "5bdc1ecfeb014c0adff8b866625abab33898cf7f",
   producer: "63e337682d10070e8a805f00237ed35d053ec30a",
@@ -92,19 +67,39 @@ export async function publishSourceFromProtectedJob(
 
   const path = ".rolling-release/review.json";
   const record = await blob(root, landing, path);
+  if (!record) {
+    if (recovering) throw new Error("The requested recovery has no release record");
+    return { kind: "no-release" };
+  }
   const source = sha((await git(root, "rev-parse", landing + "^1")).trim());
-  if (!record || record === (await blob(root, source, path))) {
+  if (record === (await blob(root, source, path))) {
     if (recovering) throw new Error("The requested recovery has no new release record");
     return { kind: "no-release" };
   }
+
+  // The push trigger skips CI direct pushes. The native pull-required rule
+  // governs human merges; the event's prior tip must be the landing's sole parent.
+  if (!recovering && env.NX_BASE !== source)
+    throw new Error("Source release must be a single landing on the protected push base");
+  if ((await git(root, "show", "-s", "--format=%P", landing)).trim() !== source)
+    throw new Error("Source release requires a linear landing");
+
   const review = sourceObject(JSON.parse(record));
-  // These inputs are already part of the landed release record. Recompute all
-  // bytes and bind the reconstructed commit to Source's merged PR list below.
   if (!Array.isArray(review.changes) || review.changes.length > 1000)
     throw new Error("Invalid Source release record changes");
   const config = await readReleaseConfig(root, source);
   const { baseline, previousVersion } = await boundary(root, source, config.startSha);
   const producer = recovering ? recovery.producer : sha(env.ROLLING_RELEASE_PRODUCER_SHA);
+  if (
+    review.provider !== "source" ||
+    review.repository !== pilotRepository ||
+    review.branch !== "main" ||
+    review.source !== source ||
+    review.baseline !== baseline ||
+    review.previousVersion !== previousVersion ||
+    review.producer !== producer
+  )
+    throw new Error("Source release record does not match the captured Source boundary");
   const plan = await planSource(
     root,
     pilotRepository,
@@ -124,14 +119,7 @@ export async function publishSourceFromProtectedJob(
   )
     throw new Error("Source landing does not reproduce the release record");
 
-  const title = "chore(release): prepare v" + plan.review.version;
-  const { head } = await preparePilotCommit(root, source, title, plan.files);
-  if (
-    (await git(root, "show", "-s", "--format=%P", landing)).trim() !== source ||
-    !(await verifyLandingTree(root, landing, head, source))
-  )
-    throw new Error("Source landing does not match the exact generated proposal tree");
-  const branch = recovering ? "release/pilot-" + source : "release/next";
+  await verifyGeneratedTree(root, source, landing, plan.files);
   const tag = "v" + plan.review.version;
   const expected = { landing, tag, notes: plan.review.markdown };
   const remote = { repository: pilotRepository };
@@ -156,7 +144,6 @@ export async function publishSourceFromProtectedJob(
       !tags.map(sourceObject).some((rule) => rule.pattern === "v*")
     )
       throw new Error("Source pilot requires native main pull-request and stable tag protection");
-    requireMergedSourceProposal(await job.pulls(branch), branch, head, title);
 
     const refs = await readRefs(root, remote, false, origin);
     if (!(await ancestor(root, landing, sha(refs.get("refs/heads/main")))))

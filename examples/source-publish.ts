@@ -4,7 +4,8 @@ import { defineWorkflow, manual, push, setup } from "@tanstack-source/ci";
 const publisher = "0000000000000000000000000000000000000000";
 
 export default defineWorkflow("rolling-release-pilot", {
-  on: [push({ branches: ["main"] }), manual()],
+  // Source allows a direct protected-CI push as an exception to requirePull.
+  on: [push({ branches: ["main"], skipCiPushes: true }), manual()],
 }).job("publish", {
   size: "small",
   timeoutMinutes: 5,

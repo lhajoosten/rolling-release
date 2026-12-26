@@ -74,11 +74,6 @@ void test("the protected publisher sends its placeholder only to the runtime for
   );
   await assert.rejects(job.read("/ci/rules"), /HTTP 302/u);
   await job.read("/tag-rules");
-  await job.pulls("release/next");
-  assert.throws(
-    () => job.pulls("release/next&state=open"),
-    /Invalid Source release proposal branch/u,
-  );
   await job.read("/releases/tags/v0.1.0");
   await job.publish({ tag: "v0.1.0", name: "v0.1.0", body: "notes", draft: false });
   const base = good.TSS_FORGE_URL + "/repos/" + good.TSS_REPO;
@@ -86,7 +81,6 @@ void test("the protected publisher sends its placeholder only to the runtime for
     [base, "GET"],
     [base + "/ci/rules", "GET"],
     [base + "/tag-rules", "GET"],
-    [base + "/pulls?state=all&head=release%2Fnext", "GET"],
     [base + "/releases/tags/v0.1.0", "GET"],
     [base + "/releases", "POST"],
   ]);

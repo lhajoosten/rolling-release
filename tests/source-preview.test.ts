@@ -9,7 +9,7 @@ import { git } from "../src/controller/local.ts";
 import { readReleaseConfig } from "../src/controller/config.ts";
 import { serializeReview } from "../src/controller/review.ts";
 import { planSource, previewSource, sourceChanges } from "../src/source/preview.ts";
-import { publishLandedSourcePilot, requireMergedSourceProposal } from "../src/source/publish.ts";
+import { publishLandedSourcePilot } from "../src/source/publish.ts";
 import { planFromSource, type sourceRefs, verifySourceLanding } from "../src/source/lifecycle.ts";
 import { mergedPull, type SourceReader } from "../src/source/remote.ts";
 
@@ -262,31 +262,6 @@ void test("Source preview binds a complete linear range and reproduces reviewed 
   const check = () => verifySourceLanding(root, remote, refs, input);
   const inspection = await check();
   assert.equal(inspection.landing, landing);
-  const row = {
-    number: 8,
-    head: "release/next",
-    headSha: landing,
-    base: "main",
-    author: "rolling-release[app]",
-    title,
-    draft: true,
-    state: "open",
-  };
-  const verifyNative = () =>
-    requireMergedSourceProposal({ items: [row] }, row.head, landing, title);
-  assert.throws(verifyNative, /ready, merged/u);
-  row.draft = false;
-  assert.throws(verifyNative, /ready, merged/u);
-  row.state = "merged";
-  verifyNative();
-  row.author = "impostor[app]";
-  assert.throws(verifyNative, /ready, merged/u);
-  row.author = "rolling-release[app]";
-  assert.throws(
-    () => requireMergedSourceProposal({ items: [row, row] }, row.head, landing, title),
-    /ready, merged/u,
-  );
-
   const sequence: string[] = [];
   const expected = { landing, tag: "v1.3.0", notes: native.review.markdown };
   let evidence = { ...expected, tagged: false, published: false };
@@ -344,7 +319,7 @@ void test("Source preview binds a complete linear range and reproduces reviewed 
   );
 });
 
-void test("the protected CLI publishes the exact manually landed Source release", async (t) => {
+void test("the protected CLI publishes exact Source landings without PR access", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "source-protected-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   await git(root, "init", "-b", "main");
@@ -377,10 +352,8 @@ void test("the protected CLI publishes the exact manually landed Source release"
   if (plan.kind !== "release") throw new Error("Expected release fixture");
   const tag = "v" + plan.review.version;
   const title = "chore(release): prepare " + tag;
-  const { head } = await preparePilotCommit(root, source, title, plan.files);
   for (const [path, bytes] of plan.files) await writeFile(join(root, path), bytes);
   const landing = await commit(title);
-  assert.notEqual(landing, head);
 
   const forge = "http://forge.fixture.invalid/api/v1";
   const origin = "http://git.fixture.invalid/@" + repo + ".git";
@@ -399,6 +372,7 @@ void test("the protected CLI publishes the exact manually landed Source release"
     TSS_TOKEN: "fixture",
     TANSTACK_SOURCE_JOB_ID: "job",
     TANSTACK_SOURCE_SHA: landing,
+    NX_BASE: source,
   };
   const refs = new Map([["refs/heads/main", landing]]);
   const readRefs: typeof sourceRefs = async (location, remote, _checkTags, protectedOrigin) => {
@@ -407,16 +381,13 @@ void test("the protected CLI publishes the exact manually landed Source release"
     assert.equal(protectedOrigin, origin);
     return refs;
   };
-  const proposal = {
-    number: 8,
-    title,
-    base: "main",
-    head: "release/next",
-    headSha: head,
-    author: "rolling-release[app]",
-    draft: true,
-    state: "open",
-  };
+  let requirePull = true;
+  const forLanding = (head: string, base: string) => ({
+    ...env,
+    TANSTACK_SOURCE_SHA: head,
+    ROLLING_RELEASE_SOURCE_CONTEXT_HEAD: head,
+    NX_BASE: base,
+  });
   let published: unknown = null;
   let writes = 0;
   t.mock.method(globalThis, "fetch", async (url: string, request: RequestInit) => {
@@ -434,16 +405,14 @@ void test("the protected CLI publishes the exact manually landed Source release"
         return Response.json([
           {
             pattern: "main",
-            requirePull: true,
+            requirePull,
             requireUpToDate: true,
             requireLinearHistory: true,
-            requiredApprovals: 0,
+            requiredApprovals: 1,
           },
         ]);
       case "/tag-rules":
         return Response.json([{ pattern: "v*" }]);
-      case "/pulls?state=all&head=release%2Fnext":
-        return Response.json({ items: [proposal] });
       case "/releases/tags/" + tag:
         return published ? Response.json(published) : new Response(null, { status: 404 });
       case "/releases": {
@@ -468,11 +437,24 @@ void test("the protected CLI publishes the exact manually landed Source release"
         throw new Error("unexpected Source request");
     }
   });
-  t.mock.method(console, "log", () => {});
-  await assert.rejects(run("source-protected-preflight", readRefs, env), /ready, merged/u);
-  proposal.draft = false;
-  await assert.rejects(run("source-protected-preflight", readRefs, env), /ready, merged/u);
-  proposal.state = "merged";
+  const output = t.mock.method(console, "log", () => {});
+  await assert.rejects(
+    run("source-protected-preflight", readRefs, {
+      ...env,
+      ROLLING_RELEASE_SOURCE_CONTEXT_TRUST: "trusted",
+    }),
+    /protected workflow context/u,
+  );
+  await assert.rejects(
+    run("source-protected-preflight", readRefs, { ...env, NX_BASE: baseline }),
+    /protected push base/u,
+  );
+  requirePull = false;
+  await assert.rejects(
+    run("source-protected-preflight", readRefs, env),
+    /native main pull-request/u,
+  );
+  requirePull = true;
   await run("source-protected-preflight", readRefs, env);
   await assert.rejects(
     run("source-protected-publish", readRefs, {
@@ -497,5 +479,28 @@ void test("the protected CLI publishes the exact manually landed Source release"
   refs.set("refs/tags/" + tag, landing);
   await run("source-protected-publish", readRefs, env);
   await run("source-protected-publish", readRefs, env);
+  assert.equal(writes, 1);
+
+  await writeFile(join(root, "later.txt"), "ordinary merged change\n");
+  const unrelated = await commit("docs: unrelated merge");
+  await run("source-protected-publish", readRefs, forLanding(unrelated, landing));
+  assert.deepEqual(output.mock.calls.at(-1)?.arguments, ['{"kind":"no-release"}']);
+
+  const record = ".rolling-release/review.json";
+  await writeFile(join(root, record), serializeReview({ ...plan.review, version: "9.9.9" }));
+  const stale = await commit("replay stale release record");
+  await assert.rejects(
+    run("source-protected-publish", readRefs, forLanding(stale, unrelated)),
+    /does not match the captured Source boundary/u,
+  );
+
+  await git(root, "switch", "--detach", source);
+  for (const [path, bytes] of plan.files) await writeFile(join(root, path), bytes);
+  await writeFile(join(root, "unexpected.txt"), "not generated\n");
+  const altered = await commit(title);
+  await assert.rejects(
+    run("source-protected-publish", readRefs, forLanding(altered, source)),
+    /Unexpected generated file set/u,
+  );
   assert.equal(writes, 1);
 });
