@@ -3,6 +3,7 @@ import { planRelease } from "../release/core.ts";
 import type { Change } from "../release/core.ts";
 
 export interface ReviewInput {
+  readonly provider?: "source";
   readonly targetMajor?: number | undefined;
   readonly producer: string;
   readonly publishImage?: false;
@@ -17,6 +18,7 @@ export interface ReviewInput {
 
 export interface ReviewRecord {
   readonly schema: 1;
+  readonly provider?: "source";
   readonly producer: string;
   readonly publishImage?: false;
   readonly repository: string;
@@ -64,6 +66,7 @@ export function createReview(input: ReviewInput): ReviewRecord {
   if (plan.kind !== "release") throw new Error("A pending range cannot authorize a release.");
   return {
     schema: 1,
+    ...(input.provider ? { provider: input.provider } : {}),
     producer: input.producer,
     ...(input.publishImage === false ? { publishImage: false as const } : {}),
     repository: input.repository,

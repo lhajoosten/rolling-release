@@ -1,0 +1,151 @@
+import { inspectCommit, inspectPendingRelease } from "../git.ts";
+import { readReleaseConfig } from "../controller/config.ts";
+import { boundary, generated } from "../controller/cycle.ts";
+import { action } from "../controller/history.ts";
+import { git } from "../controller/local.ts";
+import { repoName, sha } from "../controller/remote.ts";
+import { createReview, serializeReview } from "../controller/review.ts";
+import { planRelease, type Change } from "../release/core.ts";
+
+export const sourceBlocker =
+  "Source writes disabled: installation access, exclusive branch protection, review provenance, trusted CI and publication capabilities have not been verified.";
+
+function record(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw new Error("Invalid Source evidence");
+  return Object.fromEntries(Object.entries(value));
+}
+
+// This is an offline interchange format, not a claim about the Source REST schema.
+function landingEvidence(raw: unknown, repository: string) {
+  const row = record(raw);
+  if (
+    row.repository !== repository ||
+    row.base !== "main" ||
+    row.state !== "merged" ||
+    typeof row.number !== "number" ||
+    !Number.isSafeInteger(row.number) ||
+    row.number < 1 ||
+    typeof row.title !== "string" ||
+    typeof row.body !== "string" ||
+    !(row.author === null || typeof row.author === "string") ||
+    typeof row.headRef !== "string" ||
+    !row.headRef.trim() ||
+    /^(?:release\/|release-log(?:-series)?\/)/u.test(row.headRef)
+  )
+    throw new Error("Missing or unsupported Source PR evidence");
+  const change: Change = {
+    number: row.number,
+    title: row.title,
+    author: row.author,
+    requiredAction: action(row.body, row.number),
+  };
+  return { change, landing: sha(row.landing), head: sha(row.head), parent: sha(row.parent) };
+}
+
+export async function sourceChanges(
+  root: string,
+  repository: string,
+  baseline: string,
+  source: string,
+  rows: unknown,
+): Promise<Change[]> {
+  const range = await inspectPendingRelease(
+    root,
+    { kind: "bootstrap", commitSha: baseline },
+    source,
+  );
+  if (!Array.isArray(rows) || rows.length > 1000 || range.commitShas.length > 1000)
+    throw new Error("Invalid or oversized Source association set");
+  const byLanding = new Map<string, ReturnType<typeof landingEvidence>>();
+  const numbers = new Set<number>();
+  for (const raw of rows) {
+    const item = landingEvidence(raw, repository);
+    if (byLanding.has(item.landing) || numbers.has(item.change.number))
+      throw new Error("Ambiguous Source PR association at " + item.landing);
+    byLanding.set(item.landing, item);
+    numbers.add(item.change.number);
+  }
+  const changes: Change[] = [];
+  let cursor = source;
+  while (cursor !== baseline) {
+    const item = byLanding.get(cursor);
+    if (!item) throw new Error("Missing Source PR association at " + cursor);
+    const { parentShas } = await inspectCommit(root, cursor);
+    if (parentShas[0] !== item.parent || parentShas.length !== 1)
+      throw new Error("Unsupported merge or inconsistent Source parent at " + cursor);
+    // Only accept a single linear landing with the exact captured head tree.
+    // A rewritten stack or conflict resolution needs additional provider evidence.
+    await inspectCommit(root, item.head);
+    if (
+      (await git(root, "rev-parse", item.head + "^{tree}")) !==
+      (await git(root, "rev-parse", cursor + "^{tree}"))
+    )
+      throw new Error("Source head tree differs from landing at " + cursor);
+    changes.push(item.change);
+    byLanding.delete(cursor);
+    cursor = item.parent;
+  }
+  if (byLanding.size || changes.length !== range.commitShas.length)
+    throw new Error("Source evidence does not cover exactly the release range");
+  return changes.toSorted((a, b) => a.number - b.number);
+}
+
+export async function previewSource(
+  root: string,
+  repository: string,
+  producer: string,
+  raw: unknown,
+) {
+  const evidence = record(raw);
+  const source = sha(evidence.source);
+  if (
+    repoName(repository) !== evidence.repository ||
+    evidence.branch !== "main" ||
+    evidence.schema !== 1 ||
+    (await git(root, "rev-parse", "HEAD")).trim() !== source
+  )
+    throw new Error("Source snapshot does not match the selected repository and checkout");
+  const config = await readReleaseConfig(root, source);
+  const { baseline, previousVersion } = await boundary(root, source, config.startSha);
+  if (baseline !== evidence.baseline || previousVersion !== evidence.previousVersion)
+    throw new Error("Source stable boundary differs from local Git history");
+  const changes = await sourceChanges(root, repository, baseline, source, evidence.pulls);
+  return planSource(root, repository, producer, source, baseline, previousVersion, changes, config);
+}
+
+export async function planSource(
+  root: string,
+  repository: string,
+  producer: string,
+  source: string,
+  baseline: string,
+  previousVersion: string | null,
+  changes: Change[],
+  config: Awaited<ReturnType<typeof readReleaseConfig>>,
+  provider?: "source",
+) {
+  const input = {
+    repository,
+    previousVersion,
+    changes,
+    targetMajor: config.targetMajor,
+    ...(provider ? { provider } : {}),
+  };
+
+  const plan = planRelease(input);
+  const status = { writes: false, blocker: sourceBlocker, source, baseline, changes };
+  if (plan.kind === "pending") return { ...status, kind: plan.kind };
+  const files = await generated({ root, source, previousVersion }, plan, config.versionDirectories);
+  const review = createReview({
+    ...input,
+    producer: sha(producer),
+    branch: "main",
+    baseline,
+    source,
+    files,
+    ...(config.publishImage === false ? { publishImage: false as const } : {}),
+  });
+  files.set(".rolling-release/review.json", serializeReview(review));
+  return { ...status, kind: plan.kind, review, files };
+}
