@@ -6,7 +6,7 @@ import { ancestor, git } from "../controller/local.ts";
 import { sha } from "../controller/remote.ts";
 import { gitEnvironment } from "../git.ts";
 import { planSource, sourceBlocker, sourceChanges } from "./preview.ts";
-import { type SourceReader, sourceNumber } from "./remote.ts";
+import { selfRepository, type SourceReader, sourceNumber } from "./remote.ts";
 
 type Reader = Pick<SourceReader, "repository" | "pull" | "release">;
 type ExpectedLandingTag = { tag: string; landing: string };
@@ -35,7 +35,6 @@ export async function sourceRefs(
   if (url !== canonical && url !== protectedOrigin)
     throw new Error("Source requires the exact repository as Git origin");
   const env = gitEnvironment();
-  delete env.ROLLING_RELEASE_SOURCE_APP_SECRET;
   const { stdout } = await promisify(execFile)(
     "git",
     [
@@ -55,7 +54,7 @@ export async function sourceRefs(
   const refs = readRefs(stdout);
   if (!checkTags) return refs;
   const local = readRefs(
-    await git(root, "for-each-ref", "--format=%(objectname)%9%(refname)", "refs/tags"),
+    await git(root, "for-each-ref", "--format=%(objectname)%09%(refname)", "refs/tags"),
   );
   verifySourceTags(local, refs, expectedTag);
   return refs;
@@ -106,6 +105,7 @@ export async function planFromSource(
   const pulls = [];
   for (const number of ids) {
     const pull = await remote.pull(number);
+    if (remote.repository === selfRepository) await fetchSourceHead(root, pull.head);
     pulls.push({ ...pull, repository: remote.repository, state: "merged", base: "main" });
   }
   const changes = await sourceChanges(root, remote.repository, baseline, source, pulls);
@@ -194,4 +194,47 @@ export async function verifySourceLanding(
     image: plan.review.publishImage === false ? "disabled" : "unverified",
     review: plan.review,
   };
+}
+
+/** Fetch only the native detail's immutable head, without updating local refs. */
+export async function fetchSourceHead(root: string, head: string) {
+  try {
+    await git(root, "cat-file", "-e", sha(head) + "^{commit}");
+  } catch {
+    await git(
+      root,
+      "-c",
+      "http.followRedirects=false",
+      "fetch",
+      "--no-tags",
+      "--no-write-fetch-head",
+      "--refmap=",
+      "origin",
+      sha(head),
+    ).catch(() => {
+      throw new Error("Source does not serve the exact PR head " + head);
+    });
+    await git(root, "cat-file", "-e", head + "^{commit}");
+  }
+}
+
+export async function sourceCheckoutOrigin(root: string, repository: string) {
+  // Source may provision a distinct internal Git host. Use only the native
+  // checkout's single, credential-free origin for this repository.
+  const origin = (await git(root, "remote", "get-url", "--all", "origin")).trim();
+  const push = (await git(root, "remote", "get-url", "--push", "--all", "origin")).trim();
+  const url = URL.parse(origin);
+  if (
+    !url ||
+    origin !== push ||
+    !/^https?:\/\/[a-z0-9.-]+(?::[0-9]+)?\//iu.test(origin) ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash ||
+    url.pathname !== "/@" + repository + ".git" ||
+    origin !== url.origin + url.pathname
+  )
+    throw new Error("Source protected job requires the exact repository checkout origin");
+  return origin;
 }

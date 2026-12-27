@@ -91,6 +91,7 @@ export function gitEnvironment(): NodeJS.ProcessEnv {
     "GIT_OBJECT_DIRECTORY",
     "GIT_ALTERNATE_OBJECT_DIRECTORIES",
     "GIT_SHALLOW_FILE",
+    "ROLLING_RELEASE_SOURCE_APP_SECRET",
   ]) {
     delete environment[variable];
   }

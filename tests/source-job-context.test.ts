@@ -28,7 +28,7 @@ void test("Source preflight identifies each rejected predicate without printing 
       "Source workflow forge base differs from runner",
     ],
     ["ROLLING_RELEASE_SOURCE_CONTEXT_FORGE", "", "Source workflow forge base absent from context"],
-    ["TSS_REPO", "wrong/repo", "exact pilot repository"],
+    ["TSS_REPO", "wrong/repo", "exact protected Source repository"],
     ["TSS_TOKEN", "", "Source run credential present"],
     ["TSS_TOKEN", "tsi_test_secret", "run credential is not a personal or app token"],
     ["TANSTACK_SOURCE_JOB_ID", "", "Source job ID present"],
@@ -122,4 +122,25 @@ void test("an override or malformed runtime forge base cannot dispatch a request
       ),
     /Source workflow forge base/u,
   );
+});
+
+void test("protected jobs must opt in to the exact Rolling Release repository", async () => {
+  const self = { ...good, TSS_REPO: "lhajoosten/rolling-release" };
+  assert.throws(() => requireSourceJob(self, head, noFetch), /exact protected Source repository/u);
+  const meta = {
+    id: "d980dbb9-ab0a-4bab-a390-280d782b5072",
+    visibility: "public",
+    defaultBranch: "main",
+  };
+  const job = requireSourceJob(
+    { ...self, ROLLING_RELEASE_SOURCE_SELF_CONSUMER: "true" },
+    head,
+    async (url) => {
+      assert.equal(url, good.TSS_FORGE_URL + "/repos/" + self.TSS_REPO);
+      return Response.json(meta);
+    },
+  );
+  assert.equal(job.repository, self.TSS_REPO);
+  verifySourceJobRepository(await job.read(""), self.TSS_REPO);
+  assert.throws(() => verifySourceJobRepository(meta), /does not match/u);
 });

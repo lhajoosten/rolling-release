@@ -51,7 +51,6 @@ export async function preparePilotCommit(
   const directory = await mkdtemp(join(tmpdir(), "source-proposal-"));
   try {
     const env = gitEnvironment();
-    delete env.ROLLING_RELEASE_SOURCE_APP_SECRET;
     const timestamp = (await git(root, "show", "-s", "--format=%ct", source)).trim();
     Object.assign(env, {
       GIT_INDEX_FILE: join(directory, "index"),

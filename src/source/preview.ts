@@ -57,6 +57,7 @@ export async function sourceChanges(
   );
   if (!Array.isArray(rows) || rows.length > 1000 || range.commitShas.length > 1000)
     throw new Error("Invalid or oversized Source association set");
+  const uncovered = new Set(range.commitShas);
   const byLanding = new Map<string, ReturnType<typeof landingEvidence>>();
   const numbers = new Set<number>();
   for (const raw of rows) {
@@ -72,10 +73,22 @@ export async function sourceChanges(
     const item = byLanding.get(cursor);
     if (!item) throw new Error("Missing Source PR association at " + cursor);
     const { parentShas } = await inspectCommit(root, cursor);
-    if (parentShas[0] !== item.parent || parentShas.length !== 1)
+    if (
+      parentShas[0] !== item.parent ||
+      parentShas.length > 2 ||
+      (parentShas.length === 2 && parentShas[1] !== item.head) ||
+      !uncovered.delete(cursor)
+    )
       throw new Error("Unsupported merge or inconsistent Source parent at " + cursor);
-    // Only accept a single linear landing with the exact captured head tree.
-    // A rewritten stack or conflict resolution needs additional provider evidence.
+    // A native two-parent merge may include the PR's side history. Attribute
+    // only what that exact second parent introduced, with no overlap or gaps.
+    if (parentShas.length === 2) {
+      const side = (await git(root, "rev-list", item.head, "^" + item.parent)).trim();
+      for (const commit of side ? side.split("\n") : []) {
+        if (!uncovered.delete(commit))
+          throw new Error("Ambiguous Source merge history at " + commit);
+      }
+    }
     await inspectCommit(root, item.head);
     if (
       (await git(root, "rev-parse", item.head + "^{tree}")) !==
@@ -86,7 +99,7 @@ export async function sourceChanges(
     byLanding.delete(cursor);
     cursor = item.parent;
   }
-  if (byLanding.size || changes.length !== range.commitShas.length)
+  if (byLanding.size || uncovered.size)
     throw new Error("Source evidence does not cover exactly the release range");
   return changes.toSorted((a, b) => a.number - b.number);
 }
