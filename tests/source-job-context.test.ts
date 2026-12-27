@@ -144,3 +144,37 @@ void test("protected jobs must opt in to the exact Rolling Release repository", 
   verifySourceJobRepository(await job.read(""), self.TSS_REPO);
   assert.throws(() => verifySourceJobRepository(meta), /does not match/u);
 });
+
+void test("only the protected self-consumer can create a draft via the runtime forge", async () => {
+  const title = "chore(release): prepare v1.3.0";
+  const notes = "Exact generated notes";
+  assert.throws(
+    () => requireSourceJob(good, head, noFetch).createDraft(title, notes),
+    /Invalid protected Source proposal/u,
+  );
+  const job = requireSourceJob(
+    {
+      ...good,
+      TSS_REPO: "lhajoosten/rolling-release",
+      ROLLING_RELEASE_SOURCE_SELF_CONSUMER: "true",
+    },
+    head,
+    async (url, options) => {
+      assert.equal(url, good.TSS_FORGE_URL + "/repos/lhajoosten/rolling-release/pulls");
+      assert.equal(options?.method, "POST");
+      assert.equal(options?.redirect, "error");
+      assert.equal(new Headers(options?.headers).get("authorization"), "Bearer " + good.TSS_TOKEN);
+      assert.ok(typeof options?.body === "string");
+      assert.deepEqual(JSON.parse(options?.body), {
+        title,
+        body: notes,
+        base: "main",
+        head: "release/next",
+        draft: true,
+      });
+      return Response.json({ number: 10 }, { status: 201 });
+    },
+  );
+  assert.throws(() => job.createDraft("arbitrary", notes), /Invalid protected Source proposal/u);
+  assert.deepEqual(await job.createDraft(title, notes), { number: 10 });
+});

@@ -1,4 +1,4 @@
-import { preparePilotCommit } from "../src/source/proposal.ts";
+import { preparePilotCommit, pushNewSourceProposal } from "../src/source/proposal.ts";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -633,7 +633,7 @@ void test("public self-consumer preview never mints a token or creates a proposa
     assert.equal(spec?.redirect, "error");
     return new Response(null, { status: 404 });
   };
-  const options = { request: requester, selfConsumer: { write: false } };
+  const options = { request: requester, selfConsumer: true as const };
   assert.throws(
     () => new SourceReader("other/repo", "", "", options),
     /exact provider repository/u,
@@ -654,4 +654,27 @@ void test("public self-consumer preview never mints a token or creates a proposa
     /proposal writes disabled/u,
   );
   assert.equal(reads, 1);
+});
+
+void test("the native proposal push cannot fast-forward an existing release/next", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "source-push-fixture-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const bare = join(root, "origin.git");
+  await git(root, "init", "-b", "main");
+  await git(root, "init", "--bare", bare);
+  await git(root, "remote", "add", "origin", bare);
+  await git(root, "config", "user.name", "Fixture");
+  await git(root, "config", "user.email", "fixture@example.invalid");
+  await git(root, "config", "commit.gpgsign", "false");
+  await git(root, "commit", "--allow-empty", "-m", "baseline");
+  const base = (await git(root, "rev-parse", "HEAD")).trim();
+  await git(root, "push", "origin", "HEAD:refs/heads/main");
+  await git(root, "commit", "--allow-empty", "-m", "release proposal");
+  const head = (await git(root, "rev-parse", "HEAD")).trim();
+  const proposal = "refs/heads/release/next";
+  await pushNewSourceProposal(root, head);
+  assert.equal((await git(bare, "rev-parse", proposal)).trim(), head);
+  await git(bare, "update-ref", proposal, base, head);
+  await assert.rejects(pushNewSourceProposal(root, head), /Cannot create the absent Source/u);
+  assert.equal((await git(bare, "rev-parse", proposal)).trim(), base);
 });

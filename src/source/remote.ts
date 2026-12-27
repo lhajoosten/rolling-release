@@ -15,7 +15,7 @@ type Read = { kind: "pull"; number: number } | { kind: "release"; tag: string };
 type SourceReaderOptions = {
   request?: typeof fetch;
   disposablePilot?: { repository: string; installation: string };
-  selfConsumer?: { write: boolean };
+  selfConsumer?: true;
 };
 
 export function sourceObject(raw: unknown): Record<string, unknown> {
@@ -97,7 +97,7 @@ export class SourceReader {
     options: SourceReaderOptions = {},
   ) {
     this.#repository = repoName(repository);
-    this.#publicPreview = options.selfConsumer?.write === false;
+    this.#publicPreview = options.selfConsumer === true;
     if (options.selfConsumer && (this.#repository !== selfRepository || options.disposablePilot))
       throw new Error("Source self-consumer requires the exact provider repository");
     if (!this.#publicPreview && (!/^[\w-]{1,128}$/u.test(install) || !secret))
@@ -110,10 +110,9 @@ export class SourceReader {
         "Source disposable pilot does not match the approved repository and installation",
       );
     this.#canPropose = Boolean(
-      (pilot && this.#repository === pilotRepository && install === pilotInstallation) ||
-      options.selfConsumer?.write,
+      pilot && this.#repository === pilotRepository && install === pilotInstallation,
     );
-    this.#actions = pilot || options.selfConsumer?.write ? pilotActions : readActions;
+    this.#actions = pilot ? pilotActions : readActions;
     this.#fetch = options.request ?? fetch;
   }
 
@@ -263,14 +262,13 @@ export class SourceReader {
     )
       throw new Error("Source disposable proposal writes disabled");
     const { token } = await this.#credential();
-    const self = this.#repository === selfRepository;
     const repo = "repos/" + this.#repository;
     const call = (path: string, method: "GET" | "POST" | "PUT", body?: string | ArrayBuffer) =>
       this.#exchange(repo + path, method, token, body);
     const meta = sourceObject(await call("", "GET"));
     if (
-      meta.id !== (self ? selfRepositoryId : pilotRepositoryId) ||
-      meta.visibility !== (self ? "public" : "private") ||
+      meta.id !== pilotRepositoryId ||
+      meta.visibility !== "private" ||
       meta.defaultBranch !== "main"
     )
       throw new Error("Source proposal requires the exact configured repository");
@@ -352,6 +350,22 @@ export class SourceReader {
     if (saved?.number !== number || !saved.draft || !(await verifyRefs()))
       throw new Error("Source proposal creation was not confirmed");
     return { number, branch, head: input.head, draft: true, created: true };
+  }
+
+  async openSelfProposal(): Promise<(Record<string, unknown> & { number: number }) | null> {
+    if (!this.#publicPreview)
+      throw new Error("Expected the public Source self-consumer repository");
+    const route = "repos/" + this.#repository + "/pulls";
+    const page = sourceObject(
+      await this.#exchange(route + "?state=open&head=release%2Fnext", "GET", undefined),
+    );
+    if (!Array.isArray(page.items) || page.items.length > 1 || page.next !== null)
+      throw new Error("Source proposal history is ambiguous");
+    if (page.items.length === 0) return null;
+    const number = sourceNumber(sourceObject(page.items[0]).number);
+    const pull = sourceObject(await this.#exchange(route + "/" + number, "GET", undefined));
+    if (pull.number !== number) throw new Error("Source proposal response has a different number");
+    return { ...pull, number };
   }
 
   async pull(number: number) {

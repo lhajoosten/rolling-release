@@ -26,6 +26,13 @@ function protectedForgeBase(env: NodeJS.ProcessEnv) {
 
 type SourceJobRoute = "" | "/ci/rules" | "/tag-rules" | `/releases/tags/${string}`;
 
+type DraftProposal = {
+  base: "main";
+  head: "release/next";
+  title: string;
+  body: string;
+  draft: true;
+};
 type PublishedRelease = { tag: string; name: string; body: string; draft: false };
 
 /** Diagnostics are constant labels only. CI credentials and environment values never appear. */
@@ -77,17 +84,20 @@ export function requireSourceJob(
 
   const base = url.href.replace(/\/$/u, "");
 
-  async function request(path: SourceJobRoute | "/releases", release?: PublishedRelease) {
-    if ((path === "/releases") !== Boolean(release))
+  async function request(
+    path: SourceJobRoute | "/releases" | "/pulls",
+    body?: PublishedRelease | DraftProposal,
+  ) {
+    if ((path === "/releases" || path === "/pulls") !== Boolean(body))
       throw new Error("Invalid Source protected release operation");
-    if (!/^(?:|\/ci\/rules|\/tag-rules|\/releases(?:\/tags\/v\d+\.\d+\.\d+)?)$/u.test(path))
+    if (!/^(?:|\/ci\/rules|\/tag-rules|\/pulls|\/releases(?:\/tags\/v\d+\.\d+\.\d+)?)$/u.test(path))
       throw new Error("Invalid Source protected repository route");
     const response = await fetcher(base + "/repos/" + repository + path, {
-      method: release ? "POST" : "GET",
+      method: body ? "POST" : "GET",
       headers: { authorization: "Bearer " + token, "content-type": "application/json" },
       redirect: "error",
       signal: AbortSignal.timeout(10_000),
-      ...(release ? { body: JSON.stringify(release) } : {}),
+      ...(body ? { body: JSON.stringify(body) } : {}),
     }).catch(() => {
       throw new Error("Source protected job could not reach its workflow forge API (" + path + ")");
     });
@@ -109,6 +119,14 @@ export function requireSourceJob(
     repository,
     read: (path: SourceJobRoute) => request(path),
     publish: (release: PublishedRelease) => request("/releases", release),
+    createDraft: (title: string, body: string) => {
+      if (
+        repository !== selfRepository ||
+        !/^chore\(release\): prepare v\d+\.\d+\.\d+$/u.test(title)
+      )
+        throw new Error("Invalid protected Source proposal operation");
+      return request("/pulls", { title, body, base: "main", head: "release/next", draft: true });
+    },
   };
 }
 
@@ -129,11 +147,10 @@ export function verifySourceJobRepository(metadata: unknown, repository = source
     );
 }
 
-export async function requireSourceReleaseRules(
+export async function requireSourceMainRule(
   job: Pick<ReturnType<typeof requireSourceJob>, "read">,
 ) {
   const rules = await job.read("/ci/rules");
-  const tags = await job.read("/tag-rules");
   if (
     !Array.isArray(rules) ||
     !rules
@@ -144,9 +161,18 @@ export async function requireSourceReleaseRules(
           rule.requirePull === true &&
           rule.requireUpToDate === true &&
           rule.requireLinearHistory === true,
-      ) ||
-    !Array.isArray(tags) ||
-    !tags.map(sourceObject).some((rule) => rule.pattern === "v*")
+      )
   )
-    throw new Error("Source requires native main pull-request and stable tag protection");
+    throw new Error(
+      "Source requires native main pull-request protection with up-to-date linear merges",
+    );
+}
+
+export async function requireSourceReleaseRules(
+  job: Pick<ReturnType<typeof requireSourceJob>, "read">,
+) {
+  await requireSourceMainRule(job);
+  const tags = await job.read("/tag-rules");
+  if (!Array.isArray(tags) || !tags.map(sourceObject).some((rule) => rule.pattern === "v*"))
+    throw new Error("Source requires native stable tag protection");
 }
