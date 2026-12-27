@@ -1,5 +1,26 @@
 # Changelog
 
+## v1.3.0
+
+### ✨ Features
+
+- preview release plans and inspect exact landings ([#248](https://source.tanstack.com/@lhajoosten/rolling-release/pull/248)) by [@lhajoosten](https://source.tanstack.com/@lhajoosten)
+- rehearse release proposals and protected publication ([#249](https://source.tanstack.com/@lhajoosten/rolling-release/pull/249)) by [@lhajoosten](https://source.tanstack.com/@lhajoosten)
+- prepare native Source self-releases ([#252](https://source.tanstack.com/@lhajoosten/rolling-release/pull/252)) by [@lhajoosten](https://source.tanstack.com/@lhajoosten)
+
+### 🐛 Fixes
+
+- diagnose and recover the approved private pilot release ([#250](https://source.tanstack.com/@lhajoosten/rolling-release/pull/250)) by [@lhajoosten](https://source.tanstack.com/@lhajoosten)
+- publish verified private Source OCI images ([#251](https://source.tanstack.com/@lhajoosten/rolling-release/pull/251)) by [@lhajoosten](https://source.tanstack.com/@lhajoosten)
+- create release drafts with Source CI credentials ([#253](https://source.tanstack.com/@lhajoosten/rolling-release/pull/253)) by [@lhajoosten](https://source.tanstack.com/@lhajoosten)
+- confirm Source release drafts by number ([#255](https://source.tanstack.com/@lhajoosten/rolling-release/pull/255)) by [@lhajoosten](https://source.tanstack.com/@lhajoosten)
+- verify Source squash heads through commit detail ([#256](https://source.tanstack.com/@lhajoosten/rolling-release/pull/256)) by [@lhajoosten](https://source.tanstack.com/@lhajoosten)
+- verify refreshed proposals and exact picked installations ([#257](https://source.tanstack.com/@lhajoosten/rolling-release/pull/257)) by [@lhajoosten](https://source.tanstack.com/@lhajoosten)
+
+### 🔧 Internal maintenance
+
+- Update 2 packages in commitlint ([#246](https://source.tanstack.com/@lhajoosten/rolling-release/pull/246)) by [@up-keep-bot&#91;bot&#93;](https://source.tanstack.com/@up-keep-bot%5Bbot%5D)
+
 ## v1.2.0
 
 ### ✨ Features

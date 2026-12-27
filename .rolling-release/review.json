@@ -1,28 +1,83 @@
 {
   "schema": 1,
-  "producer": "799dfeddf558a1906cbacbf5c4b85310920156b9",
+  "provider": "source",
+  "producer": "7f725245ad624fa7b152ea319d305ddb16bb0465",
   "repository": "lhajoosten/rolling-release",
   "branch": "main",
-  "baseline": "8a37c8a53c9cb30c8f5303ed9ceace6e83c03a1b",
-  "source": "799dfeddf558a1906cbacbf5c4b85310920156b9",
-  "previousVersion": "1.1.1",
+  "baseline": "1319b2c6e9e7fc74cd2d63184635aef99546ddc7",
+  "source": "7f725245ad624fa7b152ea319d305ddb16bb0465",
+  "previousVersion": "1.2.0",
   "changes": [
     {
-      "number": 244,
-      "title": "feat(controller): recover releases after a metadata-only history rewrite",
+      "number": 246,
+      "title": "chore(deps): Update 2 packages in commitlint",
+      "author": "up-keep-bot[bot]",
+      "requiredAction": null
+    },
+    {
+      "number": 248,
+      "title": "feat(source): preview release plans and inspect exact landings",
+      "author": "lhajoosten",
+      "requiredAction": null
+    },
+    {
+      "number": 249,
+      "title": "feat(source): rehearse release proposals and protected publication",
+      "author": "lhajoosten",
+      "requiredAction": null
+    },
+    {
+      "number": 250,
+      "title": "fix(source): diagnose and recover the approved private pilot release",
+      "author": "lhajoosten",
+      "requiredAction": null
+    },
+    {
+      "number": 251,
+      "title": "fix: publish verified private Source OCI images",
+      "author": "lhajoosten",
+      "requiredAction": null
+    },
+    {
+      "number": 252,
+      "title": "feat: prepare native Source self-releases",
+      "author": "lhajoosten",
+      "requiredAction": null
+    },
+    {
+      "number": 253,
+      "title": "fix: create release drafts with Source CI credentials",
+      "author": "lhajoosten",
+      "requiredAction": null
+    },
+    {
+      "number": 255,
+      "title": "fix: confirm Source release drafts by number",
+      "author": "lhajoosten",
+      "requiredAction": null
+    },
+    {
+      "number": 256,
+      "title": "fix: verify Source squash heads through commit detail",
+      "author": "lhajoosten",
+      "requiredAction": null
+    },
+    {
+      "number": 257,
+      "title": "fix(source): verify refreshed proposals and exact picked installations",
       "author": "lhajoosten",
       "requiredAction": null
     }
   ],
-  "version": "1.2.0",
+  "version": "1.3.0",
   "files": [
     {
       "path": "CHANGELOG.md",
-      "sha256": "2f0cf84128b371e3ce467a82e4215e1a793801d792f64357285129f6bcd12940"
+      "sha256": "9624702d8d6fc912eae666ebb753d645c8abe3d647145299adb1a1ec28554f62"
     },
     {
       "path": "package.json",
-      "sha256": "b7e26d16aca989bf2618063bc3c2eba12bc782659149d643e8e113e2b3eeb0ca"
+      "sha256": "394d36a23fc13e65ba7dcf148bc60ce4c4ed0f2e05a40e2074b9b5b803b29941"
     }
   ]
 }
