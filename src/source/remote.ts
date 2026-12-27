@@ -11,10 +11,17 @@ const stableTag = /^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/u;
 const readActions = ["pulls:read", "contents:read"] as const;
 const pilotActions = [...readActions, "contents:write", "pulls:create", "surfaces:write"] as const;
 
-type Read = { kind: "pull"; number: number } | { kind: "release"; tag: string };
+type Read =
+  | { kind: "pilot-commit"; head: string }
+  | { kind: "pull"; number: number }
+  | { kind: "release"; tag: string };
 type SourceReaderOptions = {
   request?: typeof fetch;
-  disposablePilot?: { repository: string; installation: string };
+  disposablePilot?: {
+    repository: string;
+    installation: string;
+    pickedRepositories?: string | undefined;
+  };
   selfConsumer?: true;
 };
 
@@ -88,6 +95,7 @@ export class SourceReader {
   readonly #canPropose: boolean;
   readonly #actions: readonly string[];
   readonly #publicPreview: boolean;
+  readonly #picked: readonly string[];
   #token: Promise<{ token: string; expiresAt: number }> | undefined;
 
   constructor(
@@ -112,6 +120,18 @@ export class SourceReader {
     this.#canPropose = Boolean(
       pilot && this.#repository === pilotRepository && install === pilotInstallation,
     );
+    // A picked installation can be shared. Only accept an independently
+    // approved, exact same-owner set. Routes stay bound to the single target.
+    const picked = pilot?.pickedRepositories?.split(",") ?? [this.#repository];
+    const owner = this.#repository.split("/")[0] + "/";
+    if (
+      picked.length > 500 ||
+      !picked.includes(this.#repository) ||
+      !picked.every((name) => name.startsWith(owner) && repoName(name) === name) ||
+      new Set(picked.map((name) => name.toLowerCase())).size !== picked.length
+    )
+      throw new Error("Invalid protected Source picked repository list");
+    this.#picked = Object.freeze(picked);
     this.#actions = pilot ? pilotActions : readActions;
     this.#fetch = options.request ?? fetch;
   }
@@ -128,6 +148,12 @@ export class SourceReader {
       path = "app/installs/" + this.#install + "/token";
       method = "POST";
       token = this.#secret;
+    } else if (
+      operation.kind === "pilot-commit" &&
+      this.#canPropose &&
+      /^[0-9a-f]{40}$/u.test(operation.head)
+    ) {
+      path = repo + "commits/" + operation.head;
     } else if (operation.kind === "pull") {
       path = repo + "pulls/" + sourceNumber(operation.number);
     } else if (
@@ -202,7 +228,7 @@ export class SourceReader {
           ? Date.parse(raw.expiresAt)
           : NaN;
     const now = Date.now();
-    const { actions } = raw;
+    const { actions, repos } = raw;
     if (
       typeof raw.token !== "string" ||
       !raw.token ||
@@ -212,9 +238,9 @@ export class SourceReader {
       !Array.isArray(actions) ||
       actions.length !== this.#actions.length ||
       !this.#actions.every((action) => actions.includes(action)) ||
-      !Array.isArray(raw.repos) ||
-      raw.repos.length !== 1 ||
-      raw.repos[0] !== this.#repository
+      !Array.isArray(repos) ||
+      repos.length !== this.#picked.length ||
+      !this.#picked.every((name) => repos.includes(name))
     )
       throw new Error(
         "Source installation token does not match the selected repository, permissions or expiry",
@@ -389,6 +415,19 @@ export class SourceReader {
         await new Promise((resolve) => setTimeout(resolve, 250 * 2 ** attempt));
       }
     }
+  }
+
+  async pilotCommitTree(head: string) {
+    if (!this.#canPropose || !/^[0-9a-f]{40}$/u.test(head))
+      throw new Error("Expected an exact commit in the approved Source pilot");
+    const commit = sourceObject(await this.#read({ kind: "pilot-commit", head }));
+    if (
+      commit.sha !== head ||
+      typeof commit.tree !== "string" ||
+      !/^[0-9a-f]{40}$/u.test(commit.tree)
+    )
+      throw new Error("Source pilot commit detail did not verify the exact PR head tree");
+    return commit.tree;
   }
 
   async selfCommitTree(head: string) {

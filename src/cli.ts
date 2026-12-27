@@ -139,6 +139,7 @@ async function inspectSource(
           disposablePilot: {
             repository: environment.ROLLING_RELEASE_SOURCE_PILOT_REPOSITORY ?? "",
             installation: environment.ROLLING_RELEASE_SOURCE_PILOT_INSTALLATION ?? "",
+            pickedRepositories: environment.ROLLING_RELEASE_SOURCE_PICKED_REPOSITORIES,
           },
         }
       : self

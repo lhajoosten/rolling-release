@@ -12,7 +12,7 @@ Rolling Release is a GitHub Actions release bot for repositories that ship one s
 
 ## TanStack Source pilot
 
-[Source preview and capability decision](docs/source-pilot.md) describes the offline, read-only pilot. Source proposal, promotion and publication writes remain disabled.
+The [native Source workflow](docs/source-self-consumer.md) opens a draft on `release/next` in this repository. A maintainer marks it ready and merges it. Retries preserve that choice. The protected publisher remains disabled here pending registry setup. The [private pilot](docs/source-pilot.md) covers verification and recovery.
 
 ## Protect the release branch
 

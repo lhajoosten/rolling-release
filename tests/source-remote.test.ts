@@ -175,3 +175,92 @@ void test("pilot proposal uses an absent-ref compare-and-set and reuses only its
   await assert.rejects(propose(), /conflicts/u);
   assert.equal(uploads, 1);
 });
+
+void test("a shared picked pilot verifies the whole grant and binds every read to one repository", async () => {
+  const repository = "acme/widget";
+  let repos: unknown = [];
+  let reads = 0;
+  const reader = (pickedRepositories: string) =>
+    new SourceReader(repository, "install", "fixture", {
+      disposablePilot: { repository, installation: "install", pickedRepositories },
+      request: async (url, options) => {
+        if (options?.method === "POST") {
+          assert.equal(url, "https://source.tanstack.com/api/v1/app/installs/install/token");
+          return Response.json({
+            ...installation,
+            repos,
+            actions: [...scopes, "contents:write", "pulls:create", "surfaces:write"],
+          });
+        }
+        assert.equal(options?.method, "GET");
+        assert.equal(url, "https://source.tanstack.com/api/v1/repos/acme/widget/pulls/7");
+        reads++;
+        return Response.json(response);
+      },
+    });
+  for (const invalid of [
+    "acme/second",
+    "acme/widget,acme/WIDGET",
+    "acme/widget,other/repo",
+    "acme/widget,acme/..",
+  ])
+    assert.throws(() => reader(invalid), /repository/u);
+  const remote = reader("acme/widget,acme/second");
+  for (const invalid of [
+    "all",
+    [repository],
+    [repository, repository],
+    [repository, "other/second"],
+    [repository, "acme/second", "acme/extra"],
+  ]) {
+    repos = invalid;
+    await assert.rejects(remote.pull(7), /installation token/u);
+  }
+  assert.equal(reads, 0);
+  repos = ["acme/second", repository];
+  assert.equal((await remote.pull(7)).landing, landing);
+  assert.equal(reads, 1);
+});
+
+void test("only the bound private pilot reads an exact deleted squash head", async () => {
+  const repository = "lhajoosten/source-app-pilot";
+  const approved = "27ba623e-1f3a-43ad-881f-fed6f072e31b";
+  let json = { sha: head, tree: landing };
+  let calls = 0;
+  const reader = (id: string) =>
+    new SourceReader(repository, id, "fixture", {
+      disposablePilot: { repository, installation: id },
+      request: async (url, init) => {
+        calls++;
+        if (init?.method === "POST") {
+          assert.equal(
+            url,
+            "https://source.tanstack.com/api/v1/app/installs/" + approved + "/token",
+          );
+          return Response.json({
+            ...installation,
+            repos: [repository],
+            actions: [...scopes, "contents:write", "pulls:create", "surfaces:write"],
+          });
+        }
+        assert.equal(init?.method, "GET");
+        assert.equal(init.redirect, "error");
+        assert.equal(new Headers(init.headers).get("authorization"), "Bearer fixture");
+        assert.equal(
+          url,
+          "https://source.tanstack.com/api/v1/repos/" + repository + "/commits/" + head,
+        );
+        return Response.json(json);
+      },
+    });
+  const client = reader(approved);
+  await assert.rejects(reader("other").pilotCommitTree(head), /approved Source pilot/u);
+  await assert.rejects(client.pilotCommitTree("../main"), /approved Source pilot/u);
+  assert.equal(calls, 0);
+  assert.equal(await client.pilotCommitTree(head), landing);
+  json = { sha: parent, tree: landing };
+  await assert.rejects(client.pilotCommitTree(head), /exact PR head tree/u);
+  json = { sha: head, tree: "main" };
+  await assert.rejects(client.pilotCommitTree(head), /exact PR head tree/u);
+  assert.equal(calls, 4);
+});

@@ -6,10 +6,10 @@ import { ancestor, git } from "../controller/local.ts";
 import { sha } from "../controller/remote.ts";
 import { gitEnvironment } from "../git.ts";
 import { planSource, sourceBlocker, sourceChanges } from "./preview.ts";
-import { selfRepository, type SourceReader, sourceNumber } from "./remote.ts";
+import { pilotRepository, selfRepository, type SourceReader, sourceNumber } from "./remote.ts";
 
 type Reader = Pick<SourceReader, "repository" | "pull" | "release"> &
-  Partial<Pick<SourceReader, "selfCommitTree">>;
+  Partial<Pick<SourceReader, "selfCommitTree" | "pilotCommitTree">>;
 type ExpectedLandingTag = { tag: string; landing: string };
 const stable = /^refs\/tags\/v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/u;
 
@@ -109,7 +109,11 @@ export async function planFromSource(
     pulls.push({ ...pull, repository: remote.repository, state: "merged", base: "main" });
   }
   const headTree =
-    remote.repository === selfRepository ? remote.selfCommitTree?.bind(remote) : undefined;
+    remote.repository === selfRepository
+      ? remote.selfCommitTree?.bind(remote)
+      : remote.repository === pilotRepository
+        ? remote.pilotCommitTree?.bind(remote)
+        : undefined;
   const changes = await sourceChanges(root, remote.repository, baseline, source, pulls, headTree);
   return planSource(
     root,
@@ -122,6 +126,30 @@ export async function planFromSource(
     config,
     "source",
   );
+}
+
+async function matchesLanding(
+  root: string,
+  remote: Reader,
+  pull: Awaited<ReturnType<Reader["pull"]>>,
+) {
+  // A deleted squash head may remain visible only through Source commit detail.
+  // Local objects take precedence and two-parent merges always require them.
+  if (remote.repository === pilotRepository && remote.pilotCommitTree) {
+    const present = await git(root, "cat-file", "-e", pull.head + "^{commit}").then(
+      () => true,
+      () => false,
+    );
+    if (!present) {
+      const parents = (await git(root, "show", "-s", "--format=%P", pull.landing)).trim();
+      return (
+        parents === pull.parent &&
+        (await remote.pilotCommitTree(pull.head)) ===
+          (await git(root, "rev-parse", pull.landing + "^{tree}")).trim()
+      );
+    }
+  }
+  return verifyLandingTree(root, pull.landing, pull.head, pull.parent);
 }
 
 export async function verifySourceLanding(
@@ -145,7 +173,7 @@ export async function verifySourceLanding(
     pull.headRepository !== remote.repository ||
     pull.landing !== sha(input.landing) ||
     !(await ancestor(root, pull.landing, main)) ||
-    !(await verifyLandingTree(root, pull.landing, pull.head, pull.parent))
+    !(await matchesLanding(root, remote, pull))
   )
     throw new Error("Source proposal identity or exact landing does not match");
   const plan = await planFromSource(root, remote, input.producer, pull.parent, input.numbers);
@@ -155,7 +183,7 @@ export async function verifySourceLanding(
     pull.body !== plan.review.markdown
   )
     throw new Error("Source proposal text differs from the deterministic release plan");
-  await verifyGeneratedTree(root, pull.parent, pull.head, plan.files);
+  await verifyGeneratedTree(root, pull.parent, pull.landing, plan.files);
 
   const tag = "v" + plan.review.version;
   const ref = "refs/tags/" + tag;

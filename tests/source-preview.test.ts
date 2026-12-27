@@ -716,6 +716,7 @@ void test("native draft confirmation uses the created number even when the filte
   const source = (await git(root, "rev-parse", "HEAD")).trim();
 
   let listHasDraft = false;
+  let advanced = "";
   let detailReads = 0;
   let created = 0;
   let detail: Record<string, unknown> = {};
@@ -723,6 +724,22 @@ void test("native draft confirmation uses the created number even when the filte
     assert.equal(options?.method, "GET");
     assert.equal(new Headers(options?.headers).has("Authorization"), false);
     const pulls = "https://source.tanstack.com/api/v1/repos/" + selfRepository + "/pulls";
+    if (url === pulls + "/8" && advanced) {
+      return Response.json({
+        number: 8,
+        state: "merged",
+        base: "main",
+        baseSha: source,
+        headSha: advanced,
+        mergeCommitSha: advanced,
+        mergedBy: "maintainer",
+        mergedAt: 124,
+        title: "fix: newer landing",
+        body: "",
+        head: "fix",
+        author: "alice",
+      });
+    }
     if (url === pulls + "/7") {
       return Response.json({
         number: 7,
@@ -766,6 +783,7 @@ void test("native draft confirmation uses the created number even when the filte
   );
   detail = {
     number: 254,
+    author: "tanstack-source",
     state: "open",
     draft: true,
     headRepo: selfRepository,
@@ -808,6 +826,69 @@ void test("native draft confirmation uses the created number even when the filte
   });
   detail.headSha = baseline;
   await assert.rejects(write(), /Open Source proposal differs from the exact plan/u);
+  await git(root, "commit", "--allow-empty", "-m", "fix: newer landing");
+  advanced = (await git(root, "rev-parse", "HEAD")).trim();
+  const next = await planFromSource(root, remote, advanced, advanced, [7, 8]);
+  if (next.kind !== "release") throw new Error("Expected refreshed release");
+  const canonical = await preparePilotCommit(
+    root,
+    advanced,
+    title,
+    next.files,
+    false,
+    "Rolling Release CI",
+  );
+  const refresh = async (tree: string, first: string, second: string) =>
+    (
+      await git(root, "commit-tree", tree + "^{tree}", "-p", first, "-p", second, "-m", title)
+    ).trim();
+  const updated = await refresh(canonical.head, advanced, head);
+  refs.set("refs/heads/main", advanced);
+  detail.baseSha = advanced;
+  const setHead = (value: string) => {
+    detail.headSha = value;
+    refs.set("refs/heads/release/next", value);
+  };
+  setHead(updated);
+  const retry = () =>
+    createNativeProposal(root, remote, job, advanced, [7, 8], async () => refs, "");
+  await assert.rejects(retry(), /Open Source proposal differs/u);
+  detail.body = next.review.markdown;
+  const expected = { number: 254, draft: false, head: updated, version: "1.3.0", created: false };
+  assert.deepEqual(await retry(), expected);
+  assert.deepEqual(await retry(), expected);
+  detail.author = "unrelated";
+  await assert.rejects(retry(), /Open Source proposal differs/u);
+  detail.author = "tanstack-source";
+  setHead(await refresh(canonical.head, head, advanced));
+  await assert.rejects(retry(), /Source refresh differs/u);
+  setHead(await refresh(canonical.head, advanced, source));
+  await assert.rejects(retry(), /earlier proposal base/u);
+  const altered = new Map(next.files);
+  altered.set(
+    ".rolling-release/review.json",
+    serializeReview({ ...next.review, producer: source }),
+  );
+  const tampered = await preparePilotCommit(root, advanced, title, altered);
+  setHead(await refresh(tampered.head, advanced, head));
+  await assert.rejects(retry(), /Source refresh differs/u);
+  setHead(updated);
+  let reads = 0;
+  await assert.rejects(
+    createNativeProposal(
+      root,
+      remote,
+      job,
+      advanced,
+      [7, 8],
+      async () => {
+        if (++reads === 2) refs.set("refs/heads/main", source);
+        return refs;
+      },
+      "",
+    ),
+    /conflicts with the expected plan/u,
+  );
   assert.equal(created, 1);
 });
 
@@ -833,4 +914,111 @@ void test("public Source commit detail must name the exact requested head and tr
   await assert.rejects(remote.selfCommitTree(head), /exact PR head tree/u);
   commit = { sha: head, tree: "not-an-object-id" };
   await assert.rejects(remote.selfCommitTree(head), /exact PR head tree/u);
+});
+
+void test("private pilot verifies deleted squash heads against the full landing and regenerated files", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "source-squash-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await git(root, "init", "-b", "main");
+  async function commit() {
+    await git(root, "add", ".");
+    await git(
+      root,
+      "-c",
+      "user.name=Fixture",
+      "-c",
+      "user.email=fixture@example.invalid",
+      "-c",
+      "commit.gpgsign=false",
+      "commit",
+      "-m",
+      "fixture",
+    );
+    return (await git(root, "rev-parse", "HEAD")).trim();
+  }
+  await writeFile(join(root, "CHANGELOG.md"), "# Changelog\n\n## v1.2.3\n\nOriginal.\n");
+  await writeFile(join(root, "package.json"), '{"name":"widget","version":"1.2.3"}\n');
+  const baseline = await commit();
+  await git(root, "tag", "v1.2.3");
+  await writeFile(join(root, "feature.txt"), "feature\n");
+  const source = await commit();
+  const repository = "lhajoosten/source-app-pilot";
+  const feature = {
+    headRepository: repository,
+    number: 7,
+    headRef: "feat/widget",
+    title: "feat(widget): add export",
+    author: "alice",
+    mergedBy: "maintainer",
+    body: "",
+    parent: baseline,
+    head: "a".repeat(40),
+    landing: source,
+  };
+  const tree = async (commitId: string) =>
+    (await git(root, "rev-parse", commitId + "^{tree}")).trim();
+  const trees = new Map([[feature.head, await tree(source)]]);
+  let proposal = feature;
+  const remote = {
+    repository,
+    pull: async (n: number) => (n === 7 ? feature : proposal),
+    release: async () => null,
+    pilotCommitTree: async (head: string) => {
+      const result = trees.get(head);
+      assert.ok(result);
+      return result;
+    },
+  };
+  const plan = await planFromSource(root, remote, baseline, source, [7]);
+  if (plan.kind !== "release") throw new Error("Expected a release");
+  await mkdir(join(root, ".rolling-release"));
+  for (const [file, bytes] of plan.files) await writeFile(join(root, file), bytes);
+  const landing = await commit();
+  proposal = {
+    ...feature,
+    number: 8,
+    author: "rolling-release[app]",
+    headRef: "release/pilot-" + source,
+    title: "chore(release): prepare v1.3.0",
+    body: plan.review.markdown,
+    parent: source,
+    head: "b".repeat(40),
+    landing,
+  };
+  const check = () =>
+    verifySourceLanding(root, remote, new Map([["refs/heads/main", proposal.landing]]), {
+      producer: baseline,
+      proposal: 8,
+      bot: proposal.author,
+      landing: proposal.landing,
+      numbers: [7],
+    });
+  trees.set(proposal.head, await tree(landing));
+  assert.equal((await check()).landing, landing);
+  trees.set(proposal.head, await tree(source));
+  await assert.rejects(check(), /exact landing/u);
+  trees.set(proposal.head, await tree(landing));
+  trees.set(feature.head, await tree(baseline));
+  await assert.rejects(check(), /Source head tree differs/u);
+  trees.set(feature.head, await tree(source));
+  await writeFile(join(root, ".rolling-release/review.json"), "{}\n");
+  await git(root, "add", ".");
+  const forged = (
+    await git(
+      root,
+      "-c",
+      "user.name=Fixture",
+      "-c",
+      "user.email=fixture@example.invalid",
+      "commit-tree",
+      (await git(root, "write-tree")).trim(),
+      "-p",
+      source,
+      "-m",
+      "forged",
+    )
+  ).trim();
+  proposal = { ...proposal, landing: forged };
+  trees.set(proposal.head, await tree(forged));
+  await assert.rejects(check(), /generated|proposal|tree|review/iu);
 });
