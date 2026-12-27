@@ -8,7 +8,8 @@ import { gitEnvironment } from "../git.ts";
 import { planSource, sourceBlocker, sourceChanges } from "./preview.ts";
 import { selfRepository, type SourceReader, sourceNumber } from "./remote.ts";
 
-type Reader = Pick<SourceReader, "repository" | "pull" | "release">;
+type Reader = Pick<SourceReader, "repository" | "pull" | "release"> &
+  Partial<Pick<SourceReader, "selfCommitTree">>;
 type ExpectedLandingTag = { tag: string; landing: string };
 const stable = /^refs\/tags\/v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/u;
 
@@ -105,10 +106,11 @@ export async function planFromSource(
   const pulls = [];
   for (const number of ids) {
     const pull = await remote.pull(number);
-    if (remote.repository === selfRepository) await fetchSourceHead(root, pull.head);
     pulls.push({ ...pull, repository: remote.repository, state: "merged", base: "main" });
   }
-  const changes = await sourceChanges(root, remote.repository, baseline, source, pulls);
+  const headTree =
+    remote.repository === selfRepository ? remote.selfCommitTree?.bind(remote) : undefined;
+  const changes = await sourceChanges(root, remote.repository, baseline, source, pulls, headTree);
   return planSource(
     root,
     remote.repository,

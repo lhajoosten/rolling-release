@@ -104,6 +104,22 @@ void test("Source preview binds a complete linear range and reproduces reviewed 
   await assert.rejects(sourceChanges(root, repository, source, source, [pull]), /exactly/u);
   assert.equal(await git(root, "status", "--porcelain"), "");
 
+  const deletedHead = "f".repeat(40);
+  const immutableTree = (await git(root, "rev-parse", source + "^{tree}")).trim();
+  const squashedPull = { ...pull, head: deletedHead };
+  await assert.rejects(preview([squashedPull]));
+  assert.deepEqual(
+    await sourceChanges(root, repository, baseline, source, [squashedPull], async (oid) => {
+      assert.equal(oid, deletedHead);
+      return immutableTree;
+    }),
+    result.changes,
+  );
+  await assert.rejects(
+    sourceChanges(root, repository, baseline, source, [squashedPull], async () => baseline),
+    /Source head tree differs/u,
+  );
+
   const appAuthor = "upkeep-bot[app]";
   await assert.rejects(preview([{ ...pull, author: appAuthor }]), /Invalid author for PR #7/u);
   const feature = mergedPull(
@@ -793,4 +809,28 @@ void test("native draft confirmation uses the created number even when the filte
   detail.headSha = baseline;
   await assert.rejects(write(), /Open Source proposal differs from the exact plan/u);
   assert.equal(created, 1);
+});
+
+void test("public Source commit detail must name the exact requested head and tree", async () => {
+  const head = "a".repeat(40);
+  const tree = "b".repeat(40);
+  let commit = { sha: head, tree };
+  const remote = new SourceReader(selfRepository, "", "", {
+    selfConsumer: true,
+    request: async (url, options) => {
+      assert.equal(
+        url,
+        "https://source.tanstack.com/api/v1/repos/" + selfRepository + "/commits/" + head,
+      );
+      assert.equal(options?.method, "GET");
+      assert.equal(options?.redirect, "error");
+      assert.equal(new Headers(options?.headers).has("Authorization"), false);
+      return Response.json(commit);
+    },
+  });
+  assert.equal(await remote.selfCommitTree(head), tree);
+  commit = { sha: tree, tree };
+  await assert.rejects(remote.selfCommitTree(head), /exact PR head tree/u);
+  commit = { sha: head, tree: "not-an-object-id" };
+  await assert.rejects(remote.selfCommitTree(head), /exact PR head tree/u);
 });

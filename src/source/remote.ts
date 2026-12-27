@@ -391,6 +391,20 @@ export class SourceReader {
     }
   }
 
+  async selfCommitTree(head: string) {
+    if (!this.#publicPreview || !isFullGitObjectId(head))
+      throw new Error("Expected an exact commit in the public Source self-consumer repository");
+    const route = "repos/" + this.#repository + "/commits/" + head;
+    const commit = sourceObject(await this.#exchange(route, "GET", undefined));
+    if (
+      commit.sha !== head ||
+      !isFullGitObjectId(commit.tree) ||
+      commit.tree.length !== head.length
+    )
+      throw new Error("Source commit detail did not verify the exact PR head tree");
+    return commit.tree;
+  }
+
   async pull(number: number) {
     return mergedPull(await this.#read({ kind: "pull", number: sourceNumber(number) }), number);
   }

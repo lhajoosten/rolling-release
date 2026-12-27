@@ -49,6 +49,7 @@ export async function sourceChanges(
   baseline: string,
   source: string,
   rows: unknown,
+  readSquashedHeadTree?: (head: string) => Promise<string>,
 ): Promise<Change[]> {
   const range = await inspectPendingRelease(
     root,
@@ -89,11 +90,18 @@ export async function sourceChanges(
           throw new Error("Ambiguous Source merge history at " + commit);
       }
     }
-    await inspectCommit(root, item.head);
-    if (
-      (await git(root, "rev-parse", item.head + "^{tree}")) !==
-      (await git(root, "rev-parse", cursor + "^{tree}"))
-    )
+    const landingTree = (await git(root, "rev-parse", cursor + "^{tree}")).trim();
+    let headTree: string;
+    try {
+      headTree = (await git(root, "rev-parse", item.head + "^{commit}^{tree}")).trim();
+    } catch (error) {
+      // The exact original head may be unavailable to Git after a squash and
+      // branch deletion. Only a native caller can supply its canonical tree.
+      // Two-parent merges still require the local object and full side history.
+      if (parentShas.length !== 1 || !readSquashedHeadTree) throw error;
+      headTree = await readSquashedHeadTree(item.head);
+    }
+    if (headTree !== landingTree)
       throw new Error("Source head tree differs from landing at " + cursor);
     changes.push(item.change);
     byLanding.delete(cursor);
