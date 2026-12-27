@@ -12,11 +12,11 @@ import {
   verifySourceLanding,
 } from "./source/lifecycle.ts";
 import { publishSourceFromProtectedJob } from "./source/publish.ts";
-import { createPilotProposal } from "./source/proposal.ts";
+import { createNativeProposal, createPilotProposal } from "./source/proposal.ts";
 import { SourceReader, selfRepository, sourceNumber } from "./source/remote.ts";
 import {
   requireSourceJob,
-  requireSourceReleaseRules,
+  requireSourceMainRule,
   verifySourceJobRepository,
 } from "./source/job-context.ts";
 import { selfProposalRef, selfPullNumbers } from "./source/self-consumer.ts";
@@ -115,19 +115,17 @@ async function inspectSource(
   if (mode !== "read-only" && mode !== "disposable-pilot" && !self)
     throw new Error("Unknown Source installation mode");
   let origin: string | undefined;
+  let job: ReturnType<typeof requireSourceJob> | undefined;
   if (self) {
     if (repository !== selfRepository)
       throw new Error("Source self-consumer requires the exact provider repository");
     const checkout = (await git(root, "rev-parse", "HEAD")).trim();
     if (write) {
-      // The app credential belongs to the proposal client, never the CI token transport.
-      const context = { ...environment };
-      delete context.ROLLING_RELEASE_SOURCE_APP_SECRET;
-      const job = requireSourceJob(context, checkout);
+      job = requireSourceJob(environment, checkout);
       if (job.repository !== repository || producer !== checkout)
         throw new Error("Source proposal requires the protected self-consumer checkout");
       verifySourceJobRepository(await job.read(""), repository);
-      await requireSourceReleaseRules(job);
+      await requireSourceMainRule(job);
     }
     if (environment.TSS_REPO === repository && environment.TANSTACK_SOURCE_SHA === checkout)
       origin = await sourceCheckoutOrigin(root, repository);
@@ -144,7 +142,7 @@ async function inspectSource(
           },
         }
       : self
-        ? { selfConsumer: { write } }
+        ? { selfConsumer: true }
         : {},
   );
   const readRefs = () => readSourceRefs(root, remote, true, origin);
@@ -172,7 +170,8 @@ async function inspectSource(
       throw new Error(
         "The landed GitHub bot release/next still exists. An owner must retire that exact ref first.",
       );
-    return createPilotProposal(root, remote, producer, numbers, readRefs);
+    if (!job || !origin) throw new Error("Source proposal requires the native protected checkout");
+    return createNativeProposal(root, remote, job, source, numbers, readRefs, origin);
   }
   return { ...(await planFromSource(root, remote, producer, source, numbers)), proposalRef };
 }

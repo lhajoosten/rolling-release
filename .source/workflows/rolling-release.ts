@@ -1,8 +1,8 @@
 import { defineWorkflow, manual, push, setup } from "@tanstack-source/ci";
 
 const repository = "lhajoosten/rolling-release";
-// Enable only in a reviewed change after the repository setup in docs/source-self-consumer.md.
-const writesEnabled = false;
+// Enable publication only after the registry setup in docs/source-self-consumer.md.
+const publicationEnabled = false;
 const ociRepository = "";
 const ociHost = ociRepository ? new URL(ociRepository).hostname : undefined;
 const egress = ["source.tanstack.com", "registry.npmjs.org", "nodejs.org"];
@@ -16,8 +16,8 @@ const workflow = defineWorkflow("rolling-release", {
   concurrency: { group: "rolling-release-proposal", cancelInProgress: false },
   checkout: { depth: 0 },
   egress,
-  vars: ["ROLLING_RELEASE_SOURCE_INSTALLATION", "ROLLING_RELEASE_SOURCE_PULLS"],
-  secrets: writesEnabled ? { ROLLING_RELEASE_SOURCE_APP_SECRET: {} } : {},
+  vars: ["ROLLING_RELEASE_SOURCE_PULLS"],
+  permissions: { push: ["release/next"], pulls: "create" },
   steps: [
     setup.node({ version: "26.15.1" }),
     {
@@ -25,8 +25,6 @@ const workflow = defineWorkflow("rolling-release", {
       do: async (ctx) => {
         if (ctx.env.TSS_REPO !== repository || ctx.ref !== "refs/heads/main")
           throw new Error("Release planning requires Rolling Release main");
-        if (writesEnabled && ctx.trust !== "protected")
-          throw new Error("Release proposals require protected main");
         if (ctx.event === "push") {
           if (!ctx.before) throw new Error("Source did not supply the push base");
           const diff = await ctx.sh
@@ -38,24 +36,19 @@ const workflow = defineWorkflow("rolling-release", {
         await ctx.sh`pnpm install --prod --frozen-lockfile --ignore-scripts`;
         await ctx.sh`git fetch --no-tags --no-write-fetch-head origin 'refs/tags/*:refs/tags/*'`;
         const pulls = ctx.vars.ROLLING_RELEASE_SOURCE_PULLS ?? "";
-        if (!writesEnabled) {
+        if (ctx.trust !== "protected") {
           await ctx.sh`ROLLING_RELEASE_SOURCE_MODE=self-consumer ROLLING_RELEASE_SOURCE_REPOSITORY=${repository} ROLLING_RELEASE_PRODUCER_SHA=${ctx.head} ROLLING_RELEASE_SOURCE_PULLS=${pulls} node src/cli.ts source-preview`;
           return;
         }
         const forge = ctx.env.TSS_FORGE_URL;
-        const installation = ctx.vars.ROLLING_RELEASE_SOURCE_INSTALLATION;
-        const secret = ctx.secrets.ROLLING_RELEASE_SOURCE_APP_SECRET;
-        if (!forge || !installation || !secret)
-          throw new Error(
-            "Source proposal requires its protected forge context and app installation",
-          );
-        await ctx.sh`ROLLING_RELEASE_SOURCE_MODE=self-consumer ROLLING_RELEASE_SOURCE_REPOSITORY=${repository} ROLLING_RELEASE_PRODUCER_SHA=${ctx.head} ROLLING_RELEASE_SOURCE_PULLS=${pulls} ROLLING_RELEASE_SOURCE_INSTALLATION=${installation} ROLLING_RELEASE_SOURCE_APP_SECRET=${secret} ROLLING_RELEASE_SOURCE_CREATE_PROPOSAL=true ROLLING_RELEASE_SOURCE_SELF_CONSUMER=true ROLLING_RELEASE_SOURCE_PROTECTED_JOB=true ROLLING_RELEASE_SOURCE_CONTEXT_TRUST=${ctx.trust} ROLLING_RELEASE_SOURCE_CONTEXT_REF=${ctx.ref} ROLLING_RELEASE_SOURCE_CONTEXT_HEAD=${ctx.head} ROLLING_RELEASE_SOURCE_CONTEXT_EVENT=${ctx.event} ROLLING_RELEASE_SOURCE_CONTEXT_FORGE=${forge} node src/cli.ts source-propose`;
+        if (!forge) throw new Error("Source did not supply the protected forge context");
+        await ctx.sh`ROLLING_RELEASE_SOURCE_MODE=self-consumer ROLLING_RELEASE_SOURCE_REPOSITORY=${repository} ROLLING_RELEASE_PRODUCER_SHA=${ctx.head} ROLLING_RELEASE_SOURCE_PULLS=${pulls} ROLLING_RELEASE_SOURCE_CREATE_PROPOSAL=true ROLLING_RELEASE_SOURCE_SELF_CONSUMER=true ROLLING_RELEASE_SOURCE_PROTECTED_JOB=true ROLLING_RELEASE_SOURCE_CONTEXT_TRUST=${ctx.trust} ROLLING_RELEASE_SOURCE_CONTEXT_REF=${ctx.ref} ROLLING_RELEASE_SOURCE_CONTEXT_HEAD=${ctx.head} ROLLING_RELEASE_SOURCE_CONTEXT_EVENT=${ctx.event} ROLLING_RELEASE_SOURCE_CONTEXT_FORGE=${forge} node src/cli.ts source-propose`;
       },
     },
   ],
 });
 
-const configured = writesEnabled
+const configured = publicationEnabled
   ? workflow.job("publish", {
       size: "small",
       timeoutMinutes: 15,
