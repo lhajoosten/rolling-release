@@ -164,9 +164,7 @@ export async function createNativeProposal(
       throw new Error("Source main or release/next conflicts with the expected plan");
     return current;
   }
-  async function matchingPull() {
-    const pull = await remote.openSelfProposal();
-    if (!pull) return null;
+  function matchingPull(pull: Awaited<ReturnType<SourceReader["selfProposal"]>>) {
     if (
       pull.state !== "open" ||
       typeof pull.draft !== "boolean" ||
@@ -182,8 +180,9 @@ export async function createNativeProposal(
     return { number: pull.number, draft: pull.draft };
   }
   const current = await currentRef();
-  const existing = await matchingPull();
-  if (existing) {
+  const open = await remote.openSelfProposal();
+  if (open) {
+    const existing = matchingPull(open);
     if (!current || !(await currentRef()))
       throw new Error("Source proposal has no matching branch");
     return { ...existing, head, version: plan.review.version, created: false };
@@ -196,8 +195,10 @@ export async function createNativeProposal(
   if (!(await currentRef())) throw new Error("Source did not confirm the exact proposal ref");
   const created = sourceObject(await job.createDraft(title, notes));
   const number = sourceNumber(created.number);
-  const saved = await matchingPull();
-  if (saved?.number !== number || !saved.draft || !(await currentRef()))
-    throw new Error("Source did not confirm the exact draft proposal");
+  // Use the identity returned by the successful POST. The branch-filtered
+  // list is for discovery and might not reflect a newly created draft yet.
+  const saved = matchingPull(await remote.selfProposal(number, true));
+  if (!saved.draft) throw new Error("Source created the release proposal without draft status");
+  if (!(await currentRef())) throw new Error("Source did not confirm the draft's exact Git ref");
   return { ...saved, head, version: plan.review.version, created: true };
 }

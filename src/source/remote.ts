@@ -362,10 +362,33 @@ export class SourceReader {
     if (!Array.isArray(page.items) || page.items.length > 1 || page.next !== null)
       throw new Error("Source proposal history is ambiguous");
     if (page.items.length === 0) return null;
-    const number = sourceNumber(sourceObject(page.items[0]).number);
-    const pull = sourceObject(await this.#exchange(route + "/" + number, "GET", undefined));
-    if (pull.number !== number) throw new Error("Source proposal response has a different number");
-    return { ...pull, number };
+    return this.selfProposal(sourceNumber(sourceObject(page.items[0]).number));
+  }
+
+  async selfProposal(
+    number: number,
+    justCreated = false,
+  ): Promise<Record<string, unknown> & { number: number }> {
+    if (!this.#publicPreview)
+      throw new Error("Expected the public Source self-consumer repository");
+    const route = "repos/" + this.#repository + "/pulls/" + sourceNumber(number);
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const pull = sourceObject(await this.#exchange(route, "GET", undefined));
+        if (pull.number !== number)
+          throw new Error("Source proposal response has a different number");
+        return { ...pull, number };
+      } catch (error) {
+        if (
+          !justCreated ||
+          attempt >= 3 ||
+          !(error instanceof SourceReadError) ||
+          error.status !== 404
+        )
+          throw error;
+        await new Promise((resolve) => setTimeout(resolve, 250 * 2 ** attempt));
+      }
+    }
   }
 
   async pull(number: number) {

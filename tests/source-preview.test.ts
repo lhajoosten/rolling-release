@@ -1,4 +1,8 @@
-import { preparePilotCommit, pushNewSourceProposal } from "../src/source/proposal.ts";
+import {
+  createNativeProposal,
+  preparePilotCommit,
+  pushNewSourceProposal,
+} from "../src/source/proposal.ts";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -677,4 +681,116 @@ void test("the native proposal push cannot fast-forward an existing release/next
   await git(bare, "update-ref", proposal, base, head);
   await assert.rejects(pushNewSourceProposal(root, head), /Cannot create the absent Source/u);
   assert.equal((await git(bare, "rev-parse", proposal)).trim(), base);
+});
+
+void test("native draft confirmation uses the created number even when the filtered list lags", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "source-draft-confirmation-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await git(root, "init", "-b", "main");
+  await git(root, "config", "user.name", "Fixture");
+  await git(root, "config", "user.email", "fixture@example.invalid");
+  await git(root, "config", "commit.gpgsign", "false");
+  await writeFile(join(root, "package.json"), '{"name":"widget","version":"1.2.0"}\n');
+  await writeFile(join(root, "CHANGELOG.md"), "# Changelog\n\n## v1.2.0\n");
+  await git(root, "add", ".");
+  await git(root, "commit", "-m", "baseline");
+  const baseline = (await git(root, "rev-parse", "HEAD")).trim();
+  await git(root, "tag", "v1.2.0");
+  await git(root, "commit", "--allow-empty", "-m", "feat: native feature");
+  const source = (await git(root, "rev-parse", "HEAD")).trim();
+
+  let listHasDraft = false;
+  let detailReads = 0;
+  let created = 0;
+  let detail: Record<string, unknown> = {};
+  const visibility: typeof fetch = async (url, options) => {
+    assert.equal(options?.method, "GET");
+    assert.equal(new Headers(options?.headers).has("Authorization"), false);
+    const pulls = "https://source.tanstack.com/api/v1/repos/" + selfRepository + "/pulls";
+    if (url === pulls + "/7") {
+      return Response.json({
+        number: 7,
+        state: "merged",
+        base: "main",
+        baseSha: baseline,
+        headSha: source,
+        mergeCommitSha: source,
+        mergedBy: "maintainer",
+        mergedAt: 123,
+        title: "feat: native feature",
+        body: "",
+        head: "feature",
+        author: "alice",
+      });
+    }
+    if (url === pulls + "?state=open&head=release%2Fnext") {
+      return Response.json({ items: listHasDraft ? [{ number: 254 }] : [], next: null });
+    }
+    assert.equal(url, pulls + "/254");
+    assert.equal(created, 1);
+    if (++detailReads === 1) return new Response(null, { status: 404 });
+    return Response.json(detail);
+  };
+  const remote = new SourceReader(selfRepository, "", "", {
+    selfConsumer: true,
+    request: visibility,
+  });
+  const plan = await planFromSource(root, remote, source, source, [7]);
+  assert.equal(plan.kind, "release");
+  if (plan.kind !== "release") throw new Error("Expected release");
+  const title = "chore(release): prepare v1.3.0";
+  const body = plan.review.markdown;
+  const { head } = await preparePilotCommit(
+    root,
+    source,
+    title,
+    plan.files,
+    false,
+    "Rolling Release CI",
+  );
+  detail = {
+    number: 254,
+    state: "open",
+    draft: true,
+    headRepo: selfRepository,
+    base: "main",
+    head: "release/next",
+    baseSha: source,
+    headSha: head,
+    title,
+    body,
+  };
+  // Model a verified branch already present after a previous partial run.
+  const refs = new Map([
+    ["refs/heads/main", source],
+    ["refs/heads/release/next", head],
+  ]);
+  const job = {
+    createDraft: async (sentTitle: string, sentBody: string) => {
+      assert.equal(++created, 1);
+      assert.deepEqual([sentTitle, sentBody], [title, body]);
+      return { number: 254 };
+    },
+  };
+  const write = () => createNativeProposal(root, remote, job, source, [7], async () => refs, "");
+  assert.deepEqual(await write(), {
+    number: 254,
+    draft: true,
+    head,
+    version: "1.3.0",
+    created: true,
+  });
+  assert.equal(detailReads, 2);
+  listHasDraft = true;
+  detail.draft = false;
+  assert.deepEqual(await write(), {
+    number: 254,
+    draft: false,
+    head,
+    version: "1.3.0",
+    created: false,
+  });
+  detail.headSha = baseline;
+  await assert.rejects(write(), /Open Source proposal differs from the exact plan/u);
+  assert.equal(created, 1);
 });
