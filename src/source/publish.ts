@@ -8,6 +8,7 @@ import { boundary, verifyGeneratedTree } from "../controller/cycle.ts";
 import { ancestor, blob, git } from "../controller/local.ts";
 import { sha } from "../controller/remote.ts";
 import { buildSourceImage, sourceRegistry } from "../registry/source.ts";
+import { latestSourceLanding } from "./self-consumer.ts";
 import { planSource } from "./preview.ts";
 import { sourceCheckoutOrigin, sourceRefs } from "./lifecycle.ts";
 import { pilotRepository, selfRepository, sourceObject, sourceRelease } from "./remote.ts";
@@ -68,10 +69,18 @@ export async function publishSourceFromProtectedJob(
   const eventHead = sha(env.TANSTACK_SOURCE_SHA);
   const landing = event === "push" ? eventHead : sha(env.ROLLING_RELEASE_SOURCE_RETRY_LANDING);
   const recovering = event === "manual";
-  if (recovering && (repository !== pilotRepository || landing !== recovery.landing))
+  const pilotRecovery = recovering && repository === pilotRepository;
+  if (pilotRecovery && landing !== recovery.landing)
     throw new Error("Source manual recovery is limited to the original private pilot landing");
 
   const path = ".rolling-release/review.json";
+  // A maintainer may resume only the latest release record on protected main.
+  // Do not accept a caller-selected historical release or a side-branch commit.
+  if (recovering && repository === selfRepository) {
+    const latest = await latestSourceLanding(root, eventHead);
+    if (landing !== latest)
+      throw new Error("Source retry requires the latest release landing on main");
+  }
   const record = await blob(root, landing, path);
   if (!record) {
     if (recovering) throw new Error("The requested recovery has no release record");
@@ -95,7 +104,7 @@ export async function publishSourceFromProtectedJob(
     throw new Error("Invalid Source release record changes");
   const config = await readReleaseConfig(root, source);
   const { baseline, previousVersion } = await boundary(root, source, config.startSha);
-  const producer = recovering
+  const producer = pilotRecovery
     ? recovery.producer
     : repository === selfRepository
       ? source
@@ -123,7 +132,7 @@ export async function publishSourceFromProtectedJob(
   );
   if (
     plan.kind !== "release" ||
-    (recovering && plan.review.version !== recovery.version) ||
+    (pilotRecovery && plan.review.version !== recovery.version) ||
     plan.files.get(path) !== record
   )
     throw new Error("Source landing does not reproduce the release record");
@@ -132,8 +141,17 @@ export async function publishSourceFromProtectedJob(
   const tag = "v" + plan.review.version;
   const expected = { landing, tag, notes: plan.review.markdown };
   const imageInput = { repository, landing, tag };
+  const output = env.ROLLING_RELEASE_SOURCE_OUTPUT;
+  if (
+    output !== undefined &&
+    (output !== "native" ||
+      repository !== selfRepository ||
+      env.ROLLING_RELEASE_SOURCE_OCI_REPOSITORY ||
+      env.ROLLING_RELEASE_SOURCE_OCI_AUTHORIZATION)
+  )
+    throw new Error("Invalid Source release output configuration");
   const image =
-    plan.review.publishImage !== false
+    output !== "native" && plan.review.publishImage !== false
       ? sourceRegistry({
           ...imageInput,
           destination: env.ROLLING_RELEASE_SOURCE_OCI_REPOSITORY ?? "",
@@ -151,6 +169,8 @@ export async function publishSourceFromProtectedJob(
     await requireSourceReleaseRules(job);
 
     const refs = await readRefs(root, remote, true, origin, { tag, landing });
+    if (recovering && repository === selfRepository && refs.get("refs/heads/main") !== eventHead)
+      throw new Error("Source main advanced during release recovery");
     if (!(await ancestor(root, landing, sha(refs.get("refs/heads/main")))))
       throw new Error("Source release landing is outside protected main");
     const ref = "refs/tags/" + tag;

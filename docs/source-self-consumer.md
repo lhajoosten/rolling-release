@@ -4,9 +4,9 @@ The repository's workflow at `.source/workflows/rolling-release.ts` plans from n
 
 ## Migrated release boundary
 
-The existing Git tag `v1.2.0` at `1319b2c6e9e7fc74cd2d63184635aef99546ddc7` is the stable boundary. Source does not need a corresponding native release record to plan the next version. The local stable refs must match Source. The planner checks every first-parent landing against its native merged PR, including the exact base, Git tree, and second parent for a two-parent merge. Commit subjects supply PR number hints. Set `ROLLING_RELEASE_SOURCE_PULLS` to a comma-separated complete list if a subject omits its PR number.
+The imported Git tag `v1.2.0` at `1319b2c6e9e7fc74cd2d63184635aef99546ddc7` is the initial stable boundary. Source does not need a corresponding native release record to plan the next version. The local stable refs must match Source. The planner checks every first-parent landing against its native merged PR, including the exact base, Git tree, and second parent for a two-parent merge. Commit subjects supply PR number hints. Set `ROLLING_RELEASE_SOURCE_PULLS` to a comma-separated complete list if a subject omits its PR number.
 
-At Source main `42df8269df0d1a8774a8bfa6d5a6977fc20038db`, the plan is **v1.3.0** and includes PRs #246, #248, #249, #250, and #251.
+The first native release proposal [#254](https://source.tanstack.com/@lhajoosten/rolling-release/pull/254) landed at `a3d5ae058a008a357c2549c99662fccef6bcfebc`. Its original workflow only planned proposals. Use the protected recovery procedure below if that release is still missing.
 
 To inspect the current plan locally, run this from an up-to-date complete Source checkout of main with its tags:
 
@@ -33,6 +33,18 @@ The protected job checks the native PR author, branch, live base and head, and e
 
 The protected self-consumer uses only the native job token. For the separate operator-run disposable pilot, the default app exchange still requires a single picked repository. If the owner shares that installation, reconcile repository IDs independently and set `ROLLING_RELEASE_SOURCE_PICKED_REPOSITORIES` in the protected operator context to the complete comma-separated list of approved same-owner `owner/name` values including the pilot. The response must match exactly. This setting changes neither the permitted pilot write target nor the five grants. Never set it from job input, a token response or consumer files.
 
-## Enable publication separately
+## Publish after a merge
 
-The publication job is disabled. To enable it in a later reviewed change, protect stable tags with `v*` and configure the private OCI repository and protected Docker runner from [the Source pilot runbook](./source-pilot.md). This repository has `publishImage: true`, so publisher activation requires `ROLLING_RELEASE_SOURCE_OCI_AUTHORIZATION` for the registry. The publisher uses protected main pushes, skips CI direct pushes, and validates the exact one-commit landing and generated files before tagging or publishing.
+Set the [native tag rule](https://source.tanstack.com/docs/ci/tag-rules) to `v*` and keep the pull-required, current, linear `main` rule. The publisher checks both protections and the repository identity before writing. A maintainer marks the draft ready and squash-merges it. Source runs the protected push workflow. An ordinary merge runs the planner. A change to the review record runs the publisher instead.
+
+The publisher regenerates the release record and all generated files against the sole parent of the landing. It pushes the tag at that landing and verifies the published notes against the reviewed Markdown. A conflicting tag or release stops the job. Check the **publish** job receipt, the tag target and the Source release before treating a version as published.
+
+This repository explicitly selects `ROLLING_RELEASE_SOURCE_OUTPUT=native` for Source tags and releases. It grants the publisher only tag push permission and supplies no registry secret. GitHub retains its image policy. A separate [OCI-enabled deployment](./source-pilot.md) must omit the native-only setting and configure its registry explicitly.
+
+## Recover the latest merged release
+
+If publication was interrupted or the old workflow ran without a publisher, first confirm the release PR and its exact merged commit. Inspect the latest review record on the first-parent history of protected main. A missing Source tag or release blocks the next proposal and prints the landing SHA.
+
+From the Source CI tab, run **rolling-release** on `main` with `retryLanding` set to the full merged commit SHA. This action can create a real tag and public release. Use it only with release approval. Leaving the input empty runs ordinary planning.
+
+Recovery accepts only the latest release landing on the checked-out current main. It rejects a moved main, a different landing, missing protections, changed generated files or conflicting publication. A matching existing tag resumes publication and a matching completed release is reused. The original private pilot keeps its own fixed recovery target.

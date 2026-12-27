@@ -19,7 +19,11 @@ import {
   requireSourceMainRule,
   verifySourceJobRepository,
 } from "./source/job-context.ts";
-import { selfProposalRef, selfPullNumbers } from "./source/self-consumer.ts";
+import {
+  requirePublishedSourceBoundary,
+  selfProposalRef,
+  selfPullNumbers,
+} from "./source/self-consumer.ts";
 import { git } from "./controller/local.ts";
 import { propose, finalize, checkProposal } from "./controller/cycle.ts";
 import { Remote, repoName, object, sha } from "./controller/remote.ts";
@@ -163,6 +167,7 @@ async function inspectSource(
   const source = sha(refs.get("refs/heads/main"));
   if ((await git(root, "rev-parse", "HEAD")).trim() !== source)
     throw new Error("Source main differs from the preview checkout");
+  if (self) await requirePublishedSourceBoundary(root, source, refs, remote);
   const numbers = self ? await selfPullNumbers(root, input) : sourcePullNumbers(input);
   if (!self) return planFromSource(root, remote, producer, source, numbers);
   const proposalRef = await selfProposalRef(root, remote, refs, source);
