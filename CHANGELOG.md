@@ -1,5 +1,16 @@
 # Changelog
 
+## v1.3.1
+
+### 🐛 Fixes
+
+- publish reviewed release landings on protected main ([#258](https://source.tanstack.com/@lhajoosten/rolling-release/pull/258)) by [@lhajoosten](https://source.tanstack.com/@lhajoosten)
+
+### 🔧 Internal maintenance
+
+- isolate release validation and enforce strict comparisons ([#259](https://source.tanstack.com/@lhajoosten/rolling-release/pull/259)) by [@lhajoosten](https://source.tanstack.com/@lhajoosten)
+- prepare Docker Hub revision tags and image descriptions ([#261](https://source.tanstack.com/@lhajoosten/rolling-release/pull/261)) by [@lhajoosten](https://source.tanstack.com/@lhajoosten)
+
 ## v1.3.0
 
 ### ✨ Features
