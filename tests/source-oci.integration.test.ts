@@ -48,17 +48,19 @@ void test(
     await writeFile(join(root, "payload"), "an updated deterministic local registry fixture\n");
     const source = await commit("feat: update fixture");
     const config = await readReleaseConfig(root, source);
-    const plan = await planSource(
+    const plan = await planSource({
       root,
       repository,
-      baseline,
+      producer: baseline,
       source,
       baseline,
-      "0.1.0",
-      [{ number: 1, title: "feat: update fixture", author: "fixture", requiredAction: null }],
+      previousVersion: "0.1.0",
+      changes: [
+        { number: 1, title: "feat: update fixture", author: "fixture", requiredAction: null },
+      ],
       config,
-      "source",
-    );
+      provider: "source",
+    });
     if (plan.kind !== "release") throw new Error("Expected the fixture to plan a release.");
     assert.equal(plan.review.version, "0.2.0");
     const tag = "v" + plan.review.version;

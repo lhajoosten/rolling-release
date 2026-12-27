@@ -65,99 +65,108 @@ export async function publishSourceFromProtectedJob(
 ) {
   const job = requireSourceJob(env, (await git(root, "rev-parse", "HEAD")).trim());
   const repository = job.repository;
-  const event = env.ROLLING_RELEASE_SOURCE_CONTEXT_EVENT;
-  const eventHead = sha(env.TANSTACK_SOURCE_SHA);
-  const landing = event === "push" ? eventHead : sha(env.ROLLING_RELEASE_SOURCE_RETRY_LANDING);
-  const recovering = event === "manual";
-  const pilotRecovery = recovering && repository === pilotRepository;
-  if (pilotRecovery && landing !== recovery.landing)
-    throw new Error("Source manual recovery is limited to the original private pilot landing");
+  const { eventHead, landing, recovering, pilotRecovery } = publicationEvent(env, repository);
 
-  const path = ".rolling-release/review.json";
-  // A maintainer may resume only the latest release record on protected main.
-  // Do not accept a caller-selected historical release or a side-branch commit.
-  if (recovering && repository === selfRepository) {
-    const latest = await latestSourceLanding(root, eventHead);
-    if (landing !== latest)
-      throw new Error("Source retry requires the latest release landing on main");
-  }
-  const record = await blob(root, landing, path);
-  if (!record) {
-    if (recovering) throw new Error("The requested recovery has no release record");
-    return { kind: "no-release" };
-  }
-  const source = sha((await git(root, "rev-parse", landing + "^1")).trim());
-  if (record === (await blob(root, source, path))) {
-    if (recovering) throw new Error("The requested recovery has no new release record");
-    return { kind: "no-release" };
-  }
+  const readLandingRecord = async () => {
+    const path = ".rolling-release/review.json";
+    await verifyRecovery(root, repository, eventHead, landing, recovering);
 
-  // The push trigger skips CI direct pushes. The native pull-required rule
-  // governs human merges; the event's prior tip must be the landing's sole parent.
-  if (!recovering && env.ROLLING_RELEASE_SOURCE_CONTEXT_BEFORE !== source)
-    throw new Error("Source release must be a single landing on the protected push base");
-  if ((await git(root, "show", "-s", "--format=%P", landing)).trim() !== source)
-    throw new Error("Source release requires a linear landing");
+    const record = await blob(root, landing, path);
+    if (!record) {
+      if (recovering) throw new Error("The requested recovery has no release record");
+      return null;
+    }
+    const source = sha((await git(root, "rev-parse", landing + "^1")).trim());
+    if (record === (await blob(root, source, path))) {
+      if (recovering) throw new Error("The requested recovery has no new release record");
+      return null;
+    }
 
-  const review = sourceObject(JSON.parse(record));
-  if (!Array.isArray(review.changes) || review.changes.length > 1000)
-    throw new Error("Invalid Source release record changes");
-  const config = await readReleaseConfig(root, source);
-  const { baseline, previousVersion } = await boundary(root, source, config.startSha);
-  const producer = pilotRecovery
-    ? recovery.producer
-    : repository === selfRepository
-      ? source
-      : sha(env.ROLLING_RELEASE_PRODUCER_SHA);
-  if (
-    review.provider !== "source" ||
-    review.repository !== repository ||
-    review.branch !== "main" ||
-    review.source !== source ||
-    review.baseline !== baseline ||
-    review.previousVersion !== previousVersion ||
-    review.producer !== producer
-  )
-    throw new Error("Source release record does not match the captured Source boundary");
-  const plan = await planSource(
-    root,
-    repository,
-    producer,
-    source,
-    baseline,
-    previousVersion,
-    review.changes,
-    config,
-    "source",
-  );
-  if (
-    plan.kind !== "release" ||
-    (pilotRecovery && plan.review.version !== recovery.version) ||
-    plan.files.get(path) !== record
-  )
-    throw new Error("Source landing does not reproduce the release record");
+    // The push trigger skips CI direct pushes. The native pull-required rule
+    // governs human merges; the event's prior tip must be the landing's sole parent.
+    if (!recovering && env.ROLLING_RELEASE_SOURCE_CONTEXT_BEFORE !== source)
+      throw new Error("Source release must be a single landing on the protected push base");
+    if ((await git(root, "show", "-s", "--format=%P", landing)).trim() !== source)
+      throw new Error("Source release requires a linear landing");
+    return { source, path, record };
+  };
+  const metadata = await readLandingRecord();
+  if (!metadata) return { kind: "no-release" };
+  const { source, path, record } = metadata;
 
-  await verifyGeneratedTree(root, source, landing, plan.files);
+  const reconstructPlan = async () => {
+    const review = sourceObject(JSON.parse(record));
+    if (!Array.isArray(review.changes) || review.changes.length > 1000)
+      throw new Error("Invalid Source release record changes");
+    const config = await readReleaseConfig(root, source);
+    const { baseline, previousVersion } = await boundary(root, source, config.startSha);
+    const producer = pilotRecovery
+      ? recovery.producer
+      : repository === selfRepository
+        ? source
+        : sha(env.ROLLING_RELEASE_PRODUCER_SHA);
+    const verifyBoundary = () => {
+      if (
+        review.provider !== "source" ||
+        review.repository !== repository ||
+        review.branch !== "main" ||
+        review.source !== source ||
+        review.baseline !== baseline ||
+        review.previousVersion !== previousVersion ||
+        review.producer !== producer
+      )
+        throw new Error("Source release record does not match the captured Source boundary");
+    };
+    verifyBoundary();
+
+    const plan = await planSource({
+      root,
+      repository,
+      producer,
+      source,
+      baseline,
+      previousVersion,
+      changes: review.changes,
+      config,
+      provider: "source",
+    });
+    if (
+      plan.kind !== "release" ||
+      (pilotRecovery && plan.review.version !== recovery.version) ||
+      plan.files.get(path) !== record
+    )
+      throw new Error("Source landing does not reproduce the release record");
+
+    await verifyGeneratedTree(root, source, landing, plan.files);
+    return plan;
+  };
+  const plan = await reconstructPlan();
+
   const tag = "v" + plan.review.version;
   const expected = { landing, tag, notes: plan.review.markdown };
   const imageInput = { repository, landing, tag };
-  const output = env.ROLLING_RELEASE_SOURCE_OUTPUT;
-  if (
-    output !== undefined &&
-    (output !== "native" ||
-      repository !== selfRepository ||
-      env.ROLLING_RELEASE_SOURCE_OCI_REPOSITORY ||
-      env.ROLLING_RELEASE_SOURCE_OCI_AUTHORIZATION)
-  )
-    throw new Error("Invalid Source release output configuration");
-  const image =
-    output !== "native" && plan.review.publishImage !== false
-      ? sourceRegistry({
-          ...imageInput,
-          destination: env.ROLLING_RELEASE_SOURCE_OCI_REPOSITORY ?? "",
-          authorization: env.ROLLING_RELEASE_SOURCE_OCI_AUTHORIZATION ?? "",
-        })
-      : null;
+  const selectImage = () => {
+    const output = env.ROLLING_RELEASE_SOURCE_OUTPUT;
+    if (
+      output !== undefined &&
+      (output !== "native" ||
+        repository !== selfRepository ||
+        env.ROLLING_RELEASE_SOURCE_OCI_REPOSITORY ||
+        env.ROLLING_RELEASE_SOURCE_OCI_AUTHORIZATION)
+    )
+      throw new Error("Invalid Source release output configuration");
+    const image =
+      output !== "native" && plan.review.publishImage !== false
+        ? sourceRegistry({
+            ...imageInput,
+            destination: env.ROLLING_RELEASE_SOURCE_OCI_REPOSITORY ?? "",
+            authorization: env.ROLLING_RELEASE_SOURCE_OCI_AUTHORIZATION ?? "",
+          })
+        : null;
+    return image;
+  };
+  const image = selectImage();
+
   const releaseBody = (digest: string | null) =>
     image && digest
       ? expected.notes + "\nOCI image: " + image.image + "@" + digest + "\n"
@@ -168,33 +177,42 @@ export async function publishSourceFromProtectedJob(
     verifySourceJobRepository(await job.read(""), repository);
     await requireSourceReleaseRules(job);
 
-    const refs = await readRefs(root, remote, true, origin, { tag, landing });
-    if (recovering && repository === selfRepository && refs.get("refs/heads/main") !== eventHead)
-      throw new Error("Source main advanced during release recovery");
-    if (!(await ancestor(root, landing, sha(refs.get("refs/heads/main")))))
-      throw new Error("Source release landing is outside protected main");
-    const ref = "refs/tags/" + tag;
-    const object = refs.get(ref);
-    const target = object && (refs.get(ref + "^{}") ?? object);
-    if (target && target !== landing)
-      throw new Error("Source stable tag conflicts with the landing");
+    const inspectRefs = async () => {
+      const refs = await readRefs(root, remote, true, origin, { tag, landing });
+      if (recovering && repository === selfRepository && refs.get("refs/heads/main") !== eventHead)
+        throw new Error("Source main advanced during release recovery");
+      if (!(await ancestor(root, landing, sha(refs.get("refs/heads/main")))))
+        throw new Error("Source release landing is outside protected main");
+      const ref = "refs/tags/" + tag;
+      const object = refs.get(ref);
+      const target = object && (refs.get(ref + "^{}") ?? object);
+      if (target && target !== landing)
+        throw new Error("Source stable tag conflicts with the landing");
+      return target;
+    };
+    const target = await inspectRefs();
+
     const raw = await job.read(`/releases/tags/${tag}`);
     const release = raw === null ? null : sourceRelease(raw, tag);
     const digest = image ? await image.existing() : null;
     if (release && image && !digest)
       throw new Error("Published Source release has no matching OCI image digest.");
 
-    if (
-      release &&
-      (!target ||
-        release.target !== landing ||
-        release.name !== tag ||
-        release.body !== releaseBody(digest) ||
-        release.draft ||
-        release.prerelease ||
-        release.fileCount !== 0)
-    )
-      throw new Error("Source release conflicts with the exact landed version or notes");
+    const verifyPublishedRelease = () => {
+      if (
+        release &&
+        (!target ||
+          release.target !== landing ||
+          release.name !== tag ||
+          release.body !== releaseBody(digest) ||
+          release.draft ||
+          release.prerelease ||
+          release.fileCount !== 0)
+      )
+        throw new Error("Source release conflicts with the exact landed version or notes");
+    };
+    verifyPublishedRelease();
+
     return { ...expected, tagged: Boolean(target), published: Boolean(release) };
   };
   if (inspectOnly) {
@@ -255,4 +273,29 @@ export async function publishSourceFromProtectedJob(
       });
     },
   );
+}
+function publicationEvent(env: NodeJS.ProcessEnv, repository: string) {
+  const event = env.ROLLING_RELEASE_SOURCE_CONTEXT_EVENT;
+  const eventHead = sha(env.TANSTACK_SOURCE_SHA);
+  const landing = event === "push" ? eventHead : sha(env.ROLLING_RELEASE_SOURCE_RETRY_LANDING);
+  const recovering = event === "manual";
+  const pilotRecovery = recovering && repository === pilotRepository;
+  if (pilotRecovery && landing !== recovery.landing)
+    throw new Error("Source manual recovery is limited to the original private pilot landing");
+  return { eventHead, landing, recovering, pilotRecovery };
+}
+async function verifyRecovery(
+  root: string,
+  repository: string,
+  eventHead: string,
+  landing: string,
+  recovering: boolean,
+) {
+  // A maintainer may resume only the latest release record on protected main.
+  // Do not accept a caller-selected historical release or a side-branch commit.
+  if (recovering && repository === selfRepository) {
+    const latest = await latestSourceLanding(root, eventHead);
+    if (landing !== latest)
+      throw new Error("Source retry requires the latest release landing on main");
+  }
 }

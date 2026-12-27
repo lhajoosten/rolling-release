@@ -101,7 +101,10 @@ void test("Source preview binds a complete linear range and reproduces reviewed 
   await assert.rejects(preview([{ ...pull, head: baseline }]), /tree differs/u);
   await assert.rejects(preview([{ ...pull, parent: source }]), /parent/u);
   await assert.rejects(preview([{ ...pull, headRef: "release/next" }]), /unsupported/u);
-  await assert.rejects(sourceChanges(root, repository, source, source, [pull]), /exactly/u);
+  await assert.rejects(
+    sourceChanges({ root, repository, baseline: source, source, rows: [pull] }),
+    /exactly/u,
+  );
   assert.equal(await git(root, "status", "--porcelain"), "");
 
   const deletedHead = "f".repeat(40);
@@ -109,14 +112,28 @@ void test("Source preview binds a complete linear range and reproduces reviewed 
   const squashedPull = { ...pull, head: deletedHead };
   await assert.rejects(preview([squashedPull]));
   assert.deepEqual(
-    await sourceChanges(root, repository, baseline, source, [squashedPull], async (oid) => {
-      assert.equal(oid, deletedHead);
-      return immutableTree;
+    await sourceChanges({
+      root,
+      repository,
+      baseline,
+      source,
+      rows: [squashedPull],
+      readSquashedHeadTree: async (oid) => {
+        assert.equal(oid, deletedHead);
+        return immutableTree;
+      },
     }),
     result.changes,
   );
   await assert.rejects(
-    sourceChanges(root, repository, baseline, source, [squashedPull], async () => baseline),
+    sourceChanges({
+      root,
+      repository,
+      baseline,
+      source,
+      rows: [squashedPull],
+      readSquashedHeadTree: async () => baseline,
+    }),
     /Source head tree differs/u,
   );
 
@@ -261,8 +278,14 @@ void test("Source preview binds a complete linear range and reproduces reviewed 
   output.mock.restore();
 
   const title = "chore(release): prepare v" + native.review.version;
-  const packed = await preparePilotCommit(root, source, title, native.files, true);
-  const replayed = await preparePilotCommit(root, source, title, native.files);
+  const packed = await preparePilotCommit({
+    root,
+    source,
+    title,
+    files: native.files,
+    includePack: true,
+  });
+  const replayed = await preparePilotCommit({ root, source, title, files: native.files });
   assert.equal(replayed.head, packed.head);
   assert.ok(packed.pack.byteLength > 0);
   assert.equal(replayed.pack.byteLength, 0);
@@ -392,17 +415,19 @@ void test("the protected CLI publishes exact Source landings without PR access",
   await writeFile(join(root, "feature.txt"), "feature\n");
   const source = await commit("feat: add pilot feature");
   const repo = "lhajoosten/source-app-pilot";
-  const plan = await planSource(
+  const plan = await planSource({
     root,
-    repo,
-    baseline,
+    repository: repo,
+    producer: baseline,
     source,
     baseline,
-    "0.1.0",
-    [{ number: 1, title: "feat: add pilot feature", author: "maintainer", requiredAction: null }],
-    await readReleaseConfig(root, source),
-    "source",
-  );
+    previousVersion: "0.1.0",
+    changes: [
+      { number: 1, title: "feat: add pilot feature", author: "maintainer", requiredAction: null },
+    ],
+    config: await readReleaseConfig(root, source),
+    provider: "source",
+  });
   if (plan.kind !== "release") throw new Error("Expected release fixture");
   const tag = "v" + plan.review.version;
   const title = "chore(release): prepare " + tag;
@@ -628,17 +653,35 @@ void test("native history accepts an exact two-parent PR and rejects same-tree s
     landing,
   };
   assert.deepEqual(
-    (await sourceChanges(root, selfRepository, baseline, landing, [pull])).map(
-      ({ number }) => number,
-    ),
+    (
+      await sourceChanges({
+        root,
+        repository: selfRepository,
+        baseline,
+        source: landing,
+        rows: [pull],
+      })
+    ).map(({ number }) => number),
     [1],
   );
   await assert.rejects(
-    sourceChanges(root, selfRepository, baseline, landing, [{ ...pull, head: alternate }]),
+    sourceChanges({
+      root,
+      repository: selfRepository,
+      baseline,
+      source: landing,
+      rows: [{ ...pull, head: alternate }],
+    }),
     /inconsistent Source parent/u,
   );
   await assert.rejects(
-    sourceChanges(root, selfRepository, baseline, landing, [pull, { ...pull, number: 2 }]),
+    sourceChanges({
+      root,
+      repository: selfRepository,
+      baseline,
+      source: landing,
+      rows: [pull, { ...pull, number: 2 }],
+    }),
     /Ambiguous Source PR association/u,
   );
 });
@@ -773,14 +816,14 @@ void test("native draft confirmation uses the created number even when the filte
   if (plan.kind !== "release") throw new Error("Expected release");
   const title = "chore(release): prepare v1.3.0";
   const body = plan.review.markdown;
-  const { head } = await preparePilotCommit(
+  const { head } = await preparePilotCommit({
     root,
     source,
     title,
-    plan.files,
-    false,
-    "Rolling Release CI",
-  );
+    files: plan.files,
+    includePack: false,
+    author: "Rolling Release CI",
+  });
   detail = {
     number: 254,
     author: "tanstack-source",
@@ -806,7 +849,16 @@ void test("native draft confirmation uses the created number even when the filte
       return { number: 254 };
     },
   };
-  const write = () => createNativeProposal(root, remote, job, source, [7], async () => refs, "");
+  const write = () =>
+    createNativeProposal({
+      root,
+      remote,
+      job,
+      source,
+      numbers: [7],
+      readRefs: async () => refs,
+      origin: "",
+    });
   assert.deepEqual(await write(), {
     number: 254,
     draft: true,
@@ -830,14 +882,14 @@ void test("native draft confirmation uses the created number even when the filte
   advanced = (await git(root, "rev-parse", "HEAD")).trim();
   const next = await planFromSource(root, remote, advanced, advanced, [7, 8]);
   if (next.kind !== "release") throw new Error("Expected refreshed release");
-  const canonical = await preparePilotCommit(
+  const canonical = await preparePilotCommit({
     root,
-    advanced,
+    source: advanced,
     title,
-    next.files,
-    false,
-    "Rolling Release CI",
-  );
+    files: next.files,
+    includePack: false,
+    author: "Rolling Release CI",
+  });
   const refresh = async (tree: string, first: string, second: string) =>
     (
       await git(root, "commit-tree", tree + "^{tree}", "-p", first, "-p", second, "-m", title)
@@ -851,7 +903,15 @@ void test("native draft confirmation uses the created number even when the filte
   };
   setHead(updated);
   const retry = () =>
-    createNativeProposal(root, remote, job, advanced, [7, 8], async () => refs, "");
+    createNativeProposal({
+      root,
+      remote,
+      job,
+      source: advanced,
+      numbers: [7, 8],
+      readRefs: async () => refs,
+      origin: "",
+    });
   await assert.rejects(retry(), /Open Source proposal differs/u);
   detail.body = next.review.markdown;
   const expected = { number: 254, draft: false, head: updated, version: "1.3.0", created: false };
@@ -869,24 +929,24 @@ void test("native draft confirmation uses the created number even when the filte
     ".rolling-release/review.json",
     serializeReview({ ...next.review, producer: source }),
   );
-  const tampered = await preparePilotCommit(root, advanced, title, altered);
+  const tampered = await preparePilotCommit({ root, source: advanced, title, files: altered });
   setHead(await refresh(tampered.head, advanced, head));
   await assert.rejects(retry(), /Source refresh differs/u);
   setHead(updated);
   let reads = 0;
   await assert.rejects(
-    createNativeProposal(
+    createNativeProposal({
       root,
       remote,
       job,
-      advanced,
-      [7, 8],
-      async () => {
+      source: advanced,
+      numbers: [7, 8],
+      readRefs: async () => {
         if (++reads === 2) refs.set("refs/heads/main", source);
         return refs;
       },
-      "",
-    ),
+      origin: "",
+    }),
     /conflicts with the expected plan/u,
   );
   assert.equal(created, 1);

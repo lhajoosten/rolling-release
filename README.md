@@ -1,22 +1,38 @@
 # Rolling Release
 
-Rolling Release is a GitHub Actions release bot for repositories that ship one shared, stable version from `main`. It turns the titles of merged pull requests into a changelog, updates package versions and lockfiles, and keeps those changes together in one standalone release PR. **Merging that release PR is how a maintainer approves a release.**
+Rolling Release turns merged pull requests into one reviewable proposal for the next stable version. It reads Git history, derives the version from PR titles, and updates the changelog, manifests and lockfiles together. **A maintainer approves publication by merging the release proposal.**
 
 <img width="2172" height="724" alt="image" src="https://github.com/user-attachments/assets/e414345c-7151-4dbc-8277-d2791a54e147" />
 
-## From merged PR to published release
+## How it works
 
-1. **Merge ordinary PRs into `main`.** The bot finds the changes introduced since the last stable tag using Git ancestry and GitHub PR identities. This works with squash merges and supported stacked PRs. A missing or ambiguous association names the blocking commit.
-2. **Review one accumulating release PR.** The first releasable change opens `release/next`. Later merges refresh the same PR. It contains the next version, the changelog, the applicable manifest and lockfile edits, and a small reviewed record. Earlier changelog sections keep their original bytes.
-3. **Merge when ready to ship.** The bot verifies the reviewed files and tags the exact commit where the release PR landed. It publishes the versioned Docker image to GHCR and creates a GitHub Release with the same reviewed notes. A retry verifies existing outputs and finishes missing work, even after `main` has advanced.
+1. Merge changes into `main`. The planner verifies each landing since the last stable tag against its pull request. Ambiguous history stops the plan.
+2. Review the proposed version and generated files on `release/next`. A draft needs a maintainer to mark it ready before merging. Existing changelog entries retain their original bytes.
+3. Merge the proposal when ready to ship. The protected publisher verifies the reviewed files, tags the exact landing and publishes the reviewed notes. Recovery checks existing outputs before writing anything.
 
-## TanStack Source pilot
+## Choose a provider
 
-The [native Source workflow](docs/source-self-consumer.md) opens a draft on `release/next` in this repository. A maintainer marks it ready and merges it. Retries preserve that choice. The protected Source job publishes the stable tag and reviewed release notes on merge. GitHub retains its separate image workflow. The [private pilot](docs/source-pilot.md) covers verification and recovery.
+| Provider        | Proposal and authentication                                                                                                      | Publication                                                            |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| GitHub Actions  | The release GitHub App maintains the release PR. Configure the app credentials in Actions.                                       | GitHub tag and release, with optional image publication to GHCR.       |
+| TanStack Source | In this repository, a protected CI job creates a draft with the native job identity. The branch and PR are checked before reuse. | Source tag and release. Version `v1.3.0` shipped without an OCI image. |
 
-## Protect the release branch
+### GitHub Actions
 
-Before enabling release writes, make the installed release GitHub App the only actor that can create, update or delete `release/next`. Follow the [branch protection setup and verification steps](docs/consumer-setup.md#protect-the-release-branch) for this branch and the optional historical backfill branch.
+Follow the [consumer setup](docs/consumer-setup.md) and [protect the release branch](docs/consumer-setup.md#protect-the-release-branch) so only the installed release app can manage it. Use the manual release cycle for a read-only preview. See [workflow operations](docs/release-workflow.md) for permissions and retries.
+
+### TanStack Source
+
+The [native workflow](.source/workflows/rolling-release.ts) uses protected `main`, a restricted push to `release/next` and draft creation. Its publication job requires separate protection for stable tags. No app key or personal machine is needed. The [Source guide](docs/source-self-consumer.md) covers setup, exact landing checks and recovery. The [private pilot](docs/source-pilot.md) uses separate credentials.
+
+To preview this repository from a complete, up-to-date `main` checkout with tags, install the locked dependencies with pnpm 12.31.0 and run the following with Node 26.
+
+```sh
+ROLLING_RELEASE_SOURCE_MODE=self-consumer \
+ROLLING_RELEASE_SOURCE_REPOSITORY=lhajoosten/rolling-release \
+ROLLING_RELEASE_PRODUCER_SHA="$(git rev-parse HEAD)" \
+node src/cli.ts source-preview
+```
 
 ## How titles determine the version
 
@@ -37,9 +53,9 @@ The [PR title check](docs/consumer-setup.md#automatic-pr-title-correction) can c
 
 The release PR synchronizes supported npm, pnpm and Bun manifests and lockfiles, static Python projects using Poetry or uv, and Cargo packages and workspaces. Shared-version workspace members move together. The [consumer guide](docs/consumer-setup.md) covers setup, supported file formats and the reviewed starting commit for a first release.
 
-The current release PR stores its captured inputs in `.rolling-release/review.json`. This small record binds the reviewed titles, credits, required actions and generated file digests to their source commit. The bot can verify the landing and reproduce the notes even after someone edits a PR on GitHub. The older `.release-log/inputs.json` is only relevant when identifying historical releases created by earlier versions of the bot.
+The current release PR stores its captured inputs in `.rolling-release/review.json`. This small record binds the reviewed titles, credits, required actions and generated file digests to their source commit. The bot can verify the landing and reproduce the notes even after someone edits a PR. The older `.release-log/inputs.json` is only relevant when identifying historical releases created by earlier versions of the bot.
 
-## Preview and historical backfill
+## GitHub preview and historical backfill
 
 Manually dispatch the release cycle to preview the next proposal without writing to GitHub. To replace an old or missing changelog, run the separate manual `changelog-backfill.yaml` workflow. It walks historical stable tags and their PRs, renders the same format, and opens a changelog-only review PR. It uses the available historical PR metadata and reports incomplete evidence.
 

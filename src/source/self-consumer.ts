@@ -48,21 +48,7 @@ export async function requirePublishedSourceBoundary(
   const ref = "refs/tags/" + tag;
   const target = refs.get(ref + "^{}") ?? refs.get(ref);
   if (target && target !== landing) throw new Error("Source tag conflicts with the latest landing");
-  const release = target ? await remote.release(tag) : null;
-  if (
-    !release ||
-    release.target !== landing ||
-    release.draft ||
-    release.prerelease ||
-    release.name !== tag
-  )
-    throw new Error(
-      "Source " +
-        tag +
-        " publication incomplete. Run rolling-release from protected main with retryLanding=" +
-        landing +
-        " before planning again.",
-    );
+  await requireStableRelease(remote, tag, target, landing);
 }
 
 export async function selfPullNumbers(root: string, input: string) {
@@ -95,6 +81,47 @@ export async function selfProposalRef(
   const head = refs.get("refs/heads/release/next");
   if (!head) return { status: "absent" };
   if (head !== migrated.head) return { status: "occupied", head };
+  const pull = await migratedProposal(remote, refs, head);
+
+  await git(root, "merge-base", "--is-ancestor", migrated.landing, source);
+  await fetchSourceHead(root, head);
+  if (!(await verifyLandingTree(root, migrated.landing, head, pull.parent)))
+    throw new Error("Source legacy release branch does not match the tagged landing tree");
+  return {
+    status: "retired",
+    head,
+    proposal: migrated.proposal,
+    landing: migrated.landing,
+    tag: migrated.tag,
+  };
+}
+async function requireStableRelease(
+  remote: Pick<SourceReader, "release">,
+  tag: string,
+  target: string | undefined,
+  landing: string,
+) {
+  const release = target ? await remote.release(tag) : null;
+  if (
+    !release ||
+    release.target !== landing ||
+    release.draft ||
+    release.prerelease ||
+    release.name !== tag
+  )
+    throw new Error(
+      "Source " +
+        tag +
+        " publication incomplete. Run rolling-release from protected main with retryLanding=" +
+        landing +
+        " before planning again.",
+    );
+}
+async function migratedProposal(
+  remote: Pick<SourceReader, "repository" | "pull">,
+  refs: ReadonlyMap<string, string>,
+  head: string,
+) {
   const boundaryRef = "refs/tags/" + migrated.tag;
   const tagged = refs.get(boundaryRef + "^{}") ?? refs.get(boundaryRef);
   const pull = await remote.pull(migrated.proposal);
@@ -108,15 +135,5 @@ export async function selfProposalRef(
     pull.title !== "chore(release): prepare " + migrated.tag
   )
     throw new Error("Source legacy proposal does not match its migrated owner, landing and tag");
-  await git(root, "merge-base", "--is-ancestor", migrated.landing, source);
-  await fetchSourceHead(root, head);
-  if (!(await verifyLandingTree(root, migrated.landing, head, pull.parent)))
-    throw new Error("Source legacy release branch does not match the tagged landing tree");
-  return {
-    status: "retired",
-    head,
-    proposal: migrated.proposal,
-    landing: migrated.landing,
-    tag: migrated.tag,
-  };
+  return pull;
 }

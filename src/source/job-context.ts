@@ -130,15 +130,21 @@ export function requireSourceJob(
   };
 }
 
+function repositoryIdentity(repository: string) {
+  return repository === selfRepository
+    ? { id: selfRepositoryId, visibility: "public" }
+    : { id: sourcePilotId, visibility: "private" };
+}
+
 export function verifySourceJobRepository(metadata: unknown, repository = sourcePilotRepo) {
-  const self = repository === selfRepository;
+  const { id, visibility } = repositoryIdentity(repository);
   if (
-    !metadata ||
+    metadata === null ||
     typeof metadata !== "object" ||
     !("id" in metadata) ||
-    metadata.id !== (self ? selfRepositoryId : sourcePilotId) ||
+    metadata.id !== id ||
     !("visibility" in metadata) ||
-    metadata.visibility !== (self ? "public" : "private") ||
+    metadata.visibility !== visibility ||
     !("defaultBranch" in metadata) ||
     metadata.defaultBranch !== "main"
   )

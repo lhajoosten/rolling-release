@@ -69,19 +69,14 @@ export function verifySourceTags(
   expectedTag?: ExpectedLandingTag,
 ) {
   const names = new Set([...local.keys(), ...remote.keys()]);
-  const releaseRef = expectedTag && "refs/tags/" + expectedTag.tag;
+
   for (const name of names) {
     if (!stable.test(name)) continue;
     const localObject = local.get(name);
     const remoteObject = remote.get(name);
     if (localObject === remoteObject) continue;
-    if (
-      name === releaseRef &&
-      localObject === undefined &&
-      remoteObject &&
-      (remote.get(name + "^{}") ?? remoteObject) === expectedTag?.landing
-    )
-      continue;
+    if (expectedRemoteTag(name, remote, expectedTag, localObject, remoteObject)) continue;
+
     throw new Error("Local and Source stable tags differ at " + name);
   }
 }
@@ -114,18 +109,25 @@ export async function planFromSource(
       : remote.repository === pilotRepository
         ? remote.pilotCommitTree?.bind(remote)
         : undefined;
-  const changes = await sourceChanges(root, remote.repository, baseline, source, pulls, headTree);
-  return planSource(
+  const changes = await sourceChanges({
     root,
-    remote.repository,
+    repository: remote.repository,
+    baseline,
+    source,
+    rows: pulls,
+    readSquashedHeadTree: headTree,
+  });
+  return planSource({
+    root,
+    repository: remote.repository,
     producer,
     source,
     baseline,
     previousVersion,
     changes,
     config,
-    "source",
-  );
+    provider: "source",
+  });
 }
 
 async function matchesLanding(
@@ -166,16 +168,8 @@ export async function verifySourceLanding(
 ) {
   const pull = await remote.pull(input.proposal);
   const main = sha(refs.get("refs/heads/main"));
-  if (
-    !/^[\w-]+\[app\]$/u.test(input.bot) ||
-    pull.author !== input.bot ||
-    !["release/next", "release/pilot-" + pull.parent].includes(pull.headRef) ||
-    pull.headRepository !== remote.repository ||
-    pull.landing !== sha(input.landing) ||
-    !(await ancestor(root, pull.landing, main)) ||
-    !(await matchesLanding(root, remote, pull))
-  )
-    throw new Error("Source proposal identity or exact landing does not match");
+  await verifyLandingIdentity(root, remote, pull, main, input);
+
   const plan = await planFromSource(root, remote, input.producer, pull.parent, input.numbers);
   if (
     plan.kind !== "release" ||
@@ -185,31 +179,45 @@ export async function verifySourceLanding(
     throw new Error("Source proposal text differs from the deterministic release plan");
   await verifyGeneratedTree(root, pull.parent, pull.landing, plan.files);
 
-  const tag = "v" + plan.review.version;
-  const ref = "refs/tags/" + tag;
-  const target = refs.get(ref + "^{}") ?? refs.get(ref);
-  if (target !== undefined && target !== pull.landing)
-    throw new Error("Source stable tag conflicts with the exact landing");
+  const inspectTag = () => {
+    const tag = "v" + plan.review.version;
+    const ref = "refs/tags/" + tag;
+    const target = refs.get(ref + "^{}") ?? refs.get(ref);
+    if (target !== undefined && target !== pull.landing)
+      throw new Error("Source stable tag conflicts with the exact landing");
+    return { tag, target };
+  };
+  const { tag, target } = inspectTag();
+
   const release = await remote.release(tag);
-  const notes = plan.review.markdown;
-  const ociNotes = release?.body.slice(notes.length);
-  const matchingNotes =
-    release?.body === notes ||
-    (plan.review.publishImage !== false &&
-      release?.body.startsWith(notes) &&
-      /^\nOCI image: [a-z0-9.-]+(?::\d+)?\/[a-z0-9._/-]+@sha256:[a-f0-9]{64}\n$/u.test(
-        ociNotes ?? "",
-      ));
-  if (
-    release &&
-    (!target ||
-      release.target !== pull.landing ||
-      release.name !== tag ||
-      release.prerelease ||
-      !matchingNotes ||
-      release.fileCount !== 0)
-  )
-    throw new Error("Source release conflicts with the reviewed landing or output");
+  const matchesNotes = () => {
+    const notes = plan.review.markdown;
+    const ociNotes = release?.body.slice(notes.length);
+    const matchingNotes =
+      release?.body === notes ||
+      (plan.review.publishImage !== false &&
+        release?.body.startsWith(notes) &&
+        /^\nOCI image: [a-z0-9.-]+(?::\d+)?\/[a-z0-9._/-]+@sha256:[a-f0-9]{64}\n$/u.test(
+          ociNotes ?? "",
+        ));
+    return matchingNotes;
+  };
+  const matchingNotes = matchesNotes();
+
+  const verifyRelease = () => {
+    if (
+      release &&
+      (!target ||
+        release.target !== pull.landing ||
+        release.name !== tag ||
+        release.prerelease ||
+        !matchingNotes ||
+        release.fileCount !== 0)
+    )
+      throw new Error("Source release conflicts with the reviewed landing or output");
+  };
+  verifyRelease();
+
   return {
     kind: "landing-inspection",
     writes: false,
@@ -267,4 +275,37 @@ export async function sourceCheckoutOrigin(root: string, repository: string) {
   )
     throw new Error("Source protected job requires the exact repository checkout origin");
   return origin;
+}
+function expectedRemoteTag(
+  name: string,
+  remote: ReadonlyMap<string, string>,
+  expectedTag: ExpectedLandingTag | undefined,
+  localObject: string | undefined,
+  remoteObject: string | undefined,
+) {
+  const releaseRef = expectedTag && "refs/tags/" + expectedTag.tag;
+  return (
+    name === releaseRef &&
+    localObject === undefined &&
+    remoteObject &&
+    (remote.get(name + "^{}") ?? remoteObject) === expectedTag?.landing
+  );
+}
+async function verifyLandingIdentity(
+  root: string,
+  remote: Reader,
+  pull: Awaited<ReturnType<Reader["pull"]>>,
+  main: string,
+  input: { bot: string; landing: string },
+) {
+  if (
+    !/^[\w-]+\[app\]$/u.test(input.bot) ||
+    pull.author !== input.bot ||
+    !["release/next", "release/pilot-" + pull.parent].includes(pull.headRef) ||
+    pull.headRepository !== remote.repository ||
+    pull.landing !== sha(input.landing) ||
+    !(await ancestor(root, pull.landing, main)) ||
+    !(await matchesLanding(root, remote, pull))
+  )
+    throw new Error("Source proposal identity or exact landing does not match");
 }

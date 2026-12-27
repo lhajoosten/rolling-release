@@ -186,9 +186,8 @@ export async function publishImage(
       if (missingManifest(error)) return null;
     }
     if (!response.ok) throw new Error(`Registry manifest read failed (${response.status}).`);
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    const digest = hash(bytes);
-    const mediaType = response.headers.get("content-type")?.split(";")[0]?.trim() ?? "";
+    const { bytes, digest, mediaType } = await readManifestBytes(response);
+
     if (!mediaTypes.includes(mediaType) || response.headers.get("docker-content-digest") !== digest)
       throw new Error("Invalid registry manifest digest or type.");
     const manifest = object(JSON.parse(Buffer.from(bytes).toString("utf8")));
@@ -227,13 +226,8 @@ export async function publishImage(
       encoding: "buffer",
       maxBuffer: 128 * 1024 * 1024,
     });
-    const archivePath = join(directory, "source.tar");
-    await writeFile(archivePath, archive.stdout);
-    await exec("tar", ["-xf", archivePath, "-C", context]);
-    const dockerfile = await stat(join(context, "Dockerfile")).then(
-      () => "Dockerfile",
-      () => "container/Dockerfile",
-    );
+    const dockerfile = await unpackImageContext(directory, context, archive.stdout);
+
     await exec(
       "docker",
       [
@@ -334,4 +328,20 @@ export async function publishImage(
     return publishVersion(candidate);
   };
   return publishCandidate();
+}
+export async function readManifestBytes(response: Response) {
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  const digest = hash(bytes);
+  const mediaType = response.headers.get("content-type")?.split(";")[0]?.trim() ?? "";
+  return { bytes, digest, mediaType };
+}
+export async function unpackImageContext(directory: string, context: string, bytes: Buffer) {
+  const archivePath = join(directory, "source.tar");
+  await writeFile(archivePath, bytes);
+  await exec("tar", ["-xf", archivePath, "-C", context]);
+  const dockerfile = await stat(join(context, "Dockerfile")).then(
+    () => "Dockerfile",
+    () => "container/Dockerfile",
+  );
+  return dockerfile;
 }

@@ -1,12 +1,19 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream, openAsBlob } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { gitEnvironment, isFullGitObjectId } from "../git.ts";
-import { configDescriptor, hash, mediaTypes, verifyConfigIdentity } from "./publish.ts";
+import {
+  configDescriptor,
+  hash,
+  readManifestBytes,
+  unpackImageContext,
+  mediaTypes,
+  verifyConfigIdentity,
+} from "./publish.ts";
 
 const exec = promisify(execFile);
 const dockerEnv = { PATH: process.env.PATH };
@@ -54,22 +61,8 @@ type Image = {
 /** An OCI registry whose Authorization header is already set by trusted configuration.
  * Source substitutes the host-bound placeholder at egress. Docker never receives it. */
 export function sourceRegistry(input: Image) {
-  const registry = URL.parse(input.destination);
-  if (
-    !registry ||
-    (registry.protocol !== "https:" &&
-      !(registry.protocol === "http:" && registry.hostname === "127.0.0.1")) ||
-    registry.username ||
-    registry.password ||
-    registry.search ||
-    registry.hash ||
-    !/^\/[a-z0-9]+(?:(?:[._/]|__|-+)[a-z0-9]+)*$/u.test(registry.pathname) ||
-    !input.authorization.trim() ||
-    /[\r\n]/u.test(input.authorization)
-  )
-    throw new Error(
-      "Source OCI publishing requires an explicit registry repository and authorization.",
-    );
+  const registry = registryDestination(input);
+
   if (
     !/^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.-]*$/u.test(input.repository) ||
     !stable.test(input.tag) ||
@@ -108,22 +101,12 @@ export function sourceRegistry(input: Image) {
     const response = await request(endpoint + "/manifests/" + reference, {
       headers: { accept: mediaTypes.join(", ") },
     });
-    if (response.status === 404) {
-      const data = object(await response.json());
-      if (
-        Array.isArray(data.errors) &&
-        data.errors.length &&
-        data.errors.every((error) =>
-          ["MANIFEST_UNKNOWN", "NAME_UNKNOWN"].includes(String(object(error).code)),
-        )
-      )
-        return null;
-    }
+    if (await missingSourceManifest(response)) return null;
+
     if (!response.ok)
       throw new Error("Source OCI manifest read failed (HTTP " + response.status + ").");
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    const digest = hash(bytes);
-    const mediaType = response.headers.get("content-type")?.split(";")[0]?.trim() ?? "";
+    const { bytes, digest, mediaType } = await readManifestBytes(response);
+
     if (!mediaTypes.includes(mediaType) || response.headers.get("docker-content-digest") !== digest)
       throw new Error("Invalid Source OCI manifest digest or type.");
     const configDigest = configDescriptor(object(JSON.parse(Buffer.from(bytes).toString("utf8"))));
@@ -148,12 +131,8 @@ export function sourceRegistry(input: Image) {
   };
 
   async function upload(directory: string, entry: Descriptor, recheck: () => Promise<void>) {
-    const path = join(directory, "blobs", "sha256", entry.digest.slice(7));
-    if ((await stat(path)).size !== entry.size) throw new Error("Source OCI blob size mismatch.");
-    const hashStream = createHash("sha256");
-    for await (const chunk of createReadStream(path)) hashStream.update(chunk);
-    if ("sha256:" + hashStream.digest("hex") !== entry.digest)
-      throw new Error("Source OCI blob digest mismatch.");
+    const path = await verifiedBlob(directory, entry);
+
     const present = await request(endpoint + "/blobs/" + entry.digest, { method: "HEAD" });
     if (present.ok && present.headers.get("docker-content-digest") === entry.digest) return;
     if (present.status !== 404) throw new Error("Source OCI blob identity could not be verified.");
@@ -162,17 +141,8 @@ export function sourceRegistry(input: Image) {
     const location = started.headers.get("location");
     if (started.status !== 202 || !location)
       throw new Error("Source OCI blob upload could not start.");
-    const url = new URL(location, endpoint);
-    const base = pathname + "/blobs/uploads/";
-    if (
-      url.origin !== origin ||
-      url.username ||
-      url.password ||
-      url.hash ||
-      !url.pathname.startsWith("/v2" + base)
-    )
-      throw new Error("Source OCI registry returned an untrusted upload URL.");
-    url.searchParams.set("digest", entry.digest);
+    const url = uploadUrl(location, endpoint, pathname, origin, entry);
+
     await recheck();
     const saved = await request(url, {
       method: "PUT",
@@ -198,43 +168,54 @@ export function sourceRegistry(input: Image) {
       if (found) return found;
       let retained = await get(candidate);
       if (!retained) {
-        const directory = await mkdtemp(join(tmpdir(), "rolling-release-oci-"));
-        try {
-          await build(directory);
-          let manifest = singleDescriptor(
-            object(JSON.parse(await readFile(join(directory, "index.json"), "utf8"))).manifests,
-          );
-          const read = async (entry: Descriptor) => {
-            const bytes = await readFile(join(directory, "blobs", "sha256", entry.digest.slice(7)));
-            if (bytes.length !== entry.size || hash(bytes) !== entry.digest)
-              throw new Error("Source OCI layout digest or size mismatch.");
-            return bytes;
-          };
-          if (manifest.mediaType === indexType)
-            manifest = singleDescriptor(
-              object(JSON.parse((await read(manifest)).toString("utf8"))).manifests,
-            );
-          if (manifest.mediaType !== imageType)
-            throw new Error("Source OCI layout must contain an image manifest.");
-          const bytes = await read(manifest);
-          const data = object(JSON.parse(bytes.toString("utf8")));
-          const config = descriptor(data.config);
-          if (data.schemaVersion !== 2 || !Array.isArray(data.layers))
-            throw new Error("Invalid Source OCI image manifest.");
-          validateConfig(await read(config), config.digest);
-          for (const blob of [config, ...data.layers.map(descriptor)])
-            await upload(directory, blob, recheck);
-          await recheck();
-          retained = await get(candidate);
-          if (retained && retained.digest !== manifest.digest)
-            throw new Error("Conflicting Source OCI candidate.");
-          if (!retained) {
-            retained = { bytes, digest: manifest.digest, mediaType: manifest.mediaType };
-            await set(candidate, retained);
+        const buildCandidate = async () => {
+          const directory = await mkdtemp(join(tmpdir(), "rolling-release-oci-"));
+          try {
+            await build(directory);
+            const uploadLayout = async () => {
+              let manifest = singleDescriptor(
+                object(JSON.parse(await readFile(join(directory, "index.json"), "utf8"))).manifests,
+              );
+              const read = async (entry: Descriptor) => {
+                const bytes = await readFile(
+                  join(directory, "blobs", "sha256", entry.digest.slice(7)),
+                );
+                if (bytes.length !== entry.size || hash(bytes) !== entry.digest)
+                  throw new Error("Source OCI layout digest or size mismatch.");
+                return bytes;
+              };
+              if (manifest.mediaType === indexType)
+                manifest = singleDescriptor(
+                  object(JSON.parse((await read(manifest)).toString("utf8"))).manifests,
+                );
+              if (manifest.mediaType !== imageType)
+                throw new Error("Source OCI layout must contain an image manifest.");
+              const bytes = await read(manifest);
+              const data = object(JSON.parse(bytes.toString("utf8")));
+              const config = descriptor(data.config);
+              if (data.schemaVersion !== 2 || !Array.isArray(data.layers))
+                throw new Error("Invalid Source OCI image manifest.");
+              validateConfig(await read(config), config.digest);
+              for (const blob of [config, ...data.layers.map(descriptor)])
+                await upload(directory, blob, recheck);
+              return { manifest, bytes };
+            };
+            const { manifest, bytes } = await uploadLayout();
+
+            await recheck();
+            let candidateManifest = await get(candidate);
+            if (candidateManifest && candidateManifest.digest !== manifest.digest)
+              throw new Error("Conflicting Source OCI candidate.");
+            if (!candidateManifest) {
+              candidateManifest = { bytes, digest: manifest.digest, mediaType: manifest.mediaType };
+              await set(candidate, candidateManifest);
+            }
+            return candidateManifest;
+          } finally {
+            await rm(directory, { recursive: true, force: true });
           }
-        } finally {
-          await rm(directory, { recursive: true, force: true });
-        }
+        };
+        retained = await buildCandidate();
       }
       await recheck();
       const published = await existing();
@@ -260,21 +241,8 @@ export async function buildSourceImage(
 ) {
   const work = await mkdtemp(join(tmpdir(), "rolling-release-oci-build-"));
   try {
-    const context = join(work, "context");
-    await mkdir(context);
-    const archive = await exec("git", ["archive", "--format=tar", input.landing], {
-      cwd: root,
-      env: gitEnvironment(),
-      encoding: "buffer",
-      maxBuffer: 128 * 1024 * 1024,
-    });
-    const archivePath = join(work, "source.tar");
-    await writeFile(archivePath, archive.stdout);
-    await exec("tar", ["-xf", archivePath, "-C", context]);
-    const dockerfile = await stat(join(context, "Dockerfile")).then(
-      () => "Dockerfile",
-      () => "container/Dockerfile",
-    );
+    const { context, dockerfile } = await prepareBuildContext(root, work, input);
+
     const source = "https://source.tanstack.com/@" + input.repository;
     const version = input.tag.slice(1);
     await exec(
@@ -315,4 +283,78 @@ export async function buildSourceImage(
   } finally {
     await rm(work, { recursive: true, force: true });
   }
+}
+function registryDestination(input: Image) {
+  const registry = URL.parse(input.destination);
+  if (
+    !registry ||
+    (registry.protocol !== "https:" &&
+      !(registry.protocol === "http:" && registry.hostname === "127.0.0.1")) ||
+    hasRegistryExtras(registry) ||
+    !/^\/[a-z0-9]+(?:(?:[._/]|__|-+)[a-z0-9]+)*$/u.test(registry.pathname) ||
+    !input.authorization.trim() ||
+    /[\r\n]/u.test(input.authorization)
+  )
+    throw new Error(
+      "Source OCI publishing requires an explicit registry repository and authorization.",
+    );
+  return registry;
+}
+function hasRegistryExtras(registry: URL) {
+  return Boolean(registry.username || registry.password || registry.search || registry.hash);
+}
+async function missingSourceManifest(response: Response) {
+  if (response.status === 404) {
+    const data = object(await response.json());
+    if (
+      Array.isArray(data.errors) &&
+      data.errors.length &&
+      data.errors.every((error) =>
+        ["MANIFEST_UNKNOWN", "NAME_UNKNOWN"].includes(String(object(error).code)),
+      )
+    )
+      return true;
+  }
+  return false;
+}
+function uploadUrl(
+  location: string,
+  endpoint: string,
+  pathname: string,
+  origin: string,
+  entry: Descriptor,
+) {
+  const url = new URL(location, endpoint);
+  const base = pathname + "/blobs/uploads/";
+  if (
+    url.origin !== origin ||
+    url.username ||
+    url.password ||
+    url.hash ||
+    !url.pathname.startsWith("/v2" + base)
+  )
+    throw new Error("Source OCI registry returned an untrusted upload URL.");
+  url.searchParams.set("digest", entry.digest);
+  return url;
+}
+async function prepareBuildContext(root: string, work: string, input: Pick<Image, "landing">) {
+  const context = join(work, "context");
+  await mkdir(context);
+  const archive = await exec("git", ["archive", "--format=tar", input.landing], {
+    cwd: root,
+    env: gitEnvironment(),
+    encoding: "buffer",
+    maxBuffer: 128 * 1024 * 1024,
+  });
+  const dockerfile = await unpackImageContext(work, context, archive.stdout);
+  return { context, dockerfile };
+}
+async function verifiedBlob(directory: string, entry: Descriptor) {
+  const path = join(directory, "blobs", "sha256", entry.digest.slice(7));
+  if ((await stat(path)).size !== entry.size) throw new Error("Source OCI blob size mismatch.");
+  const hashStream = createHash("sha256");
+  for await (const chunk of createReadStream(path)) hashStream.update(chunk);
+  if ("sha256:" + hashStream.digest("hex") !== entry.digest)
+    throw new Error("Source OCI blob digest mismatch.");
+  return path;
 }

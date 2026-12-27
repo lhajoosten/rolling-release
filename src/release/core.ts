@@ -39,12 +39,8 @@ function verifyChange(change: Change, numbers: Set<number>, provider: Input["pro
   if (!Number.isSafeInteger(change.number) || change.number <= 0 || numbers.has(change.number))
     throw new Error(`Invalid or duplicate PR number: ${change.number}`);
   numbers.add(change.number);
-  if (
-    change.author !== null &&
-    !authorPattern.test(change.author) &&
-    !(provider === "source" && sourceAppPattern.test(change.author))
-  )
-    throw new Error(`Invalid author for PR #${change.number}.`);
+  verifyAuthor(change, provider);
+
   if (
     change.requiredAction !== null &&
     (typeof change.requiredAction !== "string" || !change.requiredAction.trim())
@@ -217,4 +213,12 @@ export function planRelease(
     version = `${major}.${minor}.${patch}`;
   }
   return { kind: "release", version, markdown: renderRelease({ ...input, version }) };
+}
+function verifyAuthor(change: Change, provider: Input["provider"]) {
+  if (
+    change.author !== null &&
+    !authorPattern.test(change.author) &&
+    !(provider === "source" && sourceAppPattern.test(change.author))
+  )
+    throw new Error(`Invalid author for PR #${change.number}.`);
 }

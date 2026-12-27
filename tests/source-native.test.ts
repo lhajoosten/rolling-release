@@ -38,17 +38,19 @@ void test("protected Source self-release recovers the exact latest landing after
   await git(root, "tag", "v1.2.0");
   await writeFile(join(root, "feature"), "new");
   const source = await commit("feat: add feature (#1)");
-  const plan = await planSource(
+  const plan = await planSource({
     root,
-    selfRepository,
-    source,
+    repository: selfRepository,
+    producer: source,
     source,
     baseline,
-    "1.2.0",
-    [{ number: 1, title: "feat: add feature", author: "maintainer", requiredAction: null }],
-    await readReleaseConfig(root, source),
-    "source",
-  );
+    previousVersion: "1.2.0",
+    changes: [
+      { number: 1, title: "feat: add feature", author: "maintainer", requiredAction: null },
+    ],
+    config: await readReleaseConfig(root, source),
+    provider: "source",
+  });
   if (plan.kind !== "release") throw new Error("Missing fixture plan");
   for (const [file, data] of plan.files) await writeFile(join(root, file), data);
   const landing = await commit("chore(release): prepare v1.3.0 (#2)");

@@ -31,7 +31,13 @@ export async function createPilotProposal(
   });
   try {
     const title = "chore(release): prepare v" + plan.review.version;
-    const { head, pack } = await preparePilotCommit(root, source, title, plan.files, true);
+    const { head, pack } = await preparePilotCommit({
+      root,
+      source,
+      title,
+      files: plan.files,
+      includePack: true,
+    });
     const proposal = await remote.pilotProposal(
       { source, head, title, notes: plan.review.markdown, pack },
       readRefs,
@@ -42,14 +48,21 @@ export async function createPilotProposal(
   }
 }
 
-export async function preparePilotCommit(
-  root: string,
-  source: string,
-  title: string,
-  files: ReadonlyMap<string, string | Uint8Array>,
+export async function preparePilotCommit({
+  root,
+  source,
+  title,
+  files,
   includePack = false,
   author = "rolling-release[app]",
-) {
+}: {
+  root: string;
+  source: string;
+  title: string;
+  files: ReadonlyMap<string, string | Uint8Array>;
+  includePack?: boolean;
+  author?: string;
+}) {
   const directory = await mkdtemp(join(tmpdir(), "source-proposal-"));
   try {
     const env = gitEnvironment();
@@ -141,10 +154,12 @@ export async function pushNewSourceProposal(root: string, head: string) {
 async function verifyRefresh(
   root: string,
   remote: SourceReader,
-  source: string,
-  head: string,
-  expected: string,
-  title: string,
+  {
+    source,
+    head,
+    expected,
+    title,
+  }: { source: string; head: string; expected: string; title: string },
 ) {
   await fetchSourceHead(root, head);
   const parents = (await git(root, "show", "-s", "--format=%P", head)).trim().split(" ");
@@ -159,6 +174,96 @@ async function verifyRefresh(
   )
     throw new Error("Source refresh differs from the exact generated proposal");
 
+  await verifyPreviousProposal(root, remote, previous, source);
+}
+
+export async function createNativeProposal({
+  root,
+  remote,
+  job,
+  source,
+  numbers,
+  readRefs,
+  origin,
+}: {
+  root: string;
+  remote: SourceReader;
+  job: Pick<ReturnType<typeof requireSourceJob>, "createDraft">;
+  source: string;
+  numbers: readonly number[];
+  readRefs: () => Promise<ReadonlyMap<string, string>>;
+  origin: string;
+}) {
+  const plan = await planFromSource(root, remote, source, source, numbers);
+  if (plan.kind !== "release") return plan;
+  const title = "chore(release): prepare v" + plan.review.version;
+  const notes = plan.review.markdown;
+  const { head } = await preparePilotCommit({
+    root,
+    source,
+    title,
+    files: plan.files,
+    includePack: false,
+    author: "Rolling Release CI",
+  });
+  async function currentRef(expected?: string) {
+    const refs = await readRefs();
+    const current = refs.get(proposalRef);
+    if (refs.get("refs/heads/main") !== source || (expected && current !== expected))
+      throw new Error("Source main or release/next conflicts with the expected plan");
+    return current;
+  }
+  function matchingPull(pull: Awaited<ReturnType<SourceReader["selfProposal"]>>, expected: string) {
+    if (
+      wrongProposalOrigin(pull, remote.repository) ||
+      pull.baseSha !== source ||
+      pull.headSha !== expected ||
+      pull.title !== title ||
+      pull.body !== notes
+    )
+      throw new Error("Open Source proposal differs from the exact plan");
+    return { number: pull.number, draft: pull.draft };
+  }
+  const current = await currentRef();
+  const open = await remote.openSelfProposal();
+  if (open) {
+    const reuseProposal = async () => {
+      if (!current) throw new Error("Source proposal has no matching branch");
+      const existing = matchingPull(open, current);
+      if (current !== head) {
+        await verifyRefresh(root, remote, { source, head: current, expected: head, title });
+        const confirmed = matchingPull(await remote.selfProposal(existing.number), current);
+        if (confirmed.draft !== existing.draft)
+          throw new Error("Source proposal draft status changed");
+      }
+      await currentRef(current);
+      return { ...existing, head: current, version: plan.review.version, created: false };
+    };
+    return reuseProposal();
+  }
+  if (current && current !== head)
+    throw new Error("Source main or release/next conflicts with the expected plan");
+  if (!current) {
+    if ((await sourceCheckoutOrigin(root, remote.repository)) !== origin)
+      throw new Error("Source changed the protected checkout's Git origin");
+    await pushNewSourceProposal(root, head);
+  }
+  await currentRef(head);
+  const created = sourceObject(await job.createDraft(title, notes));
+  const number = sourceNumber(created.number);
+  // Use the identity returned by the successful POST. The branch-filtered
+  // list is for discovery and might not reflect a newly created draft yet.
+  const saved = matchingPull(await remote.selfProposal(number, true), head);
+  if (!saved.draft) throw new Error("Source created the release proposal without draft status");
+  await currentRef(head);
+  return { ...saved, head, version: plan.review.version, created: true };
+}
+async function verifyPreviousProposal(
+  root: string,
+  remote: SourceReader,
+  previous: string,
+  source: string,
+) {
   const priorBase = sha((await git(root, "rev-parse", previous + "^1")).trim());
   if (
     priorBase === source ||
@@ -184,79 +289,16 @@ async function verifyRefresh(
   if (prior.kind !== "release") throw new Error("Expected a previous Source proposal");
   await verifyGeneratedTree(root, priorBase, previous, prior.files);
 }
-
-export async function createNativeProposal(
-  root: string,
-  remote: SourceReader,
-  job: Pick<ReturnType<typeof requireSourceJob>, "createDraft">,
-  source: string,
-  numbers: readonly number[],
-  readRefs: () => Promise<ReadonlyMap<string, string>>,
-  origin: string,
+function wrongProposalOrigin(
+  pull: Awaited<ReturnType<SourceReader["selfProposal"]>>,
+  repository: string,
 ) {
-  const plan = await planFromSource(root, remote, source, source, numbers);
-  if (plan.kind !== "release") return plan;
-  const title = "chore(release): prepare v" + plan.review.version;
-  const notes = plan.review.markdown;
-  const { head } = await preparePilotCommit(
-    root,
-    source,
-    title,
-    plan.files,
-    false,
-    "Rolling Release CI",
+  return (
+    pull.state !== "open" ||
+    pull.author !== "tanstack-source" ||
+    typeof pull.draft !== "boolean" ||
+    pull.headRepo !== repository ||
+    pull.base !== "main" ||
+    pull.head !== "release/next"
   );
-  async function currentRef(expected?: string) {
-    const refs = await readRefs();
-    const current = refs.get(proposalRef);
-    if (refs.get("refs/heads/main") !== source || (expected && current !== expected))
-      throw new Error("Source main or release/next conflicts with the expected plan");
-    return current;
-  }
-  function matchingPull(pull: Awaited<ReturnType<SourceReader["selfProposal"]>>, expected: string) {
-    if (
-      pull.state !== "open" ||
-      pull.author !== "tanstack-source" ||
-      typeof pull.draft !== "boolean" ||
-      pull.headRepo !== remote.repository ||
-      pull.base !== "main" ||
-      pull.head !== "release/next" ||
-      pull.baseSha !== source ||
-      pull.headSha !== expected ||
-      pull.title !== title ||
-      pull.body !== notes
-    )
-      throw new Error("Open Source proposal differs from the exact plan");
-    return { number: pull.number, draft: pull.draft };
-  }
-  const current = await currentRef();
-  const open = await remote.openSelfProposal();
-  if (open) {
-    if (!current) throw new Error("Source proposal has no matching branch");
-    const existing = matchingPull(open, current);
-    if (current !== head) {
-      await verifyRefresh(root, remote, source, current, head, title);
-      const confirmed = matchingPull(await remote.selfProposal(existing.number), current);
-      if (confirmed.draft !== existing.draft)
-        throw new Error("Source proposal draft status changed");
-    }
-    await currentRef(current);
-    return { ...existing, head: current, version: plan.review.version, created: false };
-  }
-  if (current && current !== head)
-    throw new Error("Source main or release/next conflicts with the expected plan");
-  if (!current) {
-    if ((await sourceCheckoutOrigin(root, remote.repository)) !== origin)
-      throw new Error("Source changed the protected checkout's Git origin");
-    await pushNewSourceProposal(root, head);
-  }
-  await currentRef(head);
-  const created = sourceObject(await job.createDraft(title, notes));
-  const number = sourceNumber(created.number);
-  // Use the identity returned by the successful POST. The branch-filtered
-  // list is for discovery and might not reflect a newly created draft yet.
-  const saved = matchingPull(await remote.selfProposal(number, true), head);
-  if (!saved.draft) throw new Error("Source created the release proposal without draft status");
-  await currentRef(head);
-  return { ...saved, head, version: plan.review.version, created: true };
 }
