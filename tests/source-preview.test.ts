@@ -16,7 +16,7 @@ import {
   verifySourceLanding,
   verifySourceTags,
 } from "../src/source/lifecycle.ts";
-import { mergedPull, type SourceReader } from "../src/source/remote.ts";
+import { mergedPull, selfRepository, SourceReader } from "../src/source/remote.ts";
 
 void test("Source write commands always stop before GitHub or credential access", async () => {
   for (const command of ["source-propose", "source-promote", "source-publish", "source-retry"])
@@ -570,4 +570,88 @@ void test("the protected CLI publishes exact Source landings without PR access",
     /Unexpected generated file set/u,
   );
   assert.equal(writes, 1);
+});
+
+void test("native history accepts an exact two-parent PR and rejects same-tree substitutions", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "source-merge-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await git(root, "init", "-b", "main");
+  await git(root, "config", "user.name", "Fixture");
+  await git(root, "config", "user.email", "fixture@example.invalid");
+  await git(root, "config", "commit.gpgsign", "false");
+  await git(root, "commit", "--allow-empty", "-m", "baseline");
+  const baseline = (await git(root, "rev-parse", "HEAD")).trim();
+  await git(root, "switch", "-c", "feature");
+  await git(root, "commit", "--allow-empty", "-m", "side history");
+  await writeFile(join(root, "feature"), "data");
+  await git(root, "add", "feature");
+  await git(root, "commit", "-m", "feat: native feature");
+  const head = (await git(root, "rev-parse", "HEAD")).trim();
+  const tree = (await git(root, "rev-parse", "HEAD^{tree}")).trim();
+  const alternate = (
+    await git(root, "commit-tree", tree, "-p", baseline, "-m", "alternate")
+  ).trim();
+  await git(root, "switch", "main");
+  await git(root, "merge", "--no-ff", "-m", "Merge pull request #1 from feature", "feature");
+  const landing = (await git(root, "rev-parse", "HEAD")).trim();
+  const pull = {
+    repository: selfRepository,
+    base: "main",
+    state: "merged",
+    headRef: "feature",
+    number: 1,
+    title: "feat: native feature",
+    body: "",
+    author: "alice",
+    parent: baseline,
+    head,
+    landing,
+  };
+  assert.deepEqual(
+    (await sourceChanges(root, selfRepository, baseline, landing, [pull])).map(
+      ({ number }) => number,
+    ),
+    [1],
+  );
+  await assert.rejects(
+    sourceChanges(root, selfRepository, baseline, landing, [{ ...pull, head: alternate }]),
+    /inconsistent Source parent/u,
+  );
+  await assert.rejects(
+    sourceChanges(root, selfRepository, baseline, landing, [pull, { ...pull, number: 2 }]),
+    /Ambiguous Source PR association/u,
+  );
+});
+
+void test("public self-consumer preview never mints a token or creates a proposal", async () => {
+  let reads = 0;
+  const requester: typeof fetch = async (url, spec) => {
+    reads++;
+    assert.equal(url, "https://source.tanstack.com/api/v1/repos/" + selfRepository + "/pulls/1");
+    assert.equal(spec?.method, "GET");
+    assert.equal(new Headers(spec?.headers).has("Authorization"), false);
+    assert.equal(spec?.redirect, "error");
+    return new Response(null, { status: 404 });
+  };
+  const options = { request: requester, selfConsumer: { write: false } };
+  assert.throws(
+    () => new SourceReader("other/repo", "", "", options),
+    /exact provider repository/u,
+  );
+  const reader = new SourceReader(selfRepository, "unused", "unused", options);
+  await assert.rejects(reader.pull(1), /Source request failed \(404\)/u);
+  await assert.rejects(
+    reader.pilotProposal(
+      {
+        source: "a".repeat(40),
+        head: "b".repeat(40),
+        title: "chore(release): prepare v1.3.0",
+        notes: "",
+        pack: new ArrayBuffer(0),
+      },
+      async () => assert.fail("must not touch refs"),
+    ),
+    /proposal writes disabled/u,
+  );
+  assert.equal(reads, 1);
 });

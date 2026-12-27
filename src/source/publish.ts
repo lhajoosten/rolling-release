@@ -1,12 +1,16 @@
-import { requireSourceJob, verifySourceJobRepository } from "./job-context.ts";
+import {
+  requireSourceJob,
+  requireSourceReleaseRules,
+  verifySourceJobRepository,
+} from "./job-context.ts";
 import { readReleaseConfig } from "../controller/config.ts";
 import { boundary, verifyGeneratedTree } from "../controller/cycle.ts";
 import { ancestor, blob, git } from "../controller/local.ts";
 import { sha } from "../controller/remote.ts";
 import { buildSourceImage, sourceRegistry } from "../registry/source.ts";
 import { planSource } from "./preview.ts";
-import { sourceRefs } from "./lifecycle.ts";
-import { pilotRepository, sourceObject, sourceRelease } from "./remote.ts";
+import { sourceCheckoutOrigin, sourceRefs } from "./lifecycle.ts";
+import { pilotRepository, selfRepository, sourceObject, sourceRelease } from "./remote.ts";
 
 type ReleaseState = {
   landing: string;
@@ -59,11 +63,12 @@ export async function publishSourceFromProtectedJob(
   readRefs = sourceRefs,
 ) {
   const job = requireSourceJob(env, (await git(root, "rev-parse", "HEAD")).trim());
+  const repository = job.repository;
   const event = env.ROLLING_RELEASE_SOURCE_CONTEXT_EVENT;
   const eventHead = sha(env.TANSTACK_SOURCE_SHA);
   const landing = event === "push" ? eventHead : sha(env.ROLLING_RELEASE_SOURCE_RETRY_LANDING);
   const recovering = event === "manual";
-  if (recovering && landing !== recovery.landing)
+  if (recovering && (repository !== pilotRepository || landing !== recovery.landing))
     throw new Error("Source manual recovery is limited to the original private pilot landing");
 
   const path = ".rolling-release/review.json";
@@ -90,10 +95,14 @@ export async function publishSourceFromProtectedJob(
     throw new Error("Invalid Source release record changes");
   const config = await readReleaseConfig(root, source);
   const { baseline, previousVersion } = await boundary(root, source, config.startSha);
-  const producer = recovering ? recovery.producer : sha(env.ROLLING_RELEASE_PRODUCER_SHA);
+  const producer = recovering
+    ? recovery.producer
+    : repository === selfRepository
+      ? source
+      : sha(env.ROLLING_RELEASE_PRODUCER_SHA);
   if (
     review.provider !== "source" ||
-    review.repository !== pilotRepository ||
+    review.repository !== repository ||
     review.branch !== "main" ||
     review.source !== source ||
     review.baseline !== baseline ||
@@ -103,7 +112,7 @@ export async function publishSourceFromProtectedJob(
     throw new Error("Source release record does not match the captured Source boundary");
   const plan = await planSource(
     root,
-    pilotRepository,
+    repository,
     producer,
     source,
     baseline,
@@ -122,40 +131,24 @@ export async function publishSourceFromProtectedJob(
   await verifyGeneratedTree(root, source, landing, plan.files);
   const tag = "v" + plan.review.version;
   const expected = { landing, tag, notes: plan.review.markdown };
-  const imageInput = { repository: pilotRepository, landing, tag };
+  const imageInput = { repository, landing, tag };
   const image =
-    plan.review.publishImage === false
-      ? null
-      : sourceRegistry({
+    plan.review.publishImage !== false
+      ? sourceRegistry({
           ...imageInput,
           destination: env.ROLLING_RELEASE_SOURCE_OCI_REPOSITORY ?? "",
           authorization: env.ROLLING_RELEASE_SOURCE_OCI_AUTHORIZATION ?? "",
-        });
+        })
+      : null;
   const releaseBody = (digest: string | null) =>
     image && digest
       ? expected.notes + "\nOCI image: " + image.image + "@" + digest + "\n"
       : expected.notes;
-  const remote = { repository: pilotRepository };
-  const origin = await protectedPilotGitOrigin(root);
+  const remote = { repository };
+  const origin = await sourceCheckoutOrigin(root, repository);
   const inspect = async () => {
-    verifySourceJobRepository(await job.read(""));
-    const rules = await job.read("/ci/rules");
-    const tags = await job.read("/tag-rules");
-    if (
-      !Array.isArray(rules) ||
-      !rules
-        .map(sourceObject)
-        .some(
-          (rule) =>
-            rule.pattern === "main" &&
-            rule.requirePull === true &&
-            rule.requireUpToDate === true &&
-            rule.requireLinearHistory === true,
-        ) ||
-      !Array.isArray(tags) ||
-      !tags.map(sourceObject).some((rule) => rule.pattern === "v*")
-    )
-      throw new Error("Source pilot requires native main pull-request and stable tag protection");
+    verifySourceJobRepository(await job.read(""), repository);
+    await requireSourceReleaseRules(job);
 
     const refs = await readRefs(root, remote, true, origin, { tag, landing });
     if (!(await ancestor(root, landing, sha(refs.get("refs/heads/main")))))
@@ -204,7 +197,7 @@ export async function publishSourceFromProtectedJob(
     expected,
     inspect,
     async (version, target) => {
-      if ((await protectedPilotGitOrigin(root)) !== origin)
+      if ((await sourceCheckoutOrigin(root, repository)) !== origin)
         throw new Error("Source changed the protected checkout's Git origin");
       await git(
         root,
@@ -215,7 +208,7 @@ export async function publishSourceFromProtectedJob(
         "origin",
         target + ":refs/tags/" + version,
       ).catch(() => {
-        throw new Error("Source protected tag push failed for the exact pilot remote");
+        throw new Error("Source protected tag push failed for the configured repository");
       });
     },
     async (version) => {
@@ -242,25 +235,4 @@ export async function publishSourceFromProtectedJob(
       });
     },
   );
-}
-
-async function protectedPilotGitOrigin(root: string) {
-  // Source may provision a distinct internal Git host. Use only the native
-  // checkout's single, credential-free origin for this repository.
-  const origin = (await git(root, "remote", "get-url", "--all", "origin")).trim();
-  const push = (await git(root, "remote", "get-url", "--push", "--all", "origin")).trim();
-  const url = URL.parse(origin);
-  if (
-    !url ||
-    origin !== push ||
-    !/^https?:\/\/[a-z0-9.-]+(?::[0-9]+)?\//iu.test(origin) ||
-    url.username ||
-    url.password ||
-    url.search ||
-    url.hash ||
-    url.pathname !== "/@" + pilotRepository + ".git" ||
-    origin !== url.origin + url.pathname
-  )
-    throw new Error("Source protected job requires the exact pilot checkout origin");
-  return origin;
 }

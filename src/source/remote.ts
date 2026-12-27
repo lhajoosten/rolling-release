@@ -1,6 +1,8 @@
 import { isFullGitObjectId } from "../git.ts";
 import { repoName } from "../controller/remote.ts";
 
+export const selfRepository = "lhajoosten/rolling-release";
+export const selfRepositoryId = "d980dbb9-ab0a-4bab-a390-280d782b5072";
 export const pilotRepository = "lhajoosten/source-app-pilot";
 export const pilotRepositoryId = "11719152-f6ba-441b-b92a-0b72d1a4cce5";
 const pilotInstallation = "27ba623e-1f3a-43ad-881f-fed6f072e31b";
@@ -13,6 +15,7 @@ type Read = { kind: "pull"; number: number } | { kind: "release"; tag: string };
 type SourceReaderOptions = {
   request?: typeof fetch;
   disposablePilot?: { repository: string; installation: string };
+  selfConsumer?: { write: boolean };
 };
 
 export function sourceObject(raw: unknown): Record<string, unknown> {
@@ -84,6 +87,7 @@ export class SourceReader {
   readonly #fetch: typeof fetch;
   readonly #canPropose: boolean;
   readonly #actions: readonly string[];
+  readonly #publicPreview: boolean;
   #token: Promise<{ token: string; expiresAt: number }> | undefined;
 
   constructor(
@@ -93,7 +97,10 @@ export class SourceReader {
     options: SourceReaderOptions = {},
   ) {
     this.#repository = repoName(repository);
-    if (!/^[\w-]{1,128}$/u.test(install) || !secret)
+    this.#publicPreview = options.selfConsumer?.write === false;
+    if (options.selfConsumer && (this.#repository !== selfRepository || options.disposablePilot))
+      throw new Error("Source self-consumer requires the exact provider repository");
+    if (!this.#publicPreview && (!/^[\w-]{1,128}$/u.test(install) || !secret))
       throw new Error("Source requires an installation ID and app secret");
     this.#install = install;
     this.#secret = secret;
@@ -103,9 +110,10 @@ export class SourceReader {
         "Source disposable pilot does not match the approved repository and installation",
       );
     this.#canPropose = Boolean(
-      pilot && this.#repository === pilotRepository && install === pilotInstallation,
+      (pilot && this.#repository === pilotRepository && install === pilotInstallation) ||
+      options.selfConsumer?.write,
     );
-    this.#actions = pilot ? pilotActions : readActions;
+    this.#actions = pilot || options.selfConsumer?.write ? pilotActions : readActions;
     this.#fetch = options.request ?? fetch;
   }
 
@@ -132,14 +140,15 @@ export class SourceReader {
     } else {
       throw new Error("Source request is outside the read-only allowlist");
     }
-    if (!token) throw new Error("Source request requires an installation credential");
+    if (!token && !this.#publicPreview)
+      throw new Error("Source request requires an installation credential");
     return this.#exchange(path, method, token);
   }
 
   async #exchange(
     path: string,
     method: "GET" | "POST" | "PUT",
-    token: string,
+    token: string | undefined,
     body?: string | ArrayBuffer,
   ) {
     for (let attempt = 0; ; attempt++) {
@@ -148,7 +157,7 @@ export class SourceReader {
         response = await this.#fetch(api + path, {
           method,
           headers: {
-            authorization: "Bearer " + token,
+            ...(token ? { authorization: "Bearer " + token } : {}),
             accept: "application/json",
             ...(body === undefined
               ? {}
@@ -228,6 +237,7 @@ export class SourceReader {
   }
 
   async #read(operation: Read) {
+    if (this.#publicPreview) return this.#request(operation);
     const request = (token: string) => this.#request(operation, token);
     const credential = await this.#credential();
     try {
@@ -253,16 +263,17 @@ export class SourceReader {
     )
       throw new Error("Source disposable proposal writes disabled");
     const { token } = await this.#credential();
-    const repo = "repos/" + pilotRepository;
+    const self = this.#repository === selfRepository;
+    const repo = "repos/" + this.#repository;
     const call = (path: string, method: "GET" | "POST" | "PUT", body?: string | ArrayBuffer) =>
       this.#exchange(repo + path, method, token, body);
     const meta = sourceObject(await call("", "GET"));
     if (
-      meta.id !== pilotRepositoryId ||
-      meta.visibility !== "private" ||
+      meta.id !== (self ? selfRepositoryId : pilotRepositoryId) ||
+      meta.visibility !== (self ? "public" : "private") ||
       meta.defaultBranch !== "main"
     )
-      throw new Error("Source proposal requires the exact private pilot repository");
+      throw new Error("Source proposal requires the exact configured repository");
     const branch = "release/next";
     const ref = "refs/heads/" + branch;
     const list = async () => {
@@ -279,7 +290,7 @@ export class SourceReader {
         pr.state !== "open" ||
         typeof pr.draft !== "boolean" ||
         pr.author !== "rolling-release[app]" ||
-        pr.headRepo !== pilotRepository ||
+        pr.headRepo !== this.#repository ||
         pr.base !== "main" ||
         pr.head !== branch ||
         pr.baseSha !== input.source ||

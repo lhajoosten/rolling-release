@@ -6,13 +6,20 @@ import { runBackfill } from "./controller/backfill.ts";
 import { previewSource, sourceBlocker } from "./source/preview.ts";
 import {
   planFromSource,
+  sourceCheckoutOrigin,
   sourcePullNumbers,
   sourceRefs,
   verifySourceLanding,
 } from "./source/lifecycle.ts";
 import { publishSourceFromProtectedJob } from "./source/publish.ts";
 import { createPilotProposal } from "./source/proposal.ts";
-import { SourceReader, sourceNumber } from "./source/remote.ts";
+import { SourceReader, selfRepository, sourceNumber } from "./source/remote.ts";
+import {
+  requireSourceJob,
+  requireSourceReleaseRules,
+  verifySourceJobRepository,
+} from "./source/job-context.ts";
+import { selfProposalRef, selfPullNumbers } from "./source/self-consumer.ts";
 import { git } from "./controller/local.ts";
 import { propose, finalize, checkProposal } from "./controller/cycle.ts";
 import { Remote, repoName, object, sha } from "./controller/remote.ts";
@@ -61,7 +68,9 @@ export async function run(
   ) {
     const proposal =
       command === "source-propose" &&
-      environment.ROLLING_RELEASE_SOURCE_MODE === "disposable-pilot" &&
+      ["disposable-pilot", "self-consumer"].includes(
+        environment.ROLLING_RELEASE_SOURCE_MODE ?? "",
+      ) &&
       environment.ROLLING_RELEASE_SOURCE_CREATE_PROPOSAL === "true";
     if (!proposal && !["source-preview", "preview", "source-check-landing"].includes(command))
       throw new Error(sourceBlocker);
@@ -101,8 +110,28 @@ async function inspectSource(
   environment: NodeJS.ProcessEnv,
 ) {
   const mode = environment.ROLLING_RELEASE_SOURCE_MODE ?? "read-only";
-  if (mode !== "read-only" && mode !== "disposable-pilot")
+  const self = mode === "self-consumer";
+  const write = command === "source-propose";
+  if (mode !== "read-only" && mode !== "disposable-pilot" && !self)
     throw new Error("Unknown Source installation mode");
+  let origin: string | undefined;
+  if (self) {
+    if (repository !== selfRepository)
+      throw new Error("Source self-consumer requires the exact provider repository");
+    const checkout = (await git(root, "rev-parse", "HEAD")).trim();
+    if (write) {
+      // The app credential belongs to the proposal client, never the CI token transport.
+      const context = { ...environment };
+      delete context.ROLLING_RELEASE_SOURCE_APP_SECRET;
+      const job = requireSourceJob(context, checkout);
+      if (job.repository !== repository || producer !== checkout)
+        throw new Error("Source proposal requires the protected self-consumer checkout");
+      verifySourceJobRepository(await job.read(""), repository);
+      await requireSourceReleaseRules(job);
+    }
+    if (environment.TSS_REPO === repository && environment.TANSTACK_SOURCE_SHA === checkout)
+      origin = await sourceCheckoutOrigin(root, repository);
+  }
   const remote = new SourceReader(
     repository,
     environment.ROLLING_RELEASE_SOURCE_INSTALLATION ?? "",
@@ -114,16 +143,19 @@ async function inspectSource(
             installation: environment.ROLLING_RELEASE_SOURCE_PILOT_INSTALLATION ?? "",
           },
         }
-      : {},
+      : self
+        ? { selfConsumer: { write } }
+        : {},
   );
-  const numbers = sourcePullNumbers(environment.ROLLING_RELEASE_SOURCE_PULLS ?? "");
-  if (command === "source-propose")
-    return createPilotProposal(root, remote, producer, numbers, () => readSourceRefs(root, remote));
-  const refs = await readSourceRefs(root, remote);
+  const readRefs = () => readSourceRefs(root, remote, true, origin);
+  const input = environment.ROLLING_RELEASE_SOURCE_PULLS ?? "";
+  if (write && !self)
+    return createPilotProposal(root, remote, producer, sourcePullNumbers(input), readRefs);
+  const refs = await readRefs();
   if (command === "source-check-landing") {
     return verifySourceLanding(root, remote, refs, {
       producer,
-      numbers,
+      numbers: sourcePullNumbers(input),
       proposal: sourceNumber(environment.ROLLING_RELEASE_SOURCE_PROPOSAL),
       landing: sha(environment.ROLLING_RELEASE_SOURCE_LANDING),
       bot: environment.ROLLING_RELEASE_SOURCE_BOT ?? "",
@@ -132,7 +164,17 @@ async function inspectSource(
   const source = sha(refs.get("refs/heads/main"));
   if ((await git(root, "rev-parse", "HEAD")).trim() !== source)
     throw new Error("Source main differs from the preview checkout");
-  return planFromSource(root, remote, producer, source, numbers);
+  const numbers = self ? await selfPullNumbers(root, input) : sourcePullNumbers(input);
+  if (!self) return planFromSource(root, remote, producer, source, numbers);
+  const proposalRef = await selfProposalRef(root, remote, refs, source);
+  if (write) {
+    if (proposalRef.status === "retired")
+      throw new Error(
+        "The landed GitHub bot release/next still exists. An owner must retire that exact ref first.",
+      );
+    return createPilotProposal(root, remote, producer, numbers, readRefs);
+  }
+  return { ...(await planFromSource(root, remote, producer, source, numbers)), proposalRef };
 }
 
 async function runReleaseCommand(command: string, root: string, remote: Remote) {

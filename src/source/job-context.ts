@@ -1,3 +1,5 @@
+import { selfRepository, selfRepositoryId, sourceObject } from "./remote.ts";
+
 export const sourcePilotRepo = "lhajoosten/source-app-pilot";
 export const sourcePilotId = "11719152-f6ba-441b-b92a-0b72d1a4cce5";
 
@@ -31,7 +33,11 @@ export function sourceJobFailures(env: NodeJS.ProcessEnv, checkout: string | nul
   const forge = protectedForgeBase(env);
   const checks: [boolean, string][] = [
     [Boolean(forge.url), forge.error ?? "Source workflow forge base"],
-    [env.TSS_REPO === sourcePilotRepo, "exact pilot repository"],
+    [
+      env.TSS_REPO === sourcePilotRepo ||
+        (env.TSS_REPO === selfRepository && env.ROLLING_RELEASE_SOURCE_SELF_CONSUMER === "true"),
+      "exact protected Source repository",
+    ],
     [Boolean(env.TSS_TOKEN), "Source run credential present"],
     [
       !/^(?:tsi_|tsp_|tsk_|gfp_|gfa_)/u.test(env.TSS_TOKEN ?? ""),
@@ -65,6 +71,7 @@ export function requireSourceJob(
   if (failures.length)
     throw new Error("Source protected job preflight failed: " + failures.join(", "));
   const { url } = protectedForgeBase(env);
+  const repository = env.TSS_REPO === selfRepository ? selfRepository : sourcePilotRepo;
   const token = env.TSS_TOKEN;
   if (!url || !token) throw new Error("Missing protected Source runtime transport");
 
@@ -75,7 +82,7 @@ export function requireSourceJob(
       throw new Error("Invalid Source protected release operation");
     if (!/^(?:|\/ci\/rules|\/tag-rules|\/releases(?:\/tags\/v\d+\.\d+\.\d+)?)$/u.test(path))
       throw new Error("Invalid Source protected repository route");
-    const response = await fetcher(base + "/repos/" + sourcePilotRepo + path, {
+    const response = await fetcher(base + "/repos/" + repository + path, {
       method: release ? "POST" : "GET",
       headers: { authorization: "Bearer " + token, "content-type": "application/json" },
       redirect: "error",
@@ -99,21 +106,47 @@ export function requireSourceJob(
   }
 
   return {
+    repository,
     read: (path: SourceJobRoute) => request(path),
     publish: (release: PublishedRelease) => request("/releases", release),
   };
 }
 
-export function verifySourceJobRepository(metadata: unknown) {
+export function verifySourceJobRepository(metadata: unknown, repository = sourcePilotRepo) {
+  const self = repository === selfRepository;
   if (
     !metadata ||
     typeof metadata !== "object" ||
     !("id" in metadata) ||
-    metadata.id !== sourcePilotId ||
+    metadata.id !== (self ? selfRepositoryId : sourcePilotId) ||
     !("visibility" in metadata) ||
-    metadata.visibility !== "private" ||
+    metadata.visibility !== (self ? "public" : "private") ||
     !("defaultBranch" in metadata) ||
     metadata.defaultBranch !== "main"
   )
-    throw new Error("Source protected job repository response does not match the private pilot");
+    throw new Error(
+      "Source protected job repository response does not match the configured repository",
+    );
+}
+
+export async function requireSourceReleaseRules(
+  job: Pick<ReturnType<typeof requireSourceJob>, "read">,
+) {
+  const rules = await job.read("/ci/rules");
+  const tags = await job.read("/tag-rules");
+  if (
+    !Array.isArray(rules) ||
+    !rules
+      .map(sourceObject)
+      .some(
+        (rule) =>
+          rule.pattern === "main" &&
+          rule.requirePull === true &&
+          rule.requireUpToDate === true &&
+          rule.requireLinearHistory === true,
+      ) ||
+    !Array.isArray(tags) ||
+    !tags.map(sourceObject).some((rule) => rule.pattern === "v*")
+  )
+    throw new Error("Source requires native main pull-request and stable tag protection");
 }
