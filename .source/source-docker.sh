@@ -48,7 +48,11 @@ package containerd.io 2.4.3 c33a2fcf3d6bab55bf49567d0455dd463b8a0058eea71f455902
 package docker-buildx-plugin 0.39.1 b49243d2b4ee56176c298c65a6766ce472a2186bc0c10ab9a5fb80e85f39b87c
 ln -s "$work/usr/libexec/docker/cli-plugins/docker-buildx" "$DOCKER_CONFIG/cli-plugins/docker-buildx"
 docker buildx version
+# The runner workspace is already layered. Docker 29 defaults to an
+# overlay snapshotter that cannot mount another overlay here. Keep the
+# daemon and its VFS storage inside this job's disposable directory.
 env -u DOCKER_HUB_TOKEN -u TSS_TOKEN SSL_CERT_FILE="$SOURCE_BUILD_CA" dockerd --host="$DOCKER_HOST" \
+  --feature containerd-snapshotter=false --storage-driver=vfs \
   --bridge=none --iptables=false --ip6tables=false --ip-forward=false --ip-masq=false \
   --data-root="$work/data" --exec-root="$work/run" --pidfile="$work/docker.pid" >"$work/daemon.log" 2>&1 &
 pid=$!
@@ -57,7 +61,7 @@ for i in {1..45}; do
   kill -0 "$pid"
   sleep 1
 done
-docker info >/dev/null
+test "$(docker info --format '{{.Driver}}')" = vfs
 if test "$mode" = --build; then
   node .source/publish-image.mjs --build "$1" "$tag" "$2"
 else

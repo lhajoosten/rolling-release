@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
@@ -212,4 +213,16 @@ test("protected builds use Source's cache without changing reviewed base digests
     assert.throws(() => hostedRecipe("FROM " + ref), /digest-pinned/);
   }
   assert.equal(t.ref, "docker.io/lhajoosten/rolling-release:v1.3.1");
+});
+
+test("the nested Docker daemon uses job-local VFS storage without changing network isolation", () => {
+  const script = readFileSync(new URL("./source-docker.sh", import.meta.url), "utf8");
+  assert(script.includes("--feature containerd-snapshotter=false --storage-driver=vfs"));
+  assert(script.includes('--data-root="$work/data"'));
+  assert(
+    script.includes(
+      "--bridge=none --iptables=false --ip6tables=false --ip-forward=false --ip-masq=false",
+    ),
+  );
+  assert(script.includes("{{.Driver}}"));
 });
