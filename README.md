@@ -4,6 +4,8 @@ Rolling Release turns merged pull requests into one reviewable proposal for the 
 
 <img width="2172" height="724" alt="image" src="https://github.com/user-attachments/assets/e414345c-7151-4dbc-8277-d2791a54e147" />
 
+[Architecture diagram](docs/architecture-diagram.md).
+
 ## How it works
 
 1. Merge changes into `main`. The planner verifies each landing since the last stable tag against its pull request. Ambiguous history stops the plan.
