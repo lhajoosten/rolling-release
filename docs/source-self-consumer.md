@@ -39,7 +39,7 @@ Set the [native tag rule](https://source.tanstack.com/docs/ci/tag-rules) to `v*`
 
 The publisher regenerates the release record and all generated files against the sole parent of the landing. It pushes the tag at that landing and verifies the published notes against the reviewed Markdown. A conflicting tag or release stops the job. Check the **publish** job receipt, the tag target and the Source release before treating a version as published.
 
-This repository explicitly selects `ROLLING_RELEASE_SOURCE_OUTPUT=native` for Source tags and releases. It grants the publisher only tag push permission and supplies no registry secret. GitHub retains its image policy. A separate [OCI-enabled deployment](./source-pilot.md) must omit the native-only setting and configure its registry explicitly.
+This repository explicitly selects `ROLLING_RELEASE_SOURCE_OUTPUT=native` for Source tags and releases. It grants the publisher only tag push permission and supplies no registry secret. The separate Docker Hub release plan and publisher in `.source/docker-hub.md` verify this Source release before building a versioned image. A successful native release does not imply a Docker Hub push. A separate [OCI-enabled deployment](./source-pilot.md) must omit the native-only setting and configure its registry explicitly.
 
 ## Recover the latest merged release
 

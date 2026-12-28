@@ -13,34 +13,19 @@
       {
         "id": "planning",
         "label": "Plan and propose",
-        "focus": [
-          "main",
-          "plan",
-          "draft"
-        ],
+        "focus": ["main", "plan", "draft"],
         "note": "Merged PRs determine one release proposal. Only a releasable batch advances the version."
       },
       {
         "id": "merge",
         "label": "Merge and verify",
-        "focus": [
-          "draft",
-          "human",
-          "landing"
-        ],
+        "focus": ["draft", "human", "landing"],
         "note": "A maintainer merge authorizes publication only for the reviewed landing; conflicting evidence blocks execution."
       },
       {
         "id": "provider",
         "label": "Provider publication",
-        "focus": [
-          "landing",
-          "github",
-          "gh-output",
-          "source",
-          "src-output",
-          "docker"
-        ],
+        "focus": ["landing", "github", "gh-output", "source", "src-output", "docker"],
         "note": "GitHub v1.2.0 supports GHCR. Source publishes native tags and notes; Docker metadata is a separate manual job."
       }
     ],
@@ -74,10 +59,7 @@
       "row": 1,
       "col": 0,
       "detail": "Source src/source/preview.ts: sourceChanges verifies every covered commit, native PR association, parent and head tree; src/source/self-consumer.ts: requirePublishedSourceBoundary checks the last stable release. GitHub v1.2.0 src/controller/cycle.ts:107–113,740–764.",
-      "size": [
-        150,
-        68
-      ]
+      "size": [150, 68]
     },
     {
       "id": "plan",
@@ -87,10 +69,7 @@
       "row": 1,
       "col": 1,
       "detail": "Source src/source/preview.ts: planSource and src/release/core.ts: planRelease. The highest title impact determines the bump; maintenance-only changes wait. Generates notes and supported manifest/lockfile updates; stores the reviewed identities and generated digests.",
-      "size": [
-        150,
-        68
-      ]
+      "size": [150, 68]
     },
     {
       "id": "draft",
@@ -100,10 +79,7 @@
       "row": 1,
       "col": 2,
       "detail": "Source src/source/proposal.ts: verifyRefresh, verifyPreviousProposal and createDraft: creates an exact draft, reuses matching existing proposal and preserves its draft/ready state. A stale/conflicting proposal stops the protected writer; an operator must prepare a verified fast-forward refresh. GitHub v1.2.0 src/controller/cycle.ts:656–703.",
-      "size": [
-        150,
-        68
-      ]
+      "size": [150, 68]
     },
     {
       "id": "human",
@@ -113,10 +89,7 @@
       "row": 1,
       "col": 3,
       "detail": "Source README.md: a maintainer marks the release draft ready and merges. docs/source-self-consumer.md: protected main uses pull-required, current and linear history; stable tag rules separately protect publication. No separate custom review requirement.",
-      "size": [
-        150,
-        68
-      ]
+      "size": [150, 68]
     },
     {
       "id": "landing",
@@ -126,10 +99,7 @@
       "row": 1,
       "col": 4,
       "detail": "Source src/source/publish.ts: publishSourceFromProtectedJob regenerates the record and files against the sole parent of the release landing and verifies the entire generated tree. v1.3.0 and v1.3.1 native release receipts were observed. GitHub v1.2.0 src/controller/cycle.ts:138–160,364–390,424–453.",
-      "size": [
-        150,
-        68
-      ]
+      "size": [150, 68]
     },
     {
       "id": "github",
@@ -139,10 +109,7 @@
       "row": 0,
       "col": 3,
       "detail": "GitHub v1.2.0 .github/workflows/release-publish.yaml:85–125; src/controller/cycle.ts:805–828. Verified producer compiled before scoped credentials; tag points to exact landing. Publication checks existing outputs and writes missing work only.",
-      "size": [
-        150,
-        68
-      ]
+      "size": [150, 68]
     },
     {
       "id": "gh-output",
@@ -152,10 +119,7 @@
       "row": 0,
       "col": 4,
       "detail": "GitHub v1.2.0 README.md:11; docs/container-release.md:3–7; src/registry/publish.ts:300–336. Published image is verified by digest with stable version tag; release notes must match. This is GitHub v1.2.0 behavior, not a claim that Source publishes the same registry artifact.",
-      "size": [
-        150,
-        68
-      ]
+      "size": [150, 68]
     },
     {
       "id": "source",
@@ -165,10 +129,7 @@
       "row": 2,
       "col": 3,
       "detail": "Source .source/workflows/rolling-release.ts: trusted main push routes a changed .rolling-release/review.json to the protected publisher; ordinary main pushes plan. Manual retryLanding replays the latest release. src/source/publish.ts verifies exact landing, tag, notes and rules before publishing only missing outputs.",
-      "size": [
-        150,
-        68
-      ]
+      "size": [150, 68]
     },
     {
       "id": "src-output",
@@ -178,10 +139,7 @@
       "row": 2,
       "col": 4,
       "detail": "Source workflow selects ROLLING_RELEASE_SOURCE_OUTPUT=native with tag-push permission and no registry secret. Source v1.3.0 and v1.3.1 native release receipts were observed. The native output is tag plus reviewed notes, not an OCI push.",
-      "size": [
-        150,
-        68
-      ]
+      "size": [150, 68]
     },
     {
       "id": "docker",
@@ -191,10 +149,7 @@
       "row": 3,
       "col": 3,
       "detail": "Source .source/workflows/docker-hub-metadata.ts: separate manual protected-main metadata job with no egress; .source/docker-hub.sh prints a Docker Buildx Bake definition with sha-tag and OCI labels. No automatic image publication in this workflow. Hosted OCI push remains unverified.",
-      "size": [
-        150,
-        68
-      ]
+      "size": [150, 68]
     }
   ],
   "connections": [
