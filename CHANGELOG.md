@@ -1,5 +1,27 @@
 # Changelog
 
+## v1.3.2
+
+### 🐛 Fixes
+
+- resolve pinned Docker inputs through the Source cache ([#264](https://source.tanstack.com/@lhajoosten/rolling-release/pull/264)) by [@lhajoosten](https://source.tanstack.com/@lhajoosten)
+- use job-local VFS storage for Docker builds ([#266](https://source.tanstack.com/@lhajoosten/rolling-release/pull/266)) by [@lhajoosten](https://source.tanstack.com/@lhajoosten)
+- use scoped Docker Hub authentication for version pushes ([#267](https://source.tanstack.com/@lhajoosten/rolling-release/pull/267)) by [@lhajoosten](https://source.tanstack.com/@lhajoosten)
+- check scoped Docker Hub authorization before building ([#269](https://source.tanstack.com/@lhajoosten/rolling-release/pull/269)) by [@lhajoosten](https://source.tanstack.com/@lhajoosten)
+- separate protected image builds from Docker Hub delivery ([#270](https://source.tanstack.com/@lhajoosten/rolling-release/pull/270)) by [@lhajoosten](https://source.tanstack.com/@lhajoosten)
+- publish verified release images with one command ([#271](https://source.tanstack.com/@lhajoosten/rolling-release/pull/271)) by [@lhajoosten](https://source.tanstack.com/@lhajoosten)
+
+### 📚 Documentation
+
+- add verified architecture diagram ([#262](https://source.tanstack.com/@lhajoosten/rolling-release/pull/262)) by [@lhajoosten](https://source.tanstack.com/@lhajoosten)
+- update the Rolling Release header for both providers ([#268](https://source.tanstack.com/@lhajoosten/rolling-release/pull/268)) by [@lhajoosten](https://source.tanstack.com/@lhajoosten)
+- use a typed boolean for the release preview ([#273](https://source.tanstack.com/@lhajoosten/rolling-release/pull/273)) by [@lhajoosten](https://source.tanstack.com/@lhajoosten)
+
+### 🔧 Internal maintenance
+
+- publish verified Docker Hub images after release merges ([#263](https://source.tanstack.com/@lhajoosten/rolling-release/pull/263)) by [@lhajoosten](https://source.tanstack.com/@lhajoosten)
+- centralize release and image delivery in one workflow ([#272](https://source.tanstack.com/@lhajoosten/rolling-release/pull/272)) by [@lhajoosten](https://source.tanstack.com/@lhajoosten)
+
 ## v1.3.1
 
 ### 🐛 Fixes
