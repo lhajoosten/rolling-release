@@ -217,7 +217,7 @@ test("the nested Docker daemon uses job-local VFS storage without changing netwo
 test("the protected builder only exports a smoke-tested image by ID", () => {
   const script = readFileSync(new URL("./source-docker.sh", import.meta.url), "utf8");
   assert.doesNotMatch(script, /--source-push|docker login|docker (image )?push/);
-  const build = script.indexOf("node .source/publish-image.mjs --build");
+  const build = script.indexOf('node "$publisher" --build');
   assert(build > 0);
   assert(script.indexOf('docker image save --output release-image.tar "$id"') > build);
   assert.match(script, /test ! -L release-image.tar/);

@@ -26,7 +26,7 @@
         "id": "provider",
         "label": "Provider publication",
         "focus": ["landing", "github", "gh-output", "source", "src-output", "docker"],
-        "note": "GitHub v1.2.0 supports GHCR. Source publishes native tags and notes; Docker metadata is a separate manual job."
+        "note": "GitHub v1.2.0 supports GHCR. Source publishes native tags and notes; the image job builds the verified release."
       }
     ],
     "legend": {
@@ -144,11 +144,11 @@
     {
       "id": "docker",
       "type": "backend",
-      "label": "Docker metadata",
-      "sublabel": "Hosted push not proven",
+      "label": "Release image",
+      "sublabel": "Local Hub delivery",
       "row": 3,
       "col": 3,
-      "detail": "Source .source/workflows/docker-hub-metadata.ts: separate manual protected-main metadata job with no egress; .source/docker-hub.sh prints a Docker Buildx Bake definition with sha-tag and OCI labels. No automatic image publication in this workflow. Hosted OCI push remains unverified.",
+      "detail": "The shared Rolling Release workflow builds the verified landing and exports its image. The Rolling Release publisher checks the archive before pushing the version to Docker Hub.",
       "size": [150, 68]
     }
   ],
@@ -222,9 +222,9 @@
       "id": "metadata",
       "from": "source",
       "to": "docker",
-      "label": "Separate OCI lane",
+      "label": "On publication",
       "variant": "dashed",
-      "detail": "Conceptual distinction only: separate manual metadata job, not triggered by release publish; .source/workflows/docker-hub-metadata.ts and .source/docker-hub.sh"
+      "detail": "A verified landing from the publish job starts the image build."
     }
   ],
   "cards": [
@@ -249,7 +249,7 @@
       "title": "Evidence and limits",
       "items": [
         "Source 754aa49 and GitHub v1.2.0: verified code and release evidence.",
-        "Source native release proven; separate Docker metadata job is not an OCI push."
+        "Source native release proven; separate Release image job is not an OCI push."
       ]
     }
   ]

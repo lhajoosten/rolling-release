@@ -15,8 +15,9 @@ tag=$(git show "$2:.rolling-release/review.json" | node -p '"v"+JSON.parse(requi
 [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
 mode=${3:?missing build mode}
 case "$mode" in --build|--export) ;; *) exit 1 ;; esac
+publisher="$(dirname "$0")/publish-image.mjs"
 # Reject a stale release before installing Docker.
-node .source/publish-image.mjs --plan "$1" "$tag" "$2"
+node "$publisher" --plan "$1" "$tag" "$2"
 
 work=$(mktemp -d)
 cleanup() {
@@ -62,7 +63,7 @@ for i in {1..45}; do
   sleep 1
 done
 test "$(docker info --format '{{.Driver}}')" = vfs
-node .source/publish-image.mjs --build "$1" "$tag" "$2"
+node "$publisher" --build "$1" "$tag" "$2"
 if test "$mode" = --export; then
   test ! -e release-image.tar && test ! -L release-image.tar || exit 1
   id=$(docker image inspect --format '{{.Id}}' "$1-candidate:$2")

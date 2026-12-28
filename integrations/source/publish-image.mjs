@@ -364,7 +364,8 @@ async function main([mode, name, tag, landing, expected, ...extra]) {
     const input = prepare(t, root, dir);
     if (mode === "--plan")
       return { ref: t.ref, landing, recipe: input.hash, existing, writes: false };
-    assert.equal(existing, null, "Version exists. Use --verify with the recorded digest.");
+    if (mode === "--push")
+      assert.equal(existing, null, "Version exists. Use --verify with the recorded digest.");
     const id = build(t, input);
     if (mode === "--build") return { id, landing, pushed: false };
     return await publishOnce(t, id, check, current, docker, readBack);
@@ -402,7 +403,14 @@ export function receipt(t, run, workflow) {
 }
 
 async function releaseArtifact(t, root) {
-  const workflow = t.name === "rolling-release" ? "rolling-release" : "rolling-release-publish";
+  const legacy = git(
+    root,
+    "ls-tree",
+    "--name-only",
+    t.landing,
+    ".source/workflows/rolling-release-publish.ts",
+  );
+  const workflow = legacy ? "rolling-release-publish" : "rolling-release";
   const page = await source(t, "/ci/runs?workflow=" + workflow + "&ref=main&limit=50");
   for (const item of page.items) {
     if (item.trust !== "protected" || (item.event !== "manual" && item.headSha !== t.landing))
@@ -550,13 +558,7 @@ export async function dispatch(args, send = publishCurrent) {
       (args.length === 1 || (args.length === 2 && scope === "--all")),
     "Use --publish or --check, optionally followed by --all",
   );
-  const names = scope
-    ? [...products.keys()]
-    : [
-        JSON.parse(
-          readFileSync(new URL("../.rolling-release/review.json", import.meta.url), "utf8"),
-        ).repository.replace(/^lhajoosten\//, ""),
-      ];
+  const names = scope ? [...products.keys()] : ["rolling-release"];
   const results = [];
   for (const name of names) {
     assert(products.has(name));

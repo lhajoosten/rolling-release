@@ -39,7 +39,7 @@ Set the [native tag rule](https://source.tanstack.com/docs/ci/tag-rules) to `v*`
 
 The publisher regenerates the release record and all generated files against the sole parent of the landing. It pushes the tag at that landing and verifies the published notes against the reviewed Markdown. A conflicting tag or release stops the job. Check the **publish** job receipt, the tag target and the Source release before treating a version as published.
 
-This repository explicitly selects `ROLLING_RELEASE_SOURCE_OUTPUT=native` for Source tags and releases. It grants the publisher only tag push permission and supplies no registry secret. The separate Docker Hub release plan and publisher in `.source/docker-hub.md` verify this Source release before building a versioned image. A successful native release does not imply a Docker Hub push. A separate [OCI-enabled deployment](./source-pilot.md) must omit the native-only setting and configure its registry explicitly.
+This repository explicitly selects `ROLLING_RELEASE_SOURCE_OUTPUT=native` for Source tags and releases. It grants the publisher only tag push permission and supplies no registry secret. The image job takes its landing from the successful tag job. See [Docker Hub](#docker-hub).
 
 ## Recover the latest merged release
 
@@ -48,3 +48,21 @@ If publication was interrupted or the old workflow ran without a publisher, firs
 From the Source CI tab, run **rolling-release** on `main` with `retryLanding` set to the full merged commit SHA. This action can create a real tag and public release. Use it only with release approval. Leaving the input empty runs ordinary planning.
 
 Recovery accepts only the latest release landing on the checked-out current main. It rejects a moved main, a different landing, missing protections, changed generated files or conflicting publication. A matching existing tag resumes publication and a matching completed release is reused. The original private pilot keeps its own fixed recovery target.
+
+## Docker Hub
+
+One Source workflow owns the release. On a reviewed release merge, the protected publisher verifies the landing, tag and notes before the image job builds that commit. The builder smoke-tests the Linux amd64 CLI offline and saves an untagged archive for three days. It has no registry write credential.
+
+From a current Rolling Release checkout with Node 26, pnpm 12, Git, GNU tar and Docker signed in, run the following command within those three days.
+
+```sh
+pnpm images --publish --all
+```
+
+Use `pnpm images --check --all` for a dry run. Rolling Release checks the protected run and the archive checksum before loading it. It verifies existing Docker Hub versions without replacing them. For missing versions it checks the CLI offline, publishes only the exact version, and pulls by digest. Keep a single writer. A failed or expired export can be regenerated with the protected `retryLanding` operation above after confirming the landing. The Source runner cannot perform the Docker Hub write with its current registry authorization.
+
+### Shared Source workflow
+
+Lint Gate and Upkeep import `rollingRelease` from Rolling Release in `.source/workflows/rolling-release.ts`. Pin the module and its runtime checkout to the same full commit. Run `src ci update` and commit the generated `.source/src.lock` with that file. Use `src ci sync` and `src ci plan` in a fresh checkout. The extra checkout supplies Rolling Release's runtime, which a TypeScript workflow import alone does not install.
+
+Run `src ci start rolling-release --ref main -f preview=true` to preview. Run it without inputs to propose one draft. Review the generated files, mark the draft ready and squash-merge with its generated title and PR number. The proposal job can only push the proposal branch and create a PR. Only the publisher can push tags. An ordinary main push creates no image. A manual `imageCheck` with the full published landing tests the image without exporting or publishing it.

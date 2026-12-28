@@ -4,7 +4,7 @@ Rolling Release turns merged pull requests into one reviewable proposal for the 
 
 ![Rolling Release prepares a release PR with a changelog and tags the merged commit.](docs/assets/rolling-release-header.webp)
 
-[Publish a container](.source/docker-hub.md) | [Docker Hub versions](https://hub.docker.com/r/lhajoosten/rolling-release/tags) | [Source releases](https://source.tanstack.com/@lhajoosten/rolling-release/releases)
+[Publish a container](docs/source-self-consumer.md#docker-hub) | [Docker Hub versions](https://hub.docker.com/r/lhajoosten/rolling-release/tags) | [Source releases](https://source.tanstack.com/@lhajoosten/rolling-release/releases)
 
 For Linux amd64, choose a published version from Docker Hub and match it to the Source release.
 
