@@ -2,7 +2,7 @@
 
 Rolling Release turns merged pull requests into one reviewable proposal for the next stable version. It reads Git history, derives the version from PR titles, and updates the changelog, manifests and lockfiles together. **A maintainer approves publication by merging the release proposal.**
 
-<img width="2172" height="724" alt="image" src="https://github.com/user-attachments/assets/e414345c-7151-4dbc-8277-d2791a54e147" />
+![Rolling Release prepares a release PR with a changelog and tags the merged commit.](docs/assets/rolling-release-header.webp)
 
 [Architecture diagram](docs/architecture-diagram.md).
 
