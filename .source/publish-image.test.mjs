@@ -5,11 +5,8 @@ import {
   checkEvidence,
   hostedRecipe,
   hubDigest,
-  scopeFailure,
-  hubAuth,
   publishOnce,
   recipe,
-  requireWriter,
   target,
 } from "./publish-image.mjs";
 
@@ -173,18 +170,6 @@ test("push exactly one version and require independent readback by digest", asyn
   );
 });
 
-test("the hosted writer accepts only a native placeholder for this job and project", () => {
-  const env = {
-    TSS_REPO: t.repo,
-    TANSTACK_SOURCE_JOB_ID: "test",
-    SOURCE_BUILD_CA: "/job-ca",
-    DOCKER_HUB_TOKEN: "tss_ph_" + "x".repeat(40),
-  };
-  requireWriter(t, env);
-  for (const key of Object.keys(env)) assert.throws(() => requireWriter(t, { ...env, [key]: "" }));
-  assert.throws(() => requireWriter(t, { ...env, DOCKER_HUB_TOKEN: "raw-credential" }));
-  assert.throws(() => requireWriter(t, { ...env, TSS_REPO: "lhajoosten/lint-gate" }));
-});
 test("hosted builds retain signed HTTPS repositories and use temporary CA mounts", () => {
   const base = "FROM scratch\nRUN apt-get update && apt-get install -y git\nRUN pnpm install\n";
   const transformed = hostedRecipe(base);
@@ -229,70 +214,11 @@ test("the nested Docker daemon uses job-local VFS storage without changing netwo
   assert(script.includes("{{.Driver}}"));
 });
 
-test("Docker uses Basic with a job placeholder, never a raw input or offline grant", async () => {
-  const env = {
-    TSS_REPO: t.repo,
-    TANSTACK_SOURCE_JOB_ID: "test",
-    SOURCE_BUILD_CA: "/job-ca",
-    DOCKER_HUB_TOKEN: "tss_ph_" + "x".repeat(40),
-  };
-  const auth = hubAuth(t, env);
-  assert.equal(Buffer.from(auth, "base64").toString(), "lhajoosten:" + env.DOCKER_HUB_TOKEN);
-  assert.throws(
-    () => hubAuth(t, { ...env, DOCKER_HUB_TOKEN: "bad-input" }),
-    (e) => !String(e).includes("bad-input") && !e.actual,
-  );
-  let seen;
-  const diagnose = (claims) =>
-    scopeFailure(t, auth, async (url, opts) => {
-      seen = { url, opts };
-      return Response.json({
-        token: "test." + Buffer.from(JSON.stringify(claims)).toString("base64url") + ".test",
-      });
-    });
-  assert.match(await diagnose({ sub: "" }), /anonymous/);
-  assert.equal(seen.url.origin + seen.url.pathname, "https://auth.docker.io/token");
-  assert.deepEqual(Object.fromEntries(seen.url.searchParams), {
-    service: "registry.docker.io",
-    scope: "repository:" + t.repo + ":pull,push",
-  });
-  assert.equal(seen.opts.redirect, "error");
-  assert.equal(seen.opts.headers.Authorization, "Basic " + auth);
-  assert.equal(seen.opts.body, undefined);
-  const grant = { sub: "user", access: [{ name: t.repo, type: "repository", actions: ["pull"] }] };
-  assert.match(await diagnose(grant), /did not grant/);
-  grant.access[0].actions.push("push");
-  assert.equal(await diagnose(grant), null);
-  assert.match(
-    await diagnose({ sub: "user", access: [{ ...grant.access[0], actions: "pull,push" }] }),
-    /did not grant/,
-  );
-  assert.match(
-    await diagnose({ sub: "user", access: [{ ...grant.access[0], actions: ["push"] }] }),
-    /did not grant/,
-  );
-  grant.access[0].name = "lhajoosten/not-this-project";
-  assert.match(await diagnose(grant), /did not grant/);
-  assert.equal(
-    await scopeFailure(t, auth, async () => {
-      throw Error("private");
-    }),
-    "Could not inspect the Docker Hub grant",
-  );
-  assert.equal(
-    await scopeFailure(t, auth, async () => new Response("private", { status: 403 })),
-    "Docker Hub scope request returned HTTP 403",
-  );
-});
-
-test("the protected writer checks the grant before building or pushing", () => {
-  const file = readFileSync(new URL("./publish-image.mjs", import.meta.url), "utf8");
-  const guarded = file.slice(file.indexOf('if (mode === "--source-push")'));
-  assert.match(
-    guarded,
-    /^if .*?\{\s+const reason = await scopeFailure\(t, hubAuth\(t, process.env\)\);\s+if \(reason !== null\) throw Error\(reason\);/,
-  );
-  assert(guarded.indexOf("build(t, input)") > 0);
-  assert(guarded.indexOf("hostedPush(t, id, check)") > guarded.indexOf("build(t, input)"));
-  assert(!file.includes("error.cmd"));
+test("the protected builder only exports a smoke-tested image by ID", () => {
+  const script = readFileSync(new URL("./source-docker.sh", import.meta.url), "utf8");
+  assert.doesNotMatch(script, /--source-push|docker login|docker (image )?push/);
+  const build = script.indexOf("node .source/publish-image.mjs --build");
+  assert(build > 0);
+  assert(script.indexOf('docker image save --output release-image.tar "$id"') > build);
+  assert.match(script, /test ! -L release-image.tar/);
 });

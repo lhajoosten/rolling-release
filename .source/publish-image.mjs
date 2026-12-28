@@ -219,71 +219,6 @@ export function hostedRecipe(text) {
   });
 }
 
-// In a native job only the short-lived Source placeholder may reach the CLI.
-// Its backing value stays at the forge, bound to the registry auth endpoints.
-export function requireWriter(t, env) {
-  assert.equal(env.TSS_REPO, t.repo);
-  assert(env.TANSTACK_SOURCE_JOB_ID && env.SOURCE_BUILD_CA);
-  if (!/^tss_ph_[A-Za-z0-9]{40}$/.test(env.DOCKER_HUB_TOKEN ?? "")) {
-    throw Error("Missing protected Docker Hub writer. Image was not pushed.");
-  }
-}
-
-// Use only a job-local placeholder. A login can trade it for an offline
-// refresh token and switch future requests to form bodies instead of Basic.
-export function hubAuth(t, env) {
-  requireWriter(t, env);
-  return Buffer.from("lhajoosten:" + env.DOCKER_HUB_TOKEN).toString("base64");
-}
-
-// Reject obviously unsuitable grants before building. Docker still performs
-// its own exchange and the registry enforces access. Never log response data,
-// persist the reply or use the unverified claims to authorize a write.
-export async function scopeFailure(t, auth, request = fetch) {
-  try {
-    const url = new URL("https://auth.docker.io/token");
-    url.searchParams.set("service", "registry.docker.io");
-    url.searchParams.set("scope", "repository:" + t.repo + ":pull,push");
-    const response = await request(url, {
-      redirect: "error",
-      headers: { Authorization: "Basic " + auth },
-      signal: AbortSignal.timeout(15000),
-    });
-    if (!response.ok) return "Docker Hub scope request returned HTTP " + response.status;
-    const body = await response.json();
-    const parts = (body.access_token || body.token).split(".");
-    if (parts.length !== 3) return "No readable Docker Hub grant";
-    const grant = JSON.parse(Buffer.from(parts[1], "base64url").toString());
-    if (typeof grant.sub !== "string" || !grant.sub)
-      return "Docker Hub issued anonymous access only";
-    const writes = grant.access?.some(
-      (a) =>
-        a.type === "repository" &&
-        a.name === t.repo &&
-        Array.isArray(a.actions) &&
-        a.actions.includes("pull") &&
-        a.actions.includes("push"),
-    );
-    return writes ? null : "Docker Hub did not grant push access to this repository";
-  } catch {
-    return "Could not inspect the Docker Hub grant";
-  }
-}
-
-async function hostedPush(t, id, check) {
-  const auth = hubAuth(t, process.env);
-  const config = join(process.env.DOCKER_CONFIG, "config.json");
-  writeFileSync(config, JSON.stringify({ auths: { "https://index.docker.io/v1/": { auth } } }), {
-    mode: 0o600,
-    flag: "wx",
-  });
-  try {
-    return await publishOnce(t, id, check, current, docker, readBack);
-  } finally {
-    rmSync(config, { force: true });
-  }
-}
-
 function prepare(t, root, dir) {
   const file = t.name === "rolling-release" ? "container/Dockerfile" : "Dockerfile";
   const archive = join(dir, "context.tar");
@@ -393,8 +328,10 @@ export async function publishOnce(t, id, checkSource, lookup, run, confirm) {
 }
 async function main([mode, name, tag, landing, expected, ...extra]) {
   const t = target(name, tag, landing);
-  assert(["--plan", "--build", "--push", "--verify", "--source-push"].includes(mode));
+  assert(["--plan", "--build", "--push", "--verify"].includes(mode));
   assert.equal(extra.length, 0);
+  if (mode === "--push" && process.env.TANSTACK_SOURCE_JOB_ID)
+    throw Error("Use a separate Docker Hub publisher");
   if (mode === "--verify") assert.match(expected, digest);
   else assert.equal(expected, undefined);
   const dir = mkdtempSync(join(tmpdir(), "source-image-"));
@@ -422,14 +359,8 @@ async function main([mode, name, tag, landing, expected, ...extra]) {
     if (mode === "--plan")
       return { ref: t.ref, landing, recipe: input.hash, existing, writes: false };
     assert.equal(existing, null, "Version exists. Use --verify with the recorded digest.");
-    if (mode === "--source-push") {
-      const reason = await scopeFailure(t, hubAuth(t, process.env));
-      if (reason !== null) throw Error(reason);
-      console.log("Docker Hub advertised pull and push for " + t.repo);
-    }
     const id = build(t, input);
     if (mode === "--build") return { id, landing, pushed: false };
-    if (mode === "--source-push") return await hostedPush(t, id, check);
     return await publishOnce(t, id, check, current, docker, readBack);
   } finally {
     rmSync(dir, { recursive: true, force: true });

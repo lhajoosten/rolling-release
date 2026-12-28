@@ -1,4 +1,4 @@
-import { defineWorkflow, manual, push, setup } from "@tanstack-source/ci";
+import { artifact, defineWorkflow, manual, push, setup } from "@tanstack-source/ci";
 
 const repository = "lhajoosten/rolling-release";
 const egress = ["source.tanstack.com", "registry.npmjs.org", "nodejs.org"];
@@ -118,7 +118,7 @@ export default workflow
     needs: ["publish"],
     if: (ctx) => Boolean(ctx.needs.publish?.outputs?.landing),
     environment: "production",
-    secrets: { DOCKER_HUB_TOKEN: { optional: true } },
+    outputs: ["archiveSha256"],
     docker: true,
     size: "small",
     timeoutMinutes: 45,
@@ -162,9 +162,21 @@ export default workflow
                 ? check || ctx.inputs.retryLanding
                 : "";
           if (landing !== expected) throw Error("Unexpected image landing");
-          const mode = check ? "--build" : "--publish";
+          const mode = check ? "--build" : "--export";
           await ctx.sh`node --test .source/publish-image.test.mjs`;
           await ctx.sh`bash .source/source-docker.sh rolling-release ${landing} ${mode}`;
+          if (!check) {
+            const result = await ctx.sh.nothrow`sha256sum release-image.tar`;
+            const hash = result.stdout.split(" ")[0];
+            if (result.code !== 0 || !/^[0-9a-f]{64}$/.test(hash))
+              throw Error("Missing image checksum");
+            await artifact({
+              name: "release-image",
+              paths: ["release-image.tar"],
+              retentionDays: 3,
+            }).do(ctx);
+            ctx.setOutput("archiveSha256", hash);
+          }
         },
       },
     ],

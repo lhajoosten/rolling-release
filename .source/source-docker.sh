@@ -13,8 +13,8 @@ git merge-base --is-ancestor "$2" HEAD
 test "$(git log -1 --first-parent --format=%H HEAD -- .rolling-release/review.json)" = "$2"
 tag=$(git show "$2:.rolling-release/review.json" | node -p '"v"+JSON.parse(require("fs").readFileSync(0,"utf8")).version')
 [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-mode=${3:---publish}
-case "$mode" in --build|--publish) ;; *) exit 1 ;; esac
+mode=${3:?missing build mode}
+case "$mode" in --build|--export) ;; *) exit 1 ;; esac
 # Reject a stale release before installing Docker.
 node .source/publish-image.mjs --plan "$1" "$tag" "$2"
 
@@ -62,8 +62,11 @@ for i in {1..45}; do
   sleep 1
 done
 test "$(docker info --format '{{.Driver}}')" = vfs
-if test "$mode" = --build; then
-  node .source/publish-image.mjs --build "$1" "$tag" "$2"
-else
-  node .source/publish-image.mjs --source-push "$1" "$tag" "$2"
+node .source/publish-image.mjs --build "$1" "$tag" "$2"
+if test "$mode" = --export; then
+  test ! -e release-image.tar && test ! -L release-image.tar || exit 1
+  id=$(docker image inspect --format '{{.Id}}' "$1-candidate:$2")
+  [[ "$id" =~ ^sha256:[0-9a-f]{64}$ ]]
+  # Export by ID so loading the archive cannot move any existing named tag.
+  docker image save --output release-image.tar "$id"
 fi
