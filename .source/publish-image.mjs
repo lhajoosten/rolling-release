@@ -224,25 +224,63 @@ export function hostedRecipe(text) {
 export function requireWriter(t, env) {
   assert.equal(env.TSS_REPO, t.repo);
   assert(env.TANSTACK_SOURCE_JOB_ID && env.SOURCE_BUILD_CA);
-  assert.match(
-    env.DOCKER_HUB_TOKEN ?? "",
-    /^tss_ph_[A-Za-z0-9]{40}$/,
-    "Missing protected Docker Hub writer. Image was not pushed.",
-  );
+  if (!/^tss_ph_[A-Za-z0-9]{40}$/.test(env.DOCKER_HUB_TOKEN ?? "")) {
+    throw Error("Missing protected Docker Hub writer. Image was not pushed.");
+  }
 }
 
-function login(t) {
-  requireWriter(t, process.env);
+// Use only a job-local placeholder. A login can trade it for an offline
+// refresh token and switch future requests to form bodies instead of Basic.
+export function hubAuth(t, env) {
+  requireWriter(t, env);
+  return Buffer.from("lhajoosten:" + env.DOCKER_HUB_TOKEN).toString("base64");
+}
+
+// Diagnostic only. The registry enforces access. Never log response data,
+// persist the reply or use the unverified claims to authorize a write.
+export async function explainDenial(t, auth, request = fetch) {
   try {
-    execFileSync("docker", ["login", "--username", "lhajoosten", "--password-stdin"], {
-      input: process.env.DOCKER_HUB_TOKEN + "\n",
-      stdio: ["pipe", "ignore", "ignore"],
-      timeout: 60000,
+    const url = new URL("https://auth.docker.io/token");
+    url.searchParams.set("service", "registry.docker.io");
+    url.searchParams.set("scope", "repository:" + t.repo + ":pull,push");
+    const response = await request(url, {
+      redirect: "error",
+      headers: { Authorization: "Basic " + auth },
+      signal: AbortSignal.timeout(15000),
     });
-  } catch {
-    throw Error(
-      "Docker Hub login rejected. Check the Source egress audit and registry write support.",
+    if (!response.ok) return "Docker Hub scope request returned HTTP " + response.status;
+    const body = await response.json();
+    const parts = (body.access_token || body.token).split(".");
+    if (parts.length !== 3) return "No readable Docker Hub grant";
+    const grant = JSON.parse(Buffer.from(parts[1], "base64url").toString());
+    if (!grant.sub) return "Docker Hub issued anonymous access only";
+    const writes = grant.access?.some(
+      (a) => a.type === "repository" && a.name === t.repo && a.actions?.includes("push"),
     );
+    return writes
+      ? "Docker Hub advertised push access but the registry refused the upload"
+      : "Docker Hub did not grant push access to this repository";
+  } catch {
+    return "Could not inspect the Docker Hub grant";
+  }
+}
+
+async function hostedPush(t, id, check) {
+  const auth = hubAuth(t, process.env);
+  const config = join(process.env.DOCKER_CONFIG, "config.json");
+  writeFileSync(config, JSON.stringify({ auths: { "https://index.docker.io/v1/": { auth } } }), {
+    mode: 0o600,
+    flag: "wx",
+  });
+  try {
+    return await publishOnce(t, id, check, current, docker, readBack);
+  } catch (error) {
+    if (error.cmd === "docker image push " + t.ref) {
+      console.error(await explainDenial(t, auth));
+    }
+    throw error;
+  } finally {
+    rmSync(config, { force: true });
   }
 }
 
@@ -386,7 +424,7 @@ async function main([mode, name, tag, landing, expected, ...extra]) {
     assert.equal(existing, null, "Version exists. Use --verify with the recorded digest.");
     const id = build(t, input);
     if (mode === "--build") return { id, landing, pushed: false };
-    if (mode === "--source-push") login(t);
+    if (mode === "--source-push") return await hostedPush(t, id, check);
     return await publishOnce(t, id, check, current, docker, readBack);
   } finally {
     rmSync(dir, { recursive: true, force: true });

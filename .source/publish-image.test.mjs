@@ -5,6 +5,8 @@ import {
   checkEvidence,
   hostedRecipe,
   hubDigest,
+  explainDenial,
+  hubAuth,
   publishOnce,
   recipe,
   requireWriter,
@@ -225,4 +227,52 @@ test("the nested Docker daemon uses job-local VFS storage without changing netwo
     ),
   );
   assert(script.includes("{{.Driver}}"));
+});
+
+test("Docker uses Basic with a job placeholder, never a raw input or offline grant", async () => {
+  const env = {
+    TSS_REPO: t.repo,
+    TANSTACK_SOURCE_JOB_ID: "test",
+    SOURCE_BUILD_CA: "/job-ca",
+    DOCKER_HUB_TOKEN: "tss_ph_" + "x".repeat(40),
+  };
+  const auth = hubAuth(t, env);
+  assert.equal(Buffer.from(auth, "base64").toString(), "lhajoosten:" + env.DOCKER_HUB_TOKEN);
+  assert.throws(
+    () => hubAuth(t, { ...env, DOCKER_HUB_TOKEN: "bad-input" }),
+    (e) => !String(e).includes("bad-input") && !e.actual,
+  );
+  let seen;
+  const diagnose = (claims) =>
+    explainDenial(t, auth, async (url, opts) => {
+      seen = { url, opts };
+      return Response.json({
+        token: "test." + Buffer.from(JSON.stringify(claims)).toString("base64url") + ".test",
+      });
+    });
+  assert.match(await diagnose({ sub: "" }), /anonymous/);
+  assert.equal(seen.url.origin + seen.url.pathname, "https://auth.docker.io/token");
+  assert.deepEqual(Object.fromEntries(seen.url.searchParams), {
+    service: "registry.docker.io",
+    scope: "repository:" + t.repo + ":pull,push",
+  });
+  assert.equal(seen.opts.redirect, "error");
+  assert.equal(seen.opts.headers.Authorization, "Basic " + auth);
+  assert.equal(seen.opts.body, undefined);
+  const grant = { sub: "user", access: [{ name: t.repo, type: "repository", actions: ["pull"] }] };
+  assert.match(await diagnose(grant), /did not grant/);
+  grant.access[0].actions.push("push");
+  assert.match(await diagnose(grant), /advertised push/);
+  grant.access[0].name = "lhajoosten/not-this-project";
+  assert.match(await diagnose(grant), /did not grant/);
+  assert.equal(
+    await explainDenial(t, auth, async () => {
+      throw Error("private");
+    }),
+    "Could not inspect the Docker Hub grant",
+  );
+  assert.equal(
+    await explainDenial(t, auth, async () => new Response("private", { status: 403 })),
+    "Docker Hub scope request returned HTTP 403",
+  );
 });
