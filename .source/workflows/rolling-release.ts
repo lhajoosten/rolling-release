@@ -130,6 +130,7 @@ export default workflow
       "source.tanstack.com",
       "nodejs.org",
       "download.docker.com",
+      "mirror.gcr.io",
       "hub.docker.com",
       "auth.docker.io",
       "registry-1.docker.io",

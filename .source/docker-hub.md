@@ -14,7 +14,7 @@ docker buildx bake -f docker-hub.json --print
 Use this repository's publisher for `rolling-release`, `lint-gate` and `upkeep-bot`. The project name selects a fixed public repository under `lhajoosten`. The Source release must already exist. Obtain the full merge commit from the reviewed release PR. The protected manual workflow can perform the public preflight and retain a three-day plan without registry credentials.
 
 ```sh
-src ci start docker-hub-release-plan --ref main --input project="$PROJECT" --input tag="$TAG" --input landing="$LANDING"
+src ci start docker-hub-release-plan --ref main -f project="$PROJECT" -f tag="$TAG" -f landing="$LANDING"
 ```
 
 On an authorized Linux amd64 builder with Node 26, Git, tar and Docker Buildx, run from a reviewed Rolling Release checkout. The first command only reads public evidence. The second builds locally. The third rebuilds, runs the checks and **publishes one public version** using Docker's existing login.
@@ -39,16 +39,18 @@ The metadata and plan workflows use no registry writer. The optional manual buil
 
 ## Publish after a Source release merge
 
+Hosted builds pull Docker Official Images through [Source’s documented cache](https://source.tanstack.com/docs/ci/custom-images) at `mirror.gcr.io/library`. The builder requires the original SHA-256 digest and stops if the pinned image is unavailable. Only the input registry changes. The release destination remains Docker Hub and the cache receives no registry login.
+
 The protected `rolling-release` workflow passes the landing SHA to its `docker-hub` job only after successful native publication. A normal main update without a new review record provides no SHA. A failed publication blocks the dependent job. No release PR job can publish. The image job has no Source write grant. It runs in the production environment on protected main with its own Linux amd64 Docker daemon.
 
 Test a published release without creating a proposal, tag, release or registry entry. Use its exact merge SHA. The image version must still be absent.
 
 ```sh
-src ci start rolling-release --ref main --input imageCheck="$LANDING"
+src ci start rolling-release --ref main -f imageCheck="$LANDING"
 ```
 
 The job downloads checksum-pinned Docker packages, uses the [Source Docker settings](https://source.tanstack.com/docs/ci/secrets-cloudflare#build-images-with-docker), mounts the job CA only in BuildKit steps, builds from the released archive, checks the labels and runs the CLI without networking. It uses no application key. This is a build test and gives no evidence of registry write access.
 
 Before enabling a real push, verify that the runner allows authenticated Docker Hub pushes. The documented anonymous pull path alone does not establish this. Use only a separately approved [production secret](https://source.tanstack.com/docs/ci/secrets-use) named `DOCKER_HUB_TOKEN` for Docker Hub user `lhajoosten`, with the minimum available read/write scope and no delete access. Bind it to the Authorization header of `auth.docker.io` and `registry-1.docker.io` only. Never transfer an existing login, store the value in Git or supply it as a workflow input. The job accepts only a native Source placeholder. The optional declaration lets build tests run without a writer. Publication fails closed when the placeholder is unavailable or authentication is rejected.
 
-For interrupted delivery inspect Source and Docker Hub first. If the reviewed release is the latest landing and its image is still absent, resume with `src ci start rolling-release --ref main --input retryLanding="$LANDING"`. The job rechecks the native release, refuses existing image tags, pushes one stable version and verifies the returned digest and image ID. Keep one writer per version. If a tag exists, compare its digest with the original receipt before any further action. Neither this workflow nor a retry updates `latest`.
+For interrupted delivery inspect Source and Docker Hub first. If the reviewed release is the latest landing and its image is still absent, resume with `src ci start rolling-release --ref main -f retryLanding="$LANDING"`. The job rechecks the native release, refuses existing image tags, pushes one stable version and verifies the returned digest and image ID. Keep one writer per version. If a tag exists, compare its digest with the original receipt before any further action. Neither this workflow nor a retry updates `latest`.

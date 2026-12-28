@@ -190,3 +190,26 @@ test("hosted builds retain signed HTTPS repositories and use temporary CA mounts
   assert.match(transformed, /npm_config_cafile=\/run\/secrets\/source_ca/);
   assert.doesNotMatch(transformed, /COPY|^ENV |trusted=yes|Verify-Peer=false|DOCKER_HUB_TOKEN/m);
 });
+
+test("protected builds use Source's cache without changing reviewed base digests", () => {
+  const first = "node:26.13.1-alpine3.24@" + hash;
+  const second = "rust:1.100.0-slim-trixie@" + id;
+  const before = ["FROM " + first + " AS build", "FROM " + second, "FROM scratch"].join("\n");
+  assert.equal(
+    hostedRecipe(before),
+    [
+      "FROM mirror.gcr.io/library/" + first + " AS build",
+      "FROM mirror.gcr.io/library/" + second,
+      "FROM scratch",
+    ].join("\n"),
+  );
+  for (const ref of [
+    "node:latest",
+    "ubuntu:24.04@sha256:bad",
+    "other/repo:1@" + hash,
+    "rust:1@" + hash + " extra",
+  ]) {
+    assert.throws(() => hostedRecipe("FROM " + ref), /digest-pinned/);
+  }
+  assert.equal(t.ref, "docker.io/lhajoosten/rolling-release:v1.3.1");
+});

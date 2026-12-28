@@ -187,6 +187,17 @@ export function recipe(t, original, manager) {
 // Source intercepts HTTPS. Mount its per-job trust bundle only while a
 // networked RUN executes. Never copy the bundle into a layer or build context.
 export function hostedRecipe(text) {
+  // Source uses this cache for Docker Official Images. A nested dockerd
+  // needs the explicit reference. Keep the exact reviewed digest.
+  text = text.replace(/^FROM (.+)$/gm, (line, ref) => {
+    if (ref === "scratch") return line;
+    assert.match(
+      ref,
+      /^(node|rust|ubuntu):[A-Za-z0-9_.-]+@sha256:[0-9a-f]{64}(?: AS [a-zA-Z0-9_-]+)?$/,
+      "Expected a digest-pinned official base",
+    );
+    return "FROM mirror.gcr.io/library/" + ref;
+  });
   const ca = "/run/secrets/source_ca";
   const env = [
     "SSL_CERT_FILE",
