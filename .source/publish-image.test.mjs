@@ -5,7 +5,7 @@ import {
   checkEvidence,
   hostedRecipe,
   hubDigest,
-  explainDenial,
+  scopeFailure,
   hubAuth,
   publishOnce,
   recipe,
@@ -244,7 +244,7 @@ test("Docker uses Basic with a job placeholder, never a raw input or offline gra
   );
   let seen;
   const diagnose = (claims) =>
-    explainDenial(t, auth, async (url, opts) => {
+    scopeFailure(t, auth, async (url, opts) => {
       seen = { url, opts };
       return Response.json({
         token: "test." + Buffer.from(JSON.stringify(claims)).toString("base64url") + ".test",
@@ -262,17 +262,37 @@ test("Docker uses Basic with a job placeholder, never a raw input or offline gra
   const grant = { sub: "user", access: [{ name: t.repo, type: "repository", actions: ["pull"] }] };
   assert.match(await diagnose(grant), /did not grant/);
   grant.access[0].actions.push("push");
-  assert.match(await diagnose(grant), /advertised push/);
+  assert.equal(await diagnose(grant), null);
+  assert.match(
+    await diagnose({ sub: "user", access: [{ ...grant.access[0], actions: "pull,push" }] }),
+    /did not grant/,
+  );
+  assert.match(
+    await diagnose({ sub: "user", access: [{ ...grant.access[0], actions: ["push"] }] }),
+    /did not grant/,
+  );
   grant.access[0].name = "lhajoosten/not-this-project";
   assert.match(await diagnose(grant), /did not grant/);
   assert.equal(
-    await explainDenial(t, auth, async () => {
+    await scopeFailure(t, auth, async () => {
       throw Error("private");
     }),
     "Could not inspect the Docker Hub grant",
   );
   assert.equal(
-    await explainDenial(t, auth, async () => new Response("private", { status: 403 })),
+    await scopeFailure(t, auth, async () => new Response("private", { status: 403 })),
     "Docker Hub scope request returned HTTP 403",
   );
+});
+
+test("the protected writer checks the grant before building or pushing", () => {
+  const file = readFileSync(new URL("./publish-image.mjs", import.meta.url), "utf8");
+  const guarded = file.slice(file.indexOf('if (mode === "--source-push")'));
+  assert.match(
+    guarded,
+    /^if .*?\{\s+const reason = await scopeFailure\(t, hubAuth\(t, process.env\)\);\s+if \(reason !== null\) throw Error\(reason\);/,
+  );
+  assert(guarded.indexOf("build(t, input)") > 0);
+  assert(guarded.indexOf("hostedPush(t, id, check)") > guarded.indexOf("build(t, input)"));
+  assert(!file.includes("error.cmd"));
 });

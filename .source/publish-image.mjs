@@ -236,9 +236,10 @@ export function hubAuth(t, env) {
   return Buffer.from("lhajoosten:" + env.DOCKER_HUB_TOKEN).toString("base64");
 }
 
-// Diagnostic only. The registry enforces access. Never log response data,
+// Reject obviously unsuitable grants before building. Docker still performs
+// its own exchange and the registry enforces access. Never log response data,
 // persist the reply or use the unverified claims to authorize a write.
-export async function explainDenial(t, auth, request = fetch) {
+export async function scopeFailure(t, auth, request = fetch) {
   try {
     const url = new URL("https://auth.docker.io/token");
     url.searchParams.set("service", "registry.docker.io");
@@ -253,13 +254,17 @@ export async function explainDenial(t, auth, request = fetch) {
     const parts = (body.access_token || body.token).split(".");
     if (parts.length !== 3) return "No readable Docker Hub grant";
     const grant = JSON.parse(Buffer.from(parts[1], "base64url").toString());
-    if (!grant.sub) return "Docker Hub issued anonymous access only";
+    if (typeof grant.sub !== "string" || !grant.sub)
+      return "Docker Hub issued anonymous access only";
     const writes = grant.access?.some(
-      (a) => a.type === "repository" && a.name === t.repo && a.actions?.includes("push"),
+      (a) =>
+        a.type === "repository" &&
+        a.name === t.repo &&
+        Array.isArray(a.actions) &&
+        a.actions.includes("pull") &&
+        a.actions.includes("push"),
     );
-    return writes
-      ? "Docker Hub advertised push access but the registry refused the upload"
-      : "Docker Hub did not grant push access to this repository";
+    return writes ? null : "Docker Hub did not grant push access to this repository";
   } catch {
     return "Could not inspect the Docker Hub grant";
   }
@@ -274,11 +279,6 @@ async function hostedPush(t, id, check) {
   });
   try {
     return await publishOnce(t, id, check, current, docker, readBack);
-  } catch (error) {
-    if (error.cmd === "docker image push " + t.ref) {
-      console.error(await explainDenial(t, auth));
-    }
-    throw error;
   } finally {
     rmSync(config, { force: true });
   }
@@ -422,6 +422,11 @@ async function main([mode, name, tag, landing, expected, ...extra]) {
     if (mode === "--plan")
       return { ref: t.ref, landing, recipe: input.hash, existing, writes: false };
     assert.equal(existing, null, "Version exists. Use --verify with the recorded digest.");
+    if (mode === "--source-push") {
+      const reason = await scopeFailure(t, hubAuth(t, process.env));
+      if (reason !== null) throw Error(reason);
+      console.log("Docker Hub advertised pull and push for " + t.repo);
+    }
     const id = build(t, input);
     if (mode === "--build") return { id, landing, pushed: false };
     if (mode === "--source-push") return await hostedPush(t, id, check);
