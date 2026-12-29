@@ -9,7 +9,7 @@ Rolling Release turns merged pull requests into one reviewable proposal for the 
 For Linux amd64, choose a published version from Docker Hub and match it to the Source release.
 
 ```sh
-docker pull lhajoosten/rolling-release:v1.3.1
+docker pull lhajoosten/rolling-release:v1.3.3
 ```
 
 [Architecture diagram](docs/architecture-diagram.md).
@@ -25,7 +25,7 @@ docker pull lhajoosten/rolling-release:v1.3.1
 | Provider        | Proposal and authentication                                                                                                      | Publication                                                            |
 | --------------- | -------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
 | GitHub Actions  | The release GitHub App maintains the release PR. Configure the app credentials in Actions.                                       | GitHub tag and release, with optional image publication to GHCR.       |
-| TanStack Source | In this repository, a protected CI job creates a draft with the native job identity. The branch and PR are checked before reuse. | Source tag and release. Version `v1.3.0` shipped without an OCI image. |
+| TanStack Source | In this repository, a protected CI job creates a draft with the native job identity. The branch and PR are checked before reuse. | Source tag and release, with separately verified Docker Hub publication. |
 
 ### GitHub Actions
 
@@ -34,6 +34,19 @@ Follow the [consumer setup](docs/consumer-setup.md) and [protect the release bra
 ### TanStack Source
 
 The [native workflow](.source/workflows/rolling-release.ts) uses protected `main`, a restricted push to `release/next` and draft creation. Its publication job requires separate protection for stable tags. No app key or personal machine is needed. The [Source guide](docs/source-self-consumer.md) covers setup, exact landing checks and recovery. The [private pilot](docs/source-pilot.md) uses separate credentials.
+
+Lint Gate and Upkeep use the shared Source workflow. Pin the workflow import and runtime checkout to the same commit. This Lint Gate example uses [v1.3.3](https://source.tanstack.com/@lhajoosten/rolling-release/releases/tag/v1.3.3).
+
+```ts
+import { rollingRelease } from "src:lhajoosten/rolling-release@708f7d540a9614c2ec0f301c0422f4cb074b310d/.source/rolling-release.ts";
+
+export default rollingRelease({
+  project: "lint-gate",
+  revision: "708f7d540a9614c2ec0f301c0422f4cb074b310d",
+});
+```
+
+Run `src ci update` to regenerate the lockfile. See the [Source guide](docs/source-self-consumer.md#shared-source-workflow) for branch protection and verification.
 
 To preview this repository from a complete, up-to-date `main` checkout with tags, install the locked dependencies with pnpm 12.31.0 and run the following with Node 26.
 
