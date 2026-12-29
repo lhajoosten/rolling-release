@@ -36,7 +36,13 @@ function landingEvidence(raw: unknown, repository: string) {
     author: row.author,
     requiredAction: action(row.body, row.number),
   };
-  return { change, landing: sha(row.landing), head: sha(row.head), parent: sha(row.parent) };
+  return {
+    change,
+    landing: sha(row.landing),
+    head: sha(row.head),
+    parent: sha(row.parent),
+    sameRepositoryHead: row.headRepository === repository,
+  };
 }
 
 export async function sourceChanges({
@@ -46,6 +52,7 @@ export async function sourceChanges({
   source,
   rows,
   readSquashedHeadTree,
+  readNativeSourceHead,
 }: {
   root: string;
   repository: string;
@@ -53,6 +60,7 @@ export async function sourceChanges({
   source: string;
   rows: unknown;
   readSquashedHeadTree?: ((head: string) => Promise<string>) | undefined;
+  readNativeSourceHead?: ReadNativeSourceHead | undefined;
 }): Promise<Change[]> {
   const range = await inspectPendingRelease(
     root,
@@ -71,13 +79,16 @@ export async function sourceChanges({
     if (!item) throw new Error("Missing Source PR association at " + cursor);
     const parentShas = await coverLanding(root, item, uncovered);
 
-    if (parentShas.length === 2) await coverSideHistory(root, item, uncovered);
-
-    await verifyHeadTree(root, item, parentShas, readSquashedHeadTree);
+    const parent = sha(parentShas[0]);
+    if (parent === item.parent) {
+      await verifyKnownLanding(root, item, parentShas, uncovered, readSquashedHeadTree);
+    } else {
+      await verifyUpdatedSquash(root, item, parentShas, readNativeSourceHead);
+    }
 
     changes.push(item.change);
     byLanding.delete(cursor);
-    cursor = item.parent;
+    cursor = parent;
   }
   if (byLanding.size || uncovered.size)
     throw new Error("Source evidence does not cover exactly the release range");
@@ -196,6 +207,17 @@ async function coverSideHistory(
     if (!uncovered.delete(commit)) throw new Error("Ambiguous Source merge history at " + commit);
   }
 }
+async function verifyKnownLanding(
+  root: string,
+  item: ReturnType<typeof landingEvidence>,
+  parents: readonly string[],
+  uncovered: Set<string>,
+  readSquashedHeadTree?: (head: string) => Promise<string>,
+) {
+  if (parents.length === 2) await coverSideHistory(root, item, uncovered);
+  await verifyHeadTree(root, item, parents, readSquashedHeadTree);
+}
+
 async function verifyHeadTree(
   root: string,
   item: ReturnType<typeof landingEvidence>,
@@ -225,11 +247,48 @@ async function coverLanding(
   const cursor = item.landing;
   const { parentShas } = await inspectCommit(root, cursor);
   if (
-    parentShas[0] !== item.parent ||
+    parentShas.length === 0 ||
     parentShas.length > 2 ||
     (parentShas.length === 2 && parentShas[1] !== item.head) ||
     !uncovered.delete(cursor)
   )
     throw new Error("Unsupported merge or inconsistent Source parent at " + cursor);
   return parentShas;
+}
+
+type ReadNativeSourceHead = (head: string) => Promise<{ tree: string; parents: string[] }>;
+
+async function verifyUpdatedSquash(
+  root: string,
+  item: ReturnType<typeof landingEvidence>,
+  parents: readonly string[],
+  readHead?: ReadNativeSourceHead,
+) {
+  const parent = sha(parents[0]);
+  const blocker =
+    "Source landing migration blocker for PR #" +
+    item.change.number +
+    " at " +
+    item.landing +
+    ": recorded base " +
+    item.parent +
+    " differs from Git parent " +
+    parent;
+  if (!readHead || parents.length !== 1 || !item.sameRepositoryHead) throw new Error(blocker);
+  if (!(await recordedOnFirstParent(root, item.parent, parent).catch(() => false)))
+    throw new Error(blocker);
+
+  // Source may keep the old comparison base after synchronizing a PR with
+  // main. Its exact original head must name the actual Git parent and tree.
+  const head = await readHead(item.head);
+  const landedTree = (await git(root, "rev-parse", item.landing + "^{tree}")).trim();
+  if (head.parents.length > 2 || !head.parents.includes(parent) || head.tree !== landedTree)
+    throw new Error(blocker + "; Source head does not prove the updated squash");
+}
+
+async function recordedOnFirstParent(root: string, recorded: string, parent: string) {
+  const range = (await git(root, "rev-list", "--first-parent", recorded + ".." + parent)).trim();
+  if (!range) return false;
+  const oldest = sha(range.split("\n").at(-1));
+  return (await git(root, "rev-parse", oldest + "^1")).trim() === recorded;
 }

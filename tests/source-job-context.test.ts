@@ -178,3 +178,24 @@ void test("only the protected self-consumer can create a draft via the runtime f
   assert.throws(() => job.createDraft("arbitrary", notes), /Invalid protected Source proposal/u);
   assert.deepEqual(await job.createDraft(title, notes), { number: 10 });
 });
+
+void test("a transient Source error cannot replay a publication or draft write", async () => {
+  const env = {
+    ...good,
+    TSS_REPO: "lhajoosten/rolling-release",
+    ROLLING_RELEASE_SOURCE_SELF_CONSUMER: "true",
+  };
+  let calls = 0;
+  const job = requireSourceJob(env, head, async (_url, options) => {
+    assert.equal(options?.method, "POST");
+    calls++;
+    return new Response(null, { status: 503 });
+  });
+  await assert.rejects(job.createDraft("chore(release): prepare v1.3.0", "Notes"), /503/u);
+  assert.equal(calls, 1);
+  await assert.rejects(
+    job.publish({ tag: "v1.3.0", name: "v1.3.0", body: "Notes", draft: false }),
+    /503/u,
+  );
+  assert.equal(calls, 2);
+});

@@ -1,3 +1,4 @@
+import { readSourceResponse } from "./read.ts";
 import { selfRepository, selfRepositoryId, sourceObject } from "./remote.ts";
 
 export const sourcePilotRepo = "lhajoosten/source-app-pilot";
@@ -92,13 +93,15 @@ export function requireSourceJob(
       throw new Error("Invalid Source protected release operation");
     if (!/^(?:|\/ci\/rules|\/tag-rules|\/pulls|\/releases(?:\/tags\/v\d+\.\d+\.\d+)?)$/u.test(path))
       throw new Error("Invalid Source protected repository route");
-    const response = await fetcher(base + "/repos/" + repository + path, {
-      method: body ? "POST" : "GET",
-      headers: { authorization: "Bearer " + token, "content-type": "application/json" },
-      redirect: "error",
-      signal: AbortSignal.timeout(10_000),
-      ...(body ? { body: JSON.stringify(body) } : {}),
-    }).catch(() => {
+    const send = () =>
+      fetcher(base + "/repos/" + repository + path, {
+        method: body ? "POST" : "GET",
+        headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+        redirect: "error",
+        signal: AbortSignal.timeout(10_000),
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      });
+    const response = await (body ? send() : readSourceResponse(send)).catch(() => {
       throw new Error("Source protected job could not reach its workflow forge API (" + path + ")");
     });
     if (response.status === 404 && path.startsWith("/releases/tags/")) return null;

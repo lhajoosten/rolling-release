@@ -1117,3 +1117,71 @@ void test("private pilot verifies deleted squash heads against the full landing 
   trees.set(proposal.head, await tree(forged));
   await assert.rejects(check(), /generated|proposal|tree|review/iu);
 });
+
+void test("an updated Source squash needs independent proof of the actual parent and exact tree", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "source-updated-squash-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await git(root, "init", "-b", "main");
+  await git(root, "config", "user.name", "Fixture");
+  await git(root, "config", "user.email", "fixture@example.invalid");
+  await git(root, "config", "commit.gpgsign", "false");
+  async function commit(subject: string) {
+    await git(root, "add", ".");
+    await git(root, "commit", "--allow-empty", "-m", subject);
+    return (await git(root, "rev-parse", "HEAD")).trim();
+  }
+  const recorded = await commit("old comparison base");
+  const baseline = await commit("actual parent");
+  await writeFile(join(root, "feature"), "reviewed bytes");
+  const source = await commit("custom squash title");
+  const tree = (await git(root, "rev-parse", source + "^{tree}")).trim();
+  const head = (
+    await git(root, "commit-tree", tree, "-p", recorded, "-p", baseline, "-m", "synced topic")
+  ).trim();
+  const repository = "lhajoosten/rolling-release";
+  const pull = {
+    repository,
+    headRepository: repository,
+    headRef: "feature",
+    base: "main",
+    state: "merged",
+    number: 275,
+    title: "feat(core): add feature",
+    body: "",
+    author: "fixture",
+    landing: source,
+    parent: recorded,
+    head,
+  };
+  const proof = async (oid: string) => {
+    assert.equal(oid, head);
+    return { parents: [recorded, baseline], tree };
+  };
+  const args = { root, repository, baseline, source, rows: [pull] };
+  assert.deepEqual(
+    (await sourceChanges({ ...args, readNativeSourceHead: proof })).map((change) => change.number),
+    [275],
+  );
+  await assert.rejects(sourceChanges(args), /migration blocker for PR #275/u);
+  for (const edit of [{ parents: [recorded] }, { tree: recorded }]) {
+    await assert.rejects(
+      sourceChanges({
+        ...args,
+        readNativeSourceHead: async (oid) => ({ ...(await proof(oid)), ...edit }),
+      }),
+      /updated squash/u,
+    );
+  }
+  await assert.rejects(
+    sourceChanges({
+      ...args,
+      rows: [{ ...pull, headRepository: "other/repo" }],
+      readNativeSourceHead: proof,
+    }),
+    /migration blocker/u,
+  );
+  await assert.rejects(
+    sourceChanges({ ...args, rows: [{ ...pull, parent: head }], readNativeSourceHead: proof }),
+    /migration blocker/u,
+  );
+});

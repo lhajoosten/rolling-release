@@ -1,5 +1,6 @@
 import { isFullGitObjectId } from "../git.ts";
 import { repoName } from "../controller/remote.ts";
+import { readSourceResponse } from "./read.ts";
 
 export const selfRepository = "lhajoosten/rolling-release";
 export const selfRepositoryId = "d980dbb9-ab0a-4bab-a390-280d782b5072";
@@ -40,6 +41,28 @@ export function sourceNumber(raw: unknown): number {
 
 export function sourceLandingPath(path: string) {
   return /^\/pulls(?:\?state=closed(?:&cursor=[1-9]\d*)?|\/[1-9]\d*)$/u.test(path);
+}
+
+export function sourceCommit(raw: unknown, head: string) {
+  const commit = checkedCommitTree(raw, head);
+  const parents: unknown = commit.parents;
+  if (
+    !Array.isArray(parents) ||
+    parents.length > 16 ||
+    !parents.every(
+      (parent: unknown): parent is string =>
+        isFullGitObjectId(parent) && parent.length === head.length,
+    )
+  )
+    throw new Error("Source commit detail did not verify the exact PR head parents");
+  return { tree: commit.tree, parents };
+}
+
+function checkedCommitTree(raw: unknown, head: string) {
+  const commit = sourceObject(raw);
+  if (commit.sha !== head || !isFullGitObjectId(commit.tree) || commit.tree.length !== head.length)
+    throw new Error("Source commit detail did not verify the exact PR head tree");
+  return { tree: commit.tree, parents: commit.parents };
 }
 
 export function mergedPull(raw: unknown, expected: number) {
@@ -140,31 +163,23 @@ export class SourceReader {
     token: string | undefined,
     body?: string | ArrayBuffer,
   ) {
-    for (let attempt = 0; ; attempt++) {
-      let response: Response;
-      try {
-        response = await this.#fetch(api + path, {
-          method,
-          headers: requestHeaders(token, body),
-
-          ...(body === undefined ? {} : { body }),
-          redirect: "error",
-          signal: AbortSignal.timeout(10_000),
-        });
-      } catch {
+    const request = () =>
+      this.#fetch(api + path, {
+        method,
+        headers: requestHeaders(token, body),
+        ...(body === undefined ? {} : { body }),
+        redirect: "error",
+        signal: AbortSignal.timeout(10_000),
+      });
+    const response = await (method === "GET" ? readSourceResponse(request) : request()).catch(
+      () => {
         throw new Error("Source transport failed");
-      }
-      if (response.ok)
-        return response.json().catch(() => {
-          throw new Error("Invalid Source JSON response");
-        });
-      const seconds = retryDelay(response, method, attempt, path);
-
-      await response.body?.cancel();
-      await new Promise((resolve) =>
-        setTimeout(resolve, Math.max(seconds * 1000, 100 * 2 ** attempt)),
-      );
-    }
+      },
+    );
+    if (!response.ok) throw new SourceReadError(response.status, path);
+    return response.json().catch(() => {
+      throw new Error("Invalid Source JSON response");
+    });
   }
 
   async #mint() {
@@ -358,17 +373,18 @@ export class SourceReader {
   }
 
   async selfCommitTree(head: string) {
+    return checkedCommitTree(await this.#selfCommitResponse(head), head).tree;
+  }
+
+  async selfCommit(head: string) {
+    return sourceCommit(await this.#selfCommitResponse(head), head);
+  }
+
+  async #selfCommitResponse(head: string) {
     if (!this.#publicPreview || !isFullGitObjectId(head))
       throw new Error("Expected an exact commit in the public Source self-consumer repository");
     const route = "repos/" + this.#repository + "/commits/" + head;
-    const commit = sourceObject(await this.#exchange(route, "GET", undefined));
-    if (
-      commit.sha !== head ||
-      !isFullGitObjectId(commit.tree) ||
-      commit.tree.length !== head.length
-    )
-      throw new Error("Source commit detail did not verify the exact PR head tree");
-    return commit.tree;
+    return this.#exchange(route, "GET", undefined);
   }
 
   async pull(number: number) {
@@ -469,19 +485,6 @@ function requestHeaders(token: string | undefined, body: string | ArrayBuffer | 
             typeof body === "string" ? "application/json" : "application/octet-stream",
         }),
   };
-}
-function retryDelay(response: Response, method: string, attempt: number, path: string) {
-  // Only replay reads, with a bounded delay. A long rate-limit reset needs a later run.
-  const delay = response.headers.get("retry-after");
-  const seconds = delay === null ? 0 : /^\d+$/u.test(delay) ? Number(delay) : Infinity;
-  if (
-    method !== "GET" ||
-    attempt >= 2 ||
-    seconds > 2 ||
-    ![429, 502, 503, 504].includes(response.status)
-  )
-    throw new SourceReadError(response.status, path);
-  return seconds;
 }
 function readPath(operation: Read, canPropose: boolean, repo: string) {
   let path: string;

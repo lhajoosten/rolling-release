@@ -1,3 +1,4 @@
+import { readSourceResponse } from "../../src/source/read.ts";
 import { fetchSourceHead } from "../../src/source/lifecycle.ts";
 import { git } from "../../src/controller/local.ts";
 import { sourceRelease } from "../../src/source/remote.ts";
@@ -87,16 +88,18 @@ export async function native(url, path, body) {
       !/^\/releases\/tags\/v\d+\.\d+\.\d+$/.test(path))
   )
     throw Error("Invalid native route");
-  const response = await fetch(url + path, {
-    method: body ? "POST" : "GET",
-    redirect: "error",
-    signal: AbortSignal.timeout(10000),
-    headers: {
-      authorization: "Bearer " + process.env.TSS_TOKEN,
-      "content-type": "application/json",
-    },
-    ...(body ? { body: JSON.stringify(body) } : {}),
-  }).catch(() => {
+  const send = () =>
+    fetch(url + path, {
+      method: body ? "POST" : "GET",
+      redirect: "error",
+      signal: AbortSignal.timeout(10000),
+      headers: {
+        authorization: "Bearer " + process.env.TSS_TOKEN,
+        "content-type": "application/json",
+      },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+  const response = await (write ? send() : readSourceResponse(send)).catch(() => {
     throw Error("Source job transport unavailable");
   });
   if (response.status === 404 && path.startsWith("/releases/tags/")) return null;

@@ -9,7 +9,7 @@ import { planSource, sourceBlocker, sourceChanges } from "./preview.ts";
 import { pilotRepository, selfRepository, type SourceReader, sourceNumber } from "./remote.ts";
 
 type Reader = Pick<SourceReader, "repository" | "pull" | "release"> &
-  Partial<Pick<SourceReader, "selfCommitTree" | "pilotCommitTree">>;
+  Partial<Pick<SourceReader, "selfCommit" | "selfCommitTree" | "pilotCommitTree">>;
 type ExpectedLandingTag = { tag: string; landing: string };
 const stable = /^refs\/tags\/v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/u;
 
@@ -116,6 +116,8 @@ export async function planFromSource(
     source,
     rows: pulls,
     readSquashedHeadTree: headTree,
+    readNativeSourceHead:
+      remote.repository === selfRepository ? remote.selfCommit?.bind(remote) : undefined,
   });
   return planSource({
     root,

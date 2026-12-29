@@ -53,34 +53,40 @@ export async function requirePublishedSourceBoundary(
 
 type ReadLandingEvidence = (path: string) => Promise<unknown>;
 
-function closedPullPage(response: unknown, cursor: number | undefined, seen: Set<number>) {
-  const page = sourceObject(response);
-  if (!Array.isArray(page.items) || page.items.length > 100)
+function closedPullRows(items: unknown): unknown[] {
+  if (!Array.isArray(items) || items.length > 100)
     throw new Error("Invalid Source closed pull request page");
-  const numbers = page.items.flatMap((raw: unknown) => {
+  return items;
+}
+
+function closedPullPage(response: unknown, cursor: number | undefined) {
+  const page = sourceObject(response);
+  const rows = closedPullRows(page.items);
+  let last = cursor;
+  const numbers: number[] = [];
+  for (const raw of rows) {
     const row = sourceObject(raw);
     const number = sourceNumber(row.number);
-    if (seen.has(number) || (cursor !== undefined && number >= cursor))
+    if (last !== undefined && number >= last)
       throw new Error("Ambiguous Source closed pull request pagination");
-    seen.add(number);
-    return row.state === "merged" && row.base === "main" ? [number] : [];
-  });
+    last = number;
+    if (row.state === "merged" && row.base === "main") numbers.push(number);
+  }
   if (page.next === null) return { numbers, next: null };
   const next = sourceNumber(page.next);
-  if (!seen.has(next) || (cursor !== undefined && next >= cursor))
+  if (rows.length === 0 || next !== last)
     throw new Error("Invalid Source closed pull request cursor");
   return { numbers, next };
 }
 
 async function* mergedCandidates(read: ReadLandingEvidence, landings: ReadonlySet<string>) {
-  const seen = new Set<number>();
   let cursor: number | undefined;
   for (let pageIndex = 0; pageIndex < 10; pageIndex++) {
     const path = "/pulls?state=closed" + (cursor === undefined ? "" : "&cursor=" + cursor);
-    const { numbers, next } = closedPullPage(await read(path), cursor, seen);
-    for (let offset = 0; offset < numbers.length; offset += 12) {
+    const { numbers, next } = closedPullPage(await read(path), cursor);
+    for (let offset = 0; offset < numbers.length; offset += 4) {
       yield await Promise.all(
-        numbers.slice(offset, offset + 12).map(async (number) => {
+        numbers.slice(offset, offset + 4).map(async (number) => {
           const raw = sourceObject(await read("/pulls/" + number));
           if (sourceNumber(raw.number) !== number)
             throw new Error("Invalid Source pull request detail identity");
@@ -129,7 +135,10 @@ export async function sourceLandingPullNumbers(
 
   return [...landings].map((landing) => {
     const number = byLanding.get(landing);
-    if (number === undefined) throw new Error("Missing Source PR association at " + landing);
+    if (number === undefined)
+      throw new Error(
+        "Source landing migration blocker: Missing Source PR association at " + landing,
+      );
     return number;
   });
 }

@@ -5,8 +5,9 @@ import { boundary } from "../../src/controller/cycle.ts";
 import { readReleaseConfig } from "../../src/controller/config.ts";
 import { selfPullNumbers } from "../../src/source/self-consumer.ts";
 import { sourceChanges, planSource } from "../../src/source/preview.ts";
-import { mergedPull, sourceLandingPath } from "../../src/source/remote.ts";
+import { mergedPull, sourceCommit, sourceLandingPath } from "../../src/source/remote.ts";
 import { stableDraft } from "./release-envelope.mjs";
+import { readSourceResponse } from "../../src/source/read.ts";
 
 export async function inspect(root, repository, read, draft = false) {
   const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
@@ -66,6 +67,7 @@ export async function compute(root, repository, read, producer, source, numbers,
     source,
     rows: pulls,
     readSquashedHeadTree: tree,
+    readNativeSourceHead: async (head) => sourceCommit(await read("/commits/" + head), head),
   });
   const plan = await planSource({
     root,
@@ -89,7 +91,7 @@ export async function compute(root, repository, read, producer, source, numbers,
 // The public API supplies evidence for this public repository. Keep the
 // native job credential confined to the Source runner's own transport.
 const endpoint = "https://source.tanstack.com/api/v1/repos/" + targetRepository;
-export const read = async (path, attempt = 0) => {
+export const read = async (path) => {
   if (
     path !== "" &&
     path !== "/pulls?state=open&head=release%2Fnext" &&
@@ -100,15 +102,15 @@ export const read = async (path, attempt = 0) => {
   ) {
     throw Error("Unsupported request");
   }
-  const response = await fetch(endpoint + path, {
-    credentials: "omit",
-    redirect: "error",
-    signal: AbortSignal.timeout(10000),
-  });
-  if (response.status === 404 && path.startsWith("/pulls/") && attempt < 3) {
-    await new Promise((resolve) => setTimeout(resolve, 500 * (attempt + 1)));
-    return read(path, attempt + 1);
-  }
+  const response = await readSourceResponse(
+    () =>
+      fetch(endpoint + path, {
+        credentials: "omit",
+        redirect: "error",
+        signal: AbortSignal.timeout(10000),
+      }),
+    { retryMissing: path.startsWith("/pulls/") },
+  );
   if (!response.ok) throw Error("Source release evidence unavailable, HTTP " + response.status);
   return response.json();
 };
