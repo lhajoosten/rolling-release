@@ -1,5 +1,21 @@
 # Changelog
 
+## v1.3.3
+
+### 🐛 Fixes
+
+- refresh stable release drafts safely ([#277](https://source.tanstack.com/@lhajoosten/rolling-release/pull/277)) by [@lhajoosten](https://source.tanstack.com/@lhajoosten)
+- recover transient reads and verify updated squash landings ([#278](https://source.tanstack.com/@lhajoosten/rolling-release/pull/278)) by [@lhajoosten](https://source.tanstack.com/@lhajoosten)
+
+### 📚 Documentation
+
+- refresh project banner ([#275](https://source.tanstack.com/@lhajoosten/rolling-release/pull/275)) by [@lhajoosten](https://source.tanstack.com/@lhajoosten)
+- standardize Source repository governance ([#276](https://source.tanstack.com/@lhajoosten/rolling-release/pull/276)) by [@lhajoosten](https://source.tanstack.com/@lhajoosten)
+
+### 🔧 Internal maintenance
+
+- share read-only image plans and release previews ([#274](https://source.tanstack.com/@lhajoosten/rolling-release/pull/274)) by [@lhajoosten](https://source.tanstack.com/@lhajoosten)
+
 ## v1.3.2
 
 ### 🐛 Fixes

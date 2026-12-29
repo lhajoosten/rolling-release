@@ -1,89 +1,53 @@
 {
   "schema": 1,
   "provider": "source",
-  "producer": "4410e93d4ca7f140b95d07dc1a0b48994bc37e65",
+  "producer": "82dfcb0c1540294c45eef0072909a5a6343a8fb0",
   "repository": "lhajoosten/rolling-release",
   "branch": "main",
-  "baseline": "754aa49677eff83efd6ec5e702808de3620a49a5",
-  "source": "4410e93d4ca7f140b95d07dc1a0b48994bc37e65",
-  "previousVersion": "1.3.1",
+  "baseline": "e858286a34fa519e7176863989b57272a7a4967d",
+  "source": "82dfcb0c1540294c45eef0072909a5a6343a8fb0",
+  "previousVersion": "1.3.2",
   "changes": [
     {
-      "number": 262,
-      "title": "docs(architecture): add verified architecture diagram",
+      "number": 274,
+      "title": "refactor(source): share read-only image plans and release previews",
       "author": "lhajoosten",
       "requiredAction": null
     },
     {
-      "number": 263,
-      "title": "ci(source): publish verified Docker Hub images after release merges",
+      "number": 275,
+      "title": "docs: refresh project banner",
       "author": "lhajoosten",
       "requiredAction": null
     },
     {
-      "number": 264,
-      "title": "fix(source): resolve pinned Docker inputs through the Source cache",
+      "number": 276,
+      "title": "docs(governance): standardize Source repository governance",
       "author": "lhajoosten",
       "requiredAction": null
     },
     {
-      "number": 266,
-      "title": "fix(source): use job-local VFS storage for Docker builds",
+      "number": 277,
+      "title": "fix(source): refresh stable release drafts safely",
       "author": "lhajoosten",
       "requiredAction": null
     },
     {
-      "number": 267,
-      "title": "fix(source): use scoped Docker Hub authentication for version pushes",
-      "author": "lhajoosten",
-      "requiredAction": null
-    },
-    {
-      "number": 268,
-      "title": "docs(readme): update the Rolling Release header for both providers",
-      "author": "lhajoosten",
-      "requiredAction": null
-    },
-    {
-      "number": 269,
-      "title": "fix(source): check scoped Docker Hub authorization before building",
-      "author": "lhajoosten",
-      "requiredAction": null
-    },
-    {
-      "number": 270,
-      "title": "fix(source): separate protected image builds from Docker Hub delivery",
-      "author": "lhajoosten",
-      "requiredAction": null
-    },
-    {
-      "number": 271,
-      "title": "fix(source): publish verified release images with one command",
-      "author": "lhajoosten",
-      "requiredAction": null
-    },
-    {
-      "number": 272,
-      "title": "refactor(source): centralize release and image delivery in one workflow",
-      "author": "lhajoosten",
-      "requiredAction": null
-    },
-    {
-      "number": 273,
-      "title": "docs(source): use a typed boolean for the release preview",
+      "number": 278,
+      "title": "fix(source): recover transient reads and verify updated squash landings",
       "author": "lhajoosten",
       "requiredAction": null
     }
   ],
-  "version": "1.3.2",
+  "version": "1.3.3",
   "files": [
     {
       "path": "CHANGELOG.md",
-      "sha256": "bfc11d2cf8af102f002d599ce74f6471ba3a2f73853827461b1901a73838c9f5"
+      "sha256": "2fb9930a5bc0c35621d213a83ba6f59db841fa358bb0eb12d82d7e84a732ce75"
     },
     {
       "path": "package.json",
-      "sha256": "032578738ddfbeacba6d49eee4a39839ecc846e3d82ff46f27deb9d354b2b478"
+      "sha256": "ebd32e259c709813830abcf46f289d956c7bfa255f2ae527049a62d2d6681ddf"
     }
   ]
 }
