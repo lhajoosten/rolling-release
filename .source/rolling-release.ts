@@ -281,3 +281,133 @@ export function rollingRelease(consumer?: Consumer) {
       ],
     });
 }
+
+// Plan-only callers never register a push trigger or a job with write permissions.
+type Image = { name: string; title: string; description: string; dockerfile?: string };
+export function releasePlan({
+  repository,
+  images,
+  previewRevision,
+}: {
+  repository: string;
+  images: Image[];
+  previewRevision?: string;
+}) {
+  if (
+    !/^[a-z0-9-]+\/[a-z0-9-]+$/.test(repository) ||
+    !images.length ||
+    new Set(images.map((image) => image.name)).size !== images.length ||
+    images.some(
+      (image) =>
+        !/^[a-z][a-z0-9-]*$/.test(image.name) ||
+        (image.dockerfile && !/^([a-z0-9_-]+\/)*Dockerfile$/.test(image.dockerfile)),
+    )
+  )
+    throw Error("Invalid Docker Hub build target");
+  if (
+    previewRevision !== undefined &&
+    (repository !== "lhajoosten/product-tree" || !/^[0-9a-f]{40}$/.test(previewRevision))
+  )
+    throw Error("Pin a supported preview to a full commit");
+
+  const workflow = defineWorkflow("rolling-release", {
+    on: [
+      manual({
+        inputs: previewRevision
+          ? {
+              preview: {
+                type: "boolean",
+                default: false,
+                description: "Verify merged pull requests instead of preparing build metadata",
+              },
+            }
+          : {},
+      }),
+    ],
+  }).job("metadata", {
+    size: "small",
+    timeoutMinutes: 3,
+    egress: [],
+    taskCache: false,
+    dependencyCache: false,
+    if: (ctx) => !ctx.inputs.preview,
+    steps: [
+      {
+        name: "Prepare Docker Hub build metadata",
+        do: async (ctx) => {
+          if (
+            ctx.trust !== "protected" ||
+            ctx.event !== "manual" ||
+            ctx.ref !== "refs/heads/main" ||
+            ctx.env.TSS_REPO !== repository ||
+            !/^[a-f0-9]{40}$/.test(ctx.head)
+          )
+            throw Error("Expected protected main");
+          const version = "sha-" + ctx.head;
+          const group = { default: { targets: images.map((image) => image.name) } };
+          const target = Object.fromEntries(
+            images.map((image) => [
+              image.name,
+              {
+                context: ".",
+                dockerfile: image.dockerfile ?? "Dockerfile",
+                platforms: ["linux/amd64"],
+                tags: [
+                  "docker.io/" +
+                    repository +
+                    ":" +
+                    (images.length > 1 ? image.name + "-" : "") +
+                    version,
+                ],
+                labels: {
+                  "org.opencontainers.image.title": image.title,
+                  "org.opencontainers.image.description": image.description,
+                  "org.opencontainers.image.source": "https://source.tanstack.com/@" + repository,
+                  "org.opencontainers.image.revision": ctx.head,
+                  "org.opencontainers.image.version": version,
+                },
+              },
+            ]),
+          );
+          await ctx.sh`test "$(git rev-parse HEAD)" = ${ctx.head} && git diff --quiet HEAD -- && test ! -e docker-hub.json && test ! -L docker-hub.json && printf '%s' ${JSON.stringify({ group, target })} > docker-hub.json`;
+        },
+      },
+      artifact({ name: "docker-hub-metadata", paths: ["docker-hub.json"], retentionDays: 3 }),
+    ],
+  });
+  if (!previewRevision) return workflow;
+  return workflow.job("preview", {
+    size: "small",
+    timeoutMinutes: 5,
+    dependencyCache: false,
+    taskCache: false,
+    checkout: {
+      depth: 0,
+      extra: [
+        { repo: "lhajoosten/rolling-release", ref: previewRevision, path: "release-provider" },
+      ],
+    },
+    egress: ["source.tanstack.com", "registry.npmjs.org", "nodejs.org"],
+    if: (ctx) => ctx.inputs.preview === true,
+    steps: [
+      setup.node({ version: "26.15.1" }),
+      {
+        name: "Verify the release range without writes",
+        do: async (ctx) => {
+          if (
+            ctx.trust !== "protected" ||
+            ctx.event !== "manual" ||
+            ctx.ref !== "refs/heads/main" ||
+            ctx.env.TSS_REPO !== repository ||
+            !/^[a-f0-9]{40}$/.test(ctx.head)
+          )
+            throw Error("Expected protected main");
+          await ctx.sh`test "$(git rev-parse HEAD)" = ${ctx.head} && test "$(git -C release-provider rev-parse HEAD)" = ${previewRevision}`;
+          await ctx.sh`cd release-provider && test "$(pnpm --version)" = 12.31.0 && pnpm install --prod --frozen-lockfile --ignore-scripts`;
+          await ctx.sh`git fetch --no-tags --no-write-fetch-head origin 'refs/tags/*:refs/tags/*'`;
+          await ctx.sh`node release-provider/integrations/source/release-preview.mjs`;
+        },
+      },
+    ],
+  });
+}

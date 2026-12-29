@@ -5,7 +5,9 @@ import { sourceCheckoutOrigin, sourceRefs } from "../../src/source/lifecycle.ts"
 import { publishLandedSourcePilot } from "../../src/source/publish.ts";
 import { sourceRelease } from "../../src/source/remote.ts";
 import { latestSourceLanding } from "../../src/source/self-consumer.ts";
-import { checkJob, identity, native, repository, producerAt } from "./release-draft.mjs";
+import { checkJob, identity, native, repository } from "./release-draft.mjs";
+
+import { producerAt } from "./consumer.mjs";
 
 const record = ".rolling-release/review.json";
 const sha = /^[0-9a-f]{40}$/;

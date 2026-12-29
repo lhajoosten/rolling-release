@@ -1,4 +1,5 @@
-import { repository as targetRepository, identity, producerAt } from "./release-draft.mjs";
+import { producerAt } from "./consumer.mjs";
+const targetRepository = process.env.TSS_REPO;
 import { execFileSync } from "node:child_process";
 import { boundary } from "../../src/controller/cycle.ts";
 import { readReleaseConfig } from "../../src/controller/config.ts";
@@ -96,6 +97,11 @@ export const read = async (path, attempt = 0) => {
   return response.json();
 };
 if (import.meta.main) {
+  // Only a no-argument preview can run outside the publisher allowlist.
+  const identity =
+    targetRepository === "lhajoosten/product-tree" && process.argv.length === 2
+      ? "65f6f987-039c-4e0f-b82c-3f9479bf11f8"
+      : (await import("./release-draft.mjs")).identity;
   const project = await read("");
   if (project.id !== identity || project.visibility !== "public") {
     throw Error("Expected the public Source repository");

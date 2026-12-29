@@ -12,7 +12,7 @@ const hooks = registerHooks({
     return next(id, ctx);
   },
 });
-const { rollingRelease } = await import("../../.source/rolling-release.ts");
+const { rollingRelease, releasePlan } = await import("../../.source/rolling-release.ts");
 hooks.deregister();
 const revision = "1".repeat(40);
 const head = "2".repeat(40);
@@ -139,3 +139,74 @@ for (const project of ["rolling-release", "lint-gate", "upkeep-bot"]) {
     assert.equal(ctx.artifact, undefined);
   });
 }
+
+test("metadata stays offline, scoped to the protected revision and independent of preview", async () => {
+  const repository = "lhajoosten/product-tree";
+  const images = [
+    { name: "web", title: "Web", description: "A web app", dockerfile: "web/Dockerfile" },
+    { name: "api", title: "API", description: "A server" },
+  ];
+  const config = { repository, images };
+  const { jobs } = releasePlan({ ...config, previewRevision: revision });
+  assert.deepEqual(Object.keys(jobs), ["metadata", "preview"]);
+  const { metadata, preview } = jobs;
+  assert.deepEqual(metadata.egress, []);
+  for (const job of Object.values(jobs)) {
+    assert.equal(job.permissions, undefined);
+    assert.equal(job.secrets, undefined);
+  }
+  const ctx = { ...context("product-tree"), event: "manual" };
+  assert.equal(metadata.if(ctx), true);
+  assert.equal(preview.if(ctx), false);
+  const run = metadata.steps[0].do;
+  await run(ctx);
+  assert.ok(ctx.calls[0].includes("docker.io/" + repository + ":web-sha-" + head));
+  assert.ok(ctx.calls[0].includes("docker.io/" + repository + ":api-sha-" + head));
+  await metadata.steps[1].do(ctx);
+  assert.deepEqual(ctx.artifact, {
+    name: "docker-hub-metadata",
+    paths: ["docker-hub.json"],
+    retentionDays: 3,
+  });
+  ctx.inputs.preview = true;
+  assert.equal(metadata.if(ctx), false);
+  assert.equal(preview.if(ctx), true);
+  await preview.steps[1].do(ctx);
+  assert.equal(ctx.calls.at(-1), "node release-provider/integrations/source/release-preview.mjs");
+  for (const change of [
+    { event: "push" },
+    { trust: "untrusted" },
+    { head: "bad" },
+    { ref: "refs/heads/topic" },
+    { env: { TSS_REPO: "other/repo" } },
+  ]) {
+    for (const action of [run, preview.steps[1].do])
+      await assert.rejects(action({ ...ctx, ...change }), /protected main/);
+  }
+});
+
+test("one image needs no runtime provider checkout or preview", async () => {
+  const images = [{ name: "cli", title: "CLI", description: "Example" }];
+  const repository = "example/tool";
+  const { jobs } = releasePlan({ repository, images });
+  assert.deepEqual(Object.keys(jobs), ["metadata"]);
+  assert.equal(jobs.metadata.checkout, undefined);
+  const ctx = { ...context("tool"), event: "manual", env: { TSS_REPO: repository } };
+  await jobs.metadata.steps[0].do(ctx);
+  assert.ok(ctx.calls[0].includes("docker.io/example/tool:sha-" + head));
+  assert.throws(() => releasePlan({ repository, images, previewRevision: revision }));
+  assert.throws(() => releasePlan({ repository, images: images.concat(images) }));
+  assert.throws(() => releasePlan({ repository, images: [] }));
+});
+
+test("the public preview project cannot enter a draft or publication job", async () => {
+  const { spawnSync } = await import("node:child_process");
+  for (const mode of ["--draft", "--publish", "--inspect-landing"]) {
+    const result = spawnSync(process.execPath, ["integrations/source/release-preview.mjs", mode], {
+      env: { TSS_REPO: "lhajoosten/product-tree" },
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Unsupported Source release repository/);
+  }
+});

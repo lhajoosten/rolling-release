@@ -7,7 +7,7 @@ import { sourceRefs, sourceCheckoutOrigin } from "../../src/source/lifecycle.ts"
 import { preparePilotCommit, pushNewSourceProposal } from "../../src/source/proposal.ts";
 import { requirePublishedSourceBoundary } from "../../src/source/self-consumer.ts";
 
-import { execFileSync } from "node:child_process";
+import { producerAt } from "./consumer.mjs";
 const projects = new Map([
   ["lhajoosten/lint-gate", "0a40afb9-4aa3-4528-b69b-c4baccd57af0"],
   ["lhajoosten/upkeep-bot", "03ca10fc-3610-4ac7-8a2c-165105913f5a"],
@@ -16,30 +16,6 @@ export const repository = process.env.TSS_REPO;
 export const identity = projects.get(repository);
 if (!identity) throw Error("Unsupported Source release repository");
 
-// Rebuild a previous review using the pin committed on its protected base.
-// Never select or run a producer supplied by the proposal branch.
-export function producerAt(root, source) {
-  const show = (file) =>
-    execFileSync("git", ["show", source + ":.source/workflows/" + file + ".ts"], {
-      cwd: root,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-  let workflow;
-  try {
-    workflow = show("rolling-release");
-  } catch {
-    const legacy = "ad5099e0f71f23de9371bf17f9ff12fc6487536a";
-    if (!show("rolling-release-draft").includes("const producer = '" + legacy + "'"))
-      throw Error("Unknown legacy release planner");
-    return legacy;
-  }
-  const pin = /src:lhajoosten\/rolling-release@([a-f0-9]{40})\/\.source\/rolling-release\.ts/.exec(
-    workflow,
-  );
-  if (!pin) throw Error("Missing Rolling Release workflow pin");
-  return pin[1];
-}
 const ref = "refs/heads/release/next";
 const list = "/pulls?state=open&head=release%2Fnext";
 

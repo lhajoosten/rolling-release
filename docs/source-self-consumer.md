@@ -66,3 +66,11 @@ Use `pnpm images --check --all` for a dry run. Rolling Release checks the protec
 Lint Gate and Upkeep import `rollingRelease` from Rolling Release in `.source/workflows/rolling-release.ts`. Pin the module and its runtime checkout to the same full commit. Run `src ci update` and commit the generated `.source/src.lock` with that file. Use `src ci sync` and `src ci plan` in a fresh checkout. The extra checkout supplies Rolling Release's runtime, which a TypeScript workflow import alone does not install.
 
 Run `src ci start rolling-release --ref main -F preview=true` to preview. Run it without inputs to propose one draft. Review the generated files, mark the draft ready and squash-merge with its generated title and PR number. The proposal job can only push the proposal branch and create a PR. Only the publisher can push tags. An ordinary main push creates no image. A manual `imageCheck` with the full published landing tests the image without exporting or publishing it.
+
+### Read-only build plans
+
+For a project that only prepares Docker build metadata, import `releasePlan` from the same pinned module. Supply the Source repository name and an array of images with a name, title, description and optional Dockerfile path. Commit the Source lockfile. No publishing scripts, push triggers, secrets or write permissions are needed.
+
+Run `src ci start rolling-release --ref main` on protected main to produce the three-day `docker-hub-metadata` artifact. The offline job generates `docker-hub.json` with the full commit SHA. Inspect it using `docker buildx bake -f docker-hub.json --print` at that revision. Multiple targets get separate name prefixes.
+
+Product Tree also pins `previewRevision` to the import commit. Use `-F preview=true` to run the read-only release planner instead. The planner verifies the full range against merged PRs. A missing or mismatched landing stops preview without affecting the metadata job.
