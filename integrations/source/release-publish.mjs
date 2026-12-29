@@ -1,13 +1,14 @@
 import { ancestor, blob, git } from "../../src/controller/local.ts";
 import { verifyGeneratedTree } from "../../src/controller/cycle.ts";
-import { requireSourceReleaseRules } from "../../src/source/job-context.ts";
+import { requireSourceMainRule, requireSourceReleaseRules } from "../../src/source/job-context.ts";
 import { sourceCheckoutOrigin, sourceRefs } from "../../src/source/lifecycle.ts";
 import { publishLandedSourcePilot } from "../../src/source/publish.ts";
 import { sourceRelease } from "../../src/source/remote.ts";
-import { latestSourceLanding } from "../../src/source/self-consumer.ts";
+import { latestSourceLanding, sourceLandingPullNumbers } from "../../src/source/self-consumer.ts";
 import { checkJob, identity, native, repository } from "./release-draft.mjs";
 
-import { producerAt } from "./consumer.mjs";
+import { isLegacyProducer, producerAt } from "./consumer.mjs";
+import { requireReviewState, stableBody, stableDraft, stableTitle } from "./release-envelope.mjs";
 
 const record = ".rolling-release/review.json";
 const sha = /^[0-9a-f]{40}$/;
@@ -16,6 +17,7 @@ const sha = /^[0-9a-f]{40}$/;
 // actual squash parent to the regenerated record and the entire reviewed tree.
 export function checkMerge(pr, expected, tree) {
   const { landing, tag, notes, number } = expected;
+  const stable = expected.proposal === stableDraft;
   if (
     pr.number !== number ||
     pr.state !== "merged" ||
@@ -25,11 +27,21 @@ export function checkMerge(pr, expected, tree) {
     pr.base !== "main" ||
     pr.head !== "release/next" ||
     pr.mergeCommitSha !== landing ||
-    pr.title !== "chore(release): prepare " + tag ||
-    pr.body !== notes ||
+    pr.title !== (stable ? stableTitle : "chore(release): prepare " + tag) ||
+    pr.body !== (stable ? stableBody : notes) ||
     !sha.test(pr.headSha) ||
     pr.headSha !== tree.sha ||
-    tree.tree !== expected.tree
+    tree.tree !== expected.tree ||
+    (stable &&
+      (pr.baseSha !== expected.source ||
+        !Number.isSafeInteger(pr.mergedAt) ||
+        pr.mergedAt < 1 ||
+        typeof pr.mergedBy !== "string" ||
+        !pr.mergedBy ||
+        pr.mergedBy === "tanstack-source" ||
+        !Array.isArray(tree.parents) ||
+        ![1, 2].includes(tree.parents.length) ||
+        tree.parents[0] !== expected.source))
   ) {
     throw Error("Expected the exact reviewed Source release PR");
   }
@@ -52,6 +64,9 @@ export async function reconstruct(root, head, landing, before, read, compute) {
   if (!bytes || bytes === (await blob(root, source, record)))
     throw Error("Missing new release record");
   const review = JSON.parse(bytes);
+  const stable = review.proposal === stableDraft;
+  if (review.proposal !== undefined && !stable)
+    throw Error("Unknown Source release proposal format");
   if (
     !Array.isArray(review.changes) ||
     review.changes.length > 1000 ||
@@ -59,6 +74,10 @@ export async function reconstruct(root, head, landing, before, read, compute) {
   )
     throw Error("Invalid review history");
   const producer = producerAt(root, source);
+  if (isLegacyProducer(producer) === stable)
+    throw Error(
+      "Source proposal format does not match the protected producer pin; migrate explicitly",
+    );
   const plan = await compute(
     root,
     repository,
@@ -66,6 +85,7 @@ export async function reconstruct(root, head, landing, before, read, compute) {
     producer,
     source,
     review.changes.map((c) => c.number),
+    stable,
   );
   if (
     plan.kind !== "release" ||
@@ -76,25 +96,41 @@ export async function reconstruct(root, head, landing, before, read, compute) {
   }
   await verifyGeneratedTree(root, source, landing, plan.files);
   const tag = "v" + plan.review.version;
-  const subject = await value("show", "-s", "--format=%s", landing);
-  const number = Number(/\(#([1-9]\d*)\)$/.exec(subject)?.[1]);
-  if (
-    !Number.isSafeInteger(number) ||
-    subject !== "chore(release): prepare " + tag + " (#" + number + ")"
-  ) {
-    throw Error("Missing release PR identity");
-  }
+  const number = stable
+    ? (await sourceLandingPullNumbers(new Set([landing]), read))[0]
+    : await legacyReleaseNumber(value, landing, tag);
   const pr = await read("/pulls/" + number);
   if (!sha.test(pr.headSha)) throw Error("Invalid release head");
   const expected = {
     landing,
     tag,
+    ...(stable ? { proposal: stableDraft, source } : {}),
     notes: plan.review.markdown,
     number,
     tree: await value("rev-parse", landing + "^{tree}"),
   };
   checkMerge(pr, expected, await read("/commits/" + pr.headSha));
+  if (stable) {
+    const reviews = requireReviewState(await read("/pulls/" + number + "/checks"), pr.headSha);
+    if (
+      reviews.approvals < reviews.required ||
+      reviews.changesRequestedBy.length ||
+      reviews.ownersMissing.length
+    )
+      throw Error("Stable Source release requires approval of the exact merged proposal head");
+  }
   return expected;
+}
+
+async function legacyReleaseNumber(gitValue, landing, tag) {
+  const subject = await gitValue("show", "-s", "--format=%s", landing);
+  const number = Number(/\(#([1-9]\d*)\)$/.exec(subject)?.[1]);
+  if (
+    !Number.isSafeInteger(number) ||
+    subject !== "chore(release): prepare " + tag + " (#" + number + ")"
+  )
+    throw Error("Missing legacy release PR identity");
+  return number;
 }
 
 export function releaseState(expected, refs, raw) {
@@ -122,7 +158,7 @@ export function releaseState(expected, refs, raw) {
 export async function publish(root, read, compute) {
   const head = (await git(root, "rev-parse", "HEAD")).trim();
   const env = process.env;
-  const url = checkJob(env, head, true);
+  const url = checkJob(env, head);
   const project = await native(url, "");
   if (
     project.id !== identity ||
@@ -143,7 +179,9 @@ export async function publish(root, read, compute) {
   const { tag, landing, notes } = expected;
   const origin = await sourceCheckoutOrigin(root, repository);
   const inspect = async () => {
-    await requireSourceReleaseRules({ read: (path) => native(url, path) });
+    const job = { read: (path) => native(url, path) };
+    await requireSourceReleaseRules(job);
+    if (expected.proposal === stableDraft) await requireSourceMainRule(job, true);
     if ((await sourceCheckoutOrigin(root, repository)) !== origin) throw Error("Checkout changed");
     const refs = await sourceRefs(root, { repository }, true, origin, { tag, landing });
     if (refs.get("refs/heads/main") !== head) throw Error("Protected main moved");

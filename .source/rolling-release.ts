@@ -81,12 +81,12 @@ export function rollingRelease(consumer?: Consumer) {
     })
     .job("proposal", {
       if: (ctx) =>
-        ctx.event === "push"
-          ? !consumer
-          : ctx.event === "manual" &&
+        (ctx.event === "push" ||
+          (ctx.event === "manual" &&
             !ctx.inputs.preview &&
             !ctx.inputs.retryLanding &&
-            !ctx.inputs.imageCheck,
+            !ctx.inputs.imageCheck)) &&
+        (!consumer || ctx.trust === "protected"),
       size: "small",
       timeoutMinutes: 5,
       concurrency: { group: "rolling-release-proposal", cancelInProgress: false },
@@ -101,8 +101,10 @@ export function rollingRelease(consumer?: Consumer) {
           do: async (ctx) => {
             if (ctx.env.TSS_REPO !== repository || ctx.ref !== "refs/heads/main")
               throw new Error("Release planning requires Rolling Release main");
-            if (consumer && (ctx.event !== "manual" || ctx.trust !== "protected"))
-              throw Error("Expected a protected manual draft");
+            if (consumer && ctx.trust !== "protected")
+              throw Error("Expected a protected draft job");
+            if (ctx.event !== "push" && ctx.event !== "manual")
+              throw Error("Expected a main push or manual draft");
             if (
               ctx.event === "manual" &&
               (ctx.inputs.preview || ctx.inputs.retryLanding || ctx.inputs.imageCheck)

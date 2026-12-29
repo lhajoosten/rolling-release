@@ -38,6 +38,10 @@ export function sourceNumber(raw: unknown): number {
   return number;
 }
 
+export function sourceLandingPath(path: string) {
+  return /^\/pulls(?:\?state=closed(?:&cursor=[1-9]\d*)?|\/[1-9]\d*)$/u.test(path);
+}
+
 export function mergedPull(raw: unknown, expected: number) {
   const pull = sourceObject(raw);
   const identity = pullIdentity(pull, expected);
@@ -293,6 +297,12 @@ export class SourceReader {
       return { number, branch, head: input.head, draft: true, created: true };
     };
     return savePilotDraft();
+  }
+
+  async selfLandingEvidence(path: string) {
+    if (!this.#publicPreview || !sourceLandingPath(path))
+      throw new Error("Expected public Source landing evidence");
+    return this.#exchange("repos/" + this.#repository + path, "GET", undefined);
   }
 
   async openSelfProposal(): Promise<(Record<string, unknown> & { number: number }) | null> {

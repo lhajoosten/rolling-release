@@ -55,6 +55,7 @@ export async function preparePilotCommit({
   files,
   includePack = false,
   author = "rolling-release[app]",
+  previous,
 }: {
   root: string;
   source: string;
@@ -62,6 +63,7 @@ export async function preparePilotCommit({
   files: ReadonlyMap<string, string | Uint8Array>;
   includePack?: boolean;
   author?: string;
+  previous?: string | undefined;
 }) {
   const directory = await mkdtemp(join(tmpdir(), "source-proposal-"));
   try {
@@ -97,7 +99,12 @@ export async function preparePilotCommit({
       run(["update-index", "--add", "--cacheinfo", "100644", oid, path]);
     }
     const tree = sha(run(["write-tree"]).toString().trim());
-    const head = sha(run(["commit-tree", tree, "-p", source, "-m", title]).toString().trim());
+    const parents = previous === undefined ? ["-p", source] : ["-p", source, "-p", sha(previous)];
+    const head = sha(
+      run(["commit-tree", tree, ...parents, "-m", title])
+        .toString()
+        .trim(),
+    );
     await verifyGeneratedTree(root, source, head, files);
     const pack = includePack
       ? Uint8Array.from(run(["pack-objects", "--stdout", "--revs"], head + "\n^" + source + "\n"))
@@ -111,19 +118,20 @@ export async function preparePilotCommit({
 
 const proposalRef = "refs/heads/release/next";
 
-export async function pushNewSourceProposal(root: string, head: string) {
+export async function pushNewSourceProposal(root: string, head: string, previous?: string) {
   const directory = await mkdtemp(join(tmpdir(), "source-push-"));
   try {
-    // Refuse an advertised existing branch, even if a normal push could
-    // fast-forward it. Git's receive-pack compares the advertised old OID
-    // again when the update is applied, protecting the absence check.
+    // Compare the advertised old ref, then let receive-pack compare it again
+    // when applying the normal, non-forced update.
     await writeFile(
       join(directory, "pre-push"),
       [
         "#!/bin/sh",
         "read -r local_ref local_oid remote_ref old_oid || exit 1",
         'test "$remote_ref" = refs/heads/release/next || exit 1',
-        'case "$old_oid" in ""|*[!0]*) exit 1 ;; esac',
+        previous === undefined
+          ? 'case "$old_oid" in ""|*[!0]*) exit 1 ;; esac'
+          : 'test "$old_oid" = ' + sha(previous) + " || exit 1",
         "if read -r extra; then exit 1; fi",
         "exit 0",
         "",
@@ -143,7 +151,11 @@ export async function pushNewSourceProposal(root: string, head: string) {
       sha(head) + ":" + proposalRef,
     );
   } catch {
-    throw new Error("Cannot create the absent Source release/next ref");
+    throw new Error(
+      previous === undefined
+        ? "Cannot create the absent Source release/next ref"
+        : "Cannot compare and fast-forward the Source release/next ref",
+    );
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

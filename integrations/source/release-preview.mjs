@@ -5,7 +5,8 @@ import { boundary } from "../../src/controller/cycle.ts";
 import { readReleaseConfig } from "../../src/controller/config.ts";
 import { selfPullNumbers } from "../../src/source/self-consumer.ts";
 import { sourceChanges, planSource } from "../../src/source/preview.ts";
-import { mergedPull } from "../../src/source/remote.ts";
+import { mergedPull, sourceLandingPath } from "../../src/source/remote.ts";
+import { stableDraft } from "./release-envelope.mjs";
 
 export async function inspect(root, repository, read, draft = false) {
   const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
@@ -16,8 +17,16 @@ export async function inspect(root, repository, read, draft = false) {
   }).trim();
   if (producerAt(root, source) !== producer) throw Error("Wrong release planner checkout");
   const rebuild = (base, numbers) =>
-    compute(root, repository, read, producerAt(root, base), base, numbers);
-  const plan = await rebuild(source, await selfPullNumbers(root, ""));
+    compute(
+      root,
+      repository,
+      read,
+      producerAt(root, base),
+      base,
+      numbers,
+      repository !== "lhajoosten/product-tree",
+    );
+  const plan = await rebuild(source, await selfPullNumbers(root, "", read));
   if (draft) {
     const { propose } = await import("./release-draft.mjs");
     return propose(root, plan, read, rebuild);
@@ -34,7 +43,7 @@ export async function inspect(root, repository, read, draft = false) {
 }
 
 // Source verifies the complete landing range even for a historical review.
-export async function compute(root, repository, read, producer, source, numbers) {
+export async function compute(root, repository, read, producer, source, numbers, stable = false) {
   const config = await readReleaseConfig(root, source);
   const { baseline, previousVersion } = await boundary(root, source, config.startSha);
   const pulls = [];
@@ -69,6 +78,11 @@ export async function compute(root, repository, read, producer, source, numbers)
     config,
     provider: "source",
   });
+  if (stable && plan.kind === "release") {
+    const path = ".rolling-release/review.json";
+    const record = JSON.parse(plan.files.get(path));
+    plan.files.set(path, JSON.stringify({ ...record, proposal: stableDraft }, null, 2) + "\n");
+  }
   return { ...plan, previousVersion };
 }
 
@@ -80,7 +94,9 @@ export const read = async (path, attempt = 0) => {
     path !== "" &&
     path !== "/pulls?state=open&head=release%2Fnext" &&
     !/^\/releases\/tags\/v\d+\.\d+\.\d+$/.test(path) &&
-    !/^\/(pulls\/[1-9]\d*|commits\/[0-9a-f]{40})$/.test(path)
+    !sourceLandingPath(path) &&
+    !/^\/(?:pulls\/[1-9]\d*\/checks|issues\/[1-9]\d*)$/.test(path) &&
+    !/^\/commits\/[0-9a-f]{40}$/.test(path)
   ) {
     throw Error("Unsupported request");
   }

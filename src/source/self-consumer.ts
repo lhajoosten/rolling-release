@@ -3,7 +3,7 @@ import { boundary, verifyLandingTree } from "../controller/cycle.ts";
 import { sha } from "../controller/remote.ts";
 import { readReleaseConfig } from "../controller/config.ts";
 import { fetchSourceHead, sourcePullNumbers } from "./lifecycle.ts";
-import { sourceObject, type SourceReader } from "./remote.ts";
+import { mergedPull, sourceNumber, sourceObject, type SourceReader } from "./remote.ts";
 
 const migrated = {
   proposal: 245,
@@ -51,25 +51,87 @@ export async function requirePublishedSourceBoundary(
   await requireStableRelease(remote, tag, target, landing);
 }
 
-export async function selfPullNumbers(root: string, input: string) {
+type ReadLandingEvidence = (path: string) => Promise<unknown>;
+
+function closedPullPage(response: unknown, cursor: number | undefined, seen: Set<number>) {
+  const page = sourceObject(response);
+  if (!Array.isArray(page.items) || page.items.length > 100)
+    throw new Error("Invalid Source closed pull request page");
+  const numbers = page.items.flatMap((raw: unknown) => {
+    const row = sourceObject(raw);
+    const number = sourceNumber(row.number);
+    if (seen.has(number) || (cursor !== undefined && number >= cursor))
+      throw new Error("Ambiguous Source closed pull request pagination");
+    seen.add(number);
+    return row.state === "merged" && row.base === "main" ? [number] : [];
+  });
+  if (page.next === null) return { numbers, next: null };
+  const next = sourceNumber(page.next);
+  if (!seen.has(next) || (cursor !== undefined && next >= cursor))
+    throw new Error("Invalid Source closed pull request cursor");
+  return { numbers, next };
+}
+
+async function* mergedCandidates(read: ReadLandingEvidence, landings: ReadonlySet<string>) {
+  const seen = new Set<number>();
+  let cursor: number | undefined;
+  for (let pageIndex = 0; pageIndex < 10; pageIndex++) {
+    const path = "/pulls?state=closed" + (cursor === undefined ? "" : "&cursor=" + cursor);
+    const { numbers, next } = closedPullPage(await read(path), cursor, seen);
+    for (let offset = 0; offset < numbers.length; offset += 12) {
+      yield await Promise.all(
+        numbers.slice(offset, offset + 12).map(async (number) => {
+          const raw = sourceObject(await read("/pulls/" + number));
+          if (sourceNumber(raw.number) !== number)
+            throw new Error("Invalid Source pull request detail identity");
+          if (typeof raw.mergeCommitSha !== "string" || !landings.has(raw.mergeCommitSha))
+            return null;
+          return mergedPull(raw, number);
+        }),
+      );
+    }
+    if (next === null) return;
+    cursor = next;
+  }
+  throw new Error("Source closed pull request search exceeded ten pages");
+}
+
+export async function selfPullNumbers(root: string, input: string, read: ReadLandingEvidence) {
   if (input) return sourcePullNumbers(input);
   const source = sha((await git(root, "rev-parse", "HEAD")).trim());
   const config = await readReleaseConfig(root, source);
   const { baseline } = await boundary(root, source, config.startSha);
-  // Subjects only nominate candidates. Native PR details and Git trees must
-  // independently match every first-parent landing before these can plan a release.
-  const subjects = (
-    await git(root, "log", "--first-parent", "--format=%s", baseline + ".." + source)
+  const range = (
+    await git(root, "rev-list", "--first-parent", "--max-count=1001", baseline + ".." + source)
   ).trim();
-  if (!subjects) return [];
-  const numbers = subjects.split("\n").map((subject) => {
-    const match =
-      /^Merge pull request #([1-9]\d*)(?:\s|$)/u.exec(subject) ?? /\(#([1-9]\d*)\)$/u.exec(subject);
-    if (!match?.[1])
-      throw new Error("Set ROLLING_RELEASE_SOURCE_PULLS for a Source landing without a PR hint");
-    return match[1];
+  if (!range) return [];
+  const landings = new Set(range.split("\n"));
+  if (landings.size > 1000) throw new Error("Source release range exceeds 1000 landings");
+
+  return sourceLandingPullNumbers(landings, read);
+}
+
+export async function sourceLandingPullNumbers(
+  landings: ReadonlySet<string>,
+  read: ReadLandingEvidence,
+) {
+  // Source's list is ordered by PR number, not landing order. Scan the bounded
+  // list through its final cursor so an older PR cannot hide a second match.
+  const byLanding = new Map<string, number>();
+  for await (const batch of mergedCandidates(read, landings)) {
+    for (const pull of batch) {
+      if (!pull) continue;
+      if (byLanding.has(pull.landing))
+        throw new Error("Ambiguous Source PR association at " + pull.landing);
+      byLanding.set(pull.landing, pull.number);
+    }
+  }
+
+  return [...landings].map((landing) => {
+    const number = byLanding.get(landing);
+    if (number === undefined) throw new Error("Missing Source PR association at " + landing);
+    return number;
   });
-  return sourcePullNumbers(numbers.join(","));
 }
 
 export async function selfProposalRef(

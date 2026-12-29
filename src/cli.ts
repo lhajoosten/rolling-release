@@ -87,7 +87,9 @@ async function inspectSource(input: SourceCommand) {
     if ((await git(root, "rev-parse", "HEAD")).trim() !== source)
       throw new Error("Source main differs from the preview checkout");
     if (self) await requirePublishedSourceBoundary(root, source, refs, remote);
-    const numbers = self ? await selfPullNumbers(root, pulls) : sourcePullNumbers(pulls);
+    const numbers = self
+      ? await selfPullNumbers(root, pulls, (path) => remote.selfLandingEvidence(path))
+      : sourcePullNumbers(pulls);
     if (!self) return planFromSource(root, remote, producer, source, numbers);
     const proposalRef = await selfProposalRef(root, remote, refs, source);
     if (write)

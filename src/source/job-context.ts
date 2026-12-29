@@ -155,6 +155,7 @@ export function verifySourceJobRepository(metadata: unknown, repository = source
 
 export async function requireSourceMainRule(
   job: Pick<ReturnType<typeof requireSourceJob>, "read">,
+  reviewedDraft = false,
 ) {
   const rules = await job.read("/ci/rules");
   if (
@@ -166,11 +167,17 @@ export async function requireSourceMainRule(
           rule.pattern === "main" &&
           rule.requirePull === true &&
           rule.requireUpToDate === true &&
-          rule.requireLinearHistory === true,
+          rule.requireLinearHistory === true &&
+          (!reviewedDraft ||
+            (rule.dismissStaleApprovals === true &&
+              typeof rule.requiredApprovals === "number" &&
+              rule.requiredApprovals > 0)),
       )
   )
     throw new Error(
-      "Source requires native main pull-request protection with up-to-date linear merges",
+      reviewedDraft
+        ? "Stable Source drafts require protected linear main, required approvals and stale-approval dismissal"
+        : "Source requires native main pull-request protection with up-to-date linear merges",
     );
 }
 

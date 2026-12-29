@@ -37,6 +37,7 @@ function context(project, diff = 1) {
     env: { TSS_REPO: "lhajoosten/" + project, TSS_FORGE_URL: "http://runner.invalid/api/v1" },
     event: "push",
     inputs: {},
+    vars: {},
     needs: { publish: { outputs } },
     setOutput(k, v) {
       outputs[k] = v;
@@ -128,6 +129,23 @@ for (const project of ["rolling-release", "lint-gate", "upkeep-bot"]) {
       assert.equal(image.if(failed), false);
     },
   );
+  test(project + " proposes on a protected push and skips the release landing", async () => {
+    const plan = proposal.steps.at(-1).do;
+    const normal = context(project, 0);
+    assert.equal(proposal.if(normal), true);
+    await plan(normal);
+    assert.match(normal.calls.at(-1), self ? /source-propose/ : /DRAFT_EVENT=push.*--draft/);
+    const landed = context(project);
+    await plan(landed);
+    assert.deepEqual(landed.calls, []);
+    const other = { ...normal, ref: "refs/heads/release/next" };
+    await assert.rejects(plan(other));
+    if (!self) {
+      const untrusted = { ...normal, trust: "trusted" };
+      assert.equal(proposal.if(untrusted), false);
+      await assert.rejects(plan(untrusted));
+    }
+  });
   test(project + " imageCheck never publishes or exports an archive", async () => {
     const ctx = { ...context(project), event: "manual", inputs: { imageCheck: head } };
     assert.equal(proposal.if(ctx), false);

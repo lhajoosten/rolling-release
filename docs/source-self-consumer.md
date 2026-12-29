@@ -4,7 +4,7 @@ The repository's workflow at `.source/workflows/rolling-release.ts` plans from n
 
 ## Migrated release boundary
 
-The imported Git tag `v1.2.0` at `1319b2c6e9e7fc74cd2d63184635aef99546ddc7` is the initial stable boundary. Source does not need a corresponding native release record to plan the next version. The local stable refs must match Source. The planner checks every first-parent landing against its native merged PR, including the exact base, Git tree, and second parent for a two-parent merge. Commit subjects supply PR number hints. Set `ROLLING_RELEASE_SOURCE_PULLS` to a comma-separated complete list if a subject omits its PR number.
+The imported Git tag `v1.2.0` at `1319b2c6e9e7fc74cd2d63184635aef99546ddc7` is the initial stable boundary. Source does not need a corresponding native release record to plan the next version. The local stable refs must match Source. The planner checks every first-parent landing against its native merged PR, including the exact base, Git tree, and second parent for a two-parent merge. The default planner finds native merged PRs by their recorded landing IDs, including squash commits with custom subjects. Set `ROLLING_RELEASE_SOURCE_PULLS` only when opting into a complete, explicit PR list for the self-consumer. Both paths verify the full range independently.
 
 The first native release proposal [#254](https://source.tanstack.com/@lhajoosten/rolling-release/pull/254) landed at `a3d5ae058a008a357c2549c99662fccef6bcfebc`. Its original workflow only planned proposals. Use the protected recovery procedure below if that release is still missing.
 
@@ -23,11 +23,17 @@ node src/cli.ts source-preview
 2. If the imported `release/next` ref still exists, confirm its exact SHA before retiring it. The original ref was `6a6c4cc33f6513e1746115b479051af4b5dce4d0`, the `rolling-release-log[bot]` head from [PR #245](https://source.tanstack.com/@lhajoosten/rolling-release/pull/245), with the same tree as the tagged v1.2.0 landing. An occupied ref with different content blocks the writer.
 3. Run **rolling-release** from main if no push has already run it. The writer uses Source's job token and declares permission to push only `release/next` and open PRs. It creates a draft and reuses an exact existing proposal without changing its draft state. Source CI opens the PR. No Source app installation or app secret is needed for this workflow.
 
-## Refresh the same proposal
+## Stable drafts for Lint Gate and Upkeep
 
-When main advances, an outdated proposal stops the job. Run the preview again against the current main. Preserve the open Source CI PR and its draft or ready state. A reviewed refresh commit must use current main as first parent and the previous proposal tip as second parent. Its subject must be the new proposal title. Use the complete generated tree, including the new source and producer in the review record. Update the same PR title and body to the exact generated title and Markdown. Use a normal fast-forward push only.
+The shared protected workflow opens one draft per release cycle. Its title and body explain how to review the current head. The proposed version, changelog, source and producer commits, and reviewed file digests live in the generated Git tree. A normal main push can refresh an unreviewed draft using a fast-forward commit with current main first and the exact previous proposal head second. The writer independently rebuilds the previous proposal before comparing and advancing the ref.
 
-The protected job checks the native PR author, branch, live base and head, and exact text. It compares the entire refreshed tree with its own deterministic result and independently rebuilds the previous proposal from merged Source PRs. It confirms the PR and refs again before returning the existing number. It does not update PR text, create a second draft, or change the publication rule that the landing must have one parent. A maintainer still needs to review and merge the proposal.
+Enable required approvals and stale-approval dismissal on protected main before using the stable draft protocol. Source CI checks the exact head and stops for a ready draft, existing reviews, or a changed ref. Git compares the old head atomically. Source applies its current-head review requirement if a review or ready-for-review action races with the push. Publication independently verifies the approved merged head, its original Git tree and the regenerated release files.
+
+An older versioned proposal can finish under its historical verification rules. A maintainer must finish or explicitly retire it before using stable drafts for the next cycle.
+
+## Refresh the self-consumer proposal
+
+The Rolling Release self-consumer still uses versioned PR titles and exact generated notes. When main advances, a maintainer must refresh that same PR. The verified refresh commit uses current main first and the previous proposal tip second. Push it as a fast-forward and update the existing title and body to the exact new plan. The protected job independently rebuilds both versions and verifies the resulting PR and refs.
 
 ## Separate app pilot
 

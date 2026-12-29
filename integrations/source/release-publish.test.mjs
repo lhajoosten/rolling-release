@@ -1,7 +1,13 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { publishLandedSourcePilot } from "../../src/source/publish.ts";
-import { checkJob, repository } from "./release-draft.mjs";
+import { buildHead, checkJob, repository } from "./release-draft.mjs";
+import { compute } from "./release-preview.mjs";
+import { stableBody, stableDraft, stableTitle } from "./release-envelope.mjs";
 import { checkMerge, reconstruct, releaseState } from "./release-publish.mjs";
 
 const landing = "a".repeat(40);
@@ -30,7 +36,7 @@ const release = {
   files: [],
 };
 
-test("a protected main push can publish but cannot enter the manual proposal job", () => {
+test("publication and planning share the exact protected job context", () => {
   const forge = "http://runner.invalid/api/v1";
   const env = {
     TSS_REPO: repository,
@@ -44,8 +50,7 @@ test("a protected main push can publish but cannot enter the manual proposal job
     DRAFT_REF: "refs/heads/main",
     DRAFT_EVENT: "push",
   };
-  assert.equal(checkJob(env, landing, true), forge + "/repos/" + repository);
-  assert.throws(() => checkJob(env, landing));
+  assert.equal(checkJob(env, landing), forge + "/repos/" + repository);
   for (const edit of [
     { DRAFT_TRUST: "trusted" },
     { DRAFT_EVENT: "pull_request" },
@@ -53,7 +58,7 @@ test("a protected main push can publish but cannot enter the manual proposal job
     { DRAFT_HEAD: pr.headSha },
     { DRAFT_REF: "refs/heads/topic" },
   ]) {
-    assert.throws(() => checkJob({ ...env, ...edit }, landing, true));
+    assert.throws(() => checkJob({ ...env, ...edit }, landing));
   }
 });
 
@@ -120,4 +125,130 @@ test("a repeated publication only reads the exact tag and release", async () => 
   assert.equal((await publish()).reused, false);
   assert.equal((await publish()).reused, true);
   assert.deepEqual(writes, [tag, expected.notes]);
+});
+
+test("stable publication regenerates the tracked record and requires approval on the exact merged head", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "stable-source-landing-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  git("init", "-q");
+  git("config", "user.name", "Fixture");
+  git("config", "user.email", "fixture@example.invalid");
+  git("config", "core.autocrlf", "false");
+  const commit = (title) => {
+    git("add", ".");
+    git("commit", "-qm", title);
+    return git("rev-parse", "HEAD");
+  };
+  const pin = "4".repeat(40);
+  mkdirSync(join(root, ".source", "workflows"), { recursive: true });
+  writeFileSync(
+    join(root, ".source", "workflows", "rolling-release.ts"),
+    "import { rollingRelease } from 'src:lhajoosten/rolling-release@" +
+      pin +
+      "/.source/rolling-release.ts'\n",
+  );
+  writeFileSync(join(root, "package.json"), '{"name":"example","version":"1.2.3"}\n');
+  writeFileSync(join(root, "CHANGELOG.md"), "# Changelog\n\n## v1.2.3\n\nOriginal.\n");
+  const baseline = commit("stable release");
+  git("tag", "v1.2.3");
+  writeFileSync(join(root, "feature"), "feature\n");
+  const base = commit("custom squash without a hint");
+  const feature = {
+    number: 7,
+    title: "feat(core): add feature",
+    body: "",
+    author: "maintainer",
+    mergedBy: "maintainer",
+    mergedAt: 10,
+    base: "main",
+    head: "feature",
+    headRepo: repository,
+    baseSha: baseline,
+    headSha: base,
+    mergeCommitSha: base,
+    state: "merged",
+  };
+  let merged, reviews, releaseHead;
+  const read = (path) => {
+    if (path === "/pulls/7") return feature;
+    if (path === "/pulls/12") return merged;
+    if (path === "/pulls?state=closed") return { items: [merged, feature], next: null };
+    if (path === "/pulls/12/checks") return reviews;
+    assert.equal(path, "/commits/" + releaseHead);
+    return {
+      sha: releaseHead,
+      tree: git("rev-parse", releaseHead + "^{tree}"),
+      parents: git("show", "-s", "--format=%P", releaseHead).split(" "),
+    };
+  };
+  const plan = await compute(root, repository, read, pin, base, [7], true);
+  const makeLanding = async (candidate) => {
+    releaseHead = await buildHead(root, candidate, stableTitle);
+    const landed = git(
+      "commit-tree",
+      releaseHead + "^{tree}",
+      "-p",
+      base,
+      "-m",
+      "reviewed release",
+    );
+    merged = {
+      ...pr,
+      title: stableTitle,
+      body: stableBody,
+      baseSha: base,
+      headSha: releaseHead,
+      mergeCommitSha: landed,
+      mergedAt: 11,
+      mergedBy: "maintainer",
+    };
+    return landed;
+  };
+  const landed = await makeLanding(plan);
+  const rules = {
+    requirePull: true,
+    requireUpToDate: true,
+    requireLinearHistory: true,
+    dismissStaleApprovals: true,
+    requiredApprovals: 1,
+  };
+  const approved = {
+    approvals: 1,
+    stale: 0,
+    changesRequestedBy: [],
+    ownersMissing: [],
+    openThreads: 0,
+  };
+  reviews = { base: "main", headSha: releaseHead, rules, reviews: approved };
+  const replay = (revision = landed) => reconstruct(root, revision, revision, base, read, compute);
+  assert.deepEqual(
+    { ...(await replay()), notes: undefined },
+    {
+      landing: landed,
+      tag: "v1.3.0",
+      proposal: stableDraft,
+      source: base,
+      notes: undefined,
+      number: 12,
+      tree: git("rev-parse", landed + "^{tree}"),
+    },
+  );
+  reviews.reviews = { ...approved, approvals: 0, stale: 1 };
+  await assert.rejects(replay(), /requires approval/);
+  reviews.reviews = approved;
+  reviews.headSha = base;
+  await assert.rejects(replay(), /exact proposal head/);
+  reviews.headSha = releaseHead;
+  merged.baseSha = baseline;
+  await assert.rejects(replay(), /exact reviewed Source release PR/);
+
+  const tampered = { ...plan, files: new Map(plan.files) };
+  const record = ".rolling-release/review.json";
+  const persisted = JSON.parse(plan.files.get(record));
+  tampered.files.set(record, JSON.stringify({ ...persisted, version: "8.0.0" }, null, 2) + "\n");
+  await assert.rejects(replay(await makeLanding(tampered)), /does not reproduce/);
+  delete persisted.proposal;
+  tampered.files.set(record, JSON.stringify(persisted, null, 2) + "\n");
+  await assert.rejects(replay(await makeLanding(tampered)), /migrate explicitly/);
 });

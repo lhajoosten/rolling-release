@@ -21,6 +21,7 @@ import {
   verifySourceTags,
 } from "../src/source/lifecycle.ts";
 import { mergedPull, selfRepository, SourceReader } from "../src/source/remote.ts";
+import { selfPullNumbers } from "../src/source/self-consumer.ts";
 
 void test("Source write commands always stop before GitHub or credential access", async () => {
   for (const command of ["source-propose", "source-promote", "source-publish", "source-retry"])
@@ -152,6 +153,33 @@ void test("Source preview binds a complete linear range and reproduces reviewed 
       author: appAuthor,
     },
     7,
+  );
+  const detail = {
+    ...feature,
+    base: "main",
+    baseSha: baseline,
+    head: pull.headRef,
+    headSha: source,
+    state: "merged",
+    mergeCommitSha: source,
+    mergedAt: 123,
+  };
+  async function discover(other?: object) {
+    return selfPullNumbers(root, "", async (path) => {
+      if (path === "/pulls?state=closed")
+        return { items: [{ number: 8, base: "main", state: "merged" }], next: 8 };
+      if (path === "/pulls/8") return { ...detail, number: 8, mergeCommitSha: baseline, ...other };
+      if (path === "/pulls?state=closed&cursor=8")
+        return { items: [{ number: 7, base: "main", state: "merged" }], next: null };
+      assert.equal(path, "/pulls/7");
+      return detail;
+    });
+  }
+  assert.deepEqual(await discover(), [7]);
+  await assert.rejects(discover({ mergeCommitSha: source }), /Ambiguous Source PR association/u);
+  await assert.rejects(
+    selfPullNumbers(root, "", async () => ({ items: [], next: null })),
+    /Missing Source PR association/u,
   );
   let proposal = feature;
   let release: Awaited<ReturnType<SourceReader["release"]>> = null;
@@ -740,6 +768,13 @@ void test("the native proposal push cannot fast-forward an existing release/next
   await git(bare, "update-ref", proposal, base, head);
   await assert.rejects(pushNewSourceProposal(root, head), /Cannot create the absent Source/u);
   assert.equal((await git(bare, "rev-parse", proposal)).trim(), base);
+  const stale = "f".repeat(40);
+  await assert.rejects(pushNewSourceProposal(root, head, stale), /compare and fast-forward/u);
+  assert.equal((await git(bare, "rev-parse", proposal)).trim(), base);
+  await pushNewSourceProposal(root, head, base);
+  assert.equal((await git(bare, "rev-parse", proposal)).trim(), head);
+  await assert.rejects(pushNewSourceProposal(root, base, head), /compare and fast-forward/u);
+  assert.equal((await git(bare, "rev-parse", proposal)).trim(), head);
 });
 
 void test("native draft confirmation uses the created number even when the filtered list lags", async (t) => {
