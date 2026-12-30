@@ -11,7 +11,8 @@ const checkFooterLength = ({ footer }) => [
 ];
 
 export default {
-  extends: ["./commitlint.base.config.mjs"],
+  // Inherit the scoped-subject policy so range validation matches the commit-msg hook.
+  extends: ["./commitlint.config.mjs"],
   plugins: [
     {
       rules: {
