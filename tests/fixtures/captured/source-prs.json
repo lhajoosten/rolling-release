@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "capturedAt": "2026-12-30T09:45:24Z",
-  "captureMethod": "Read-only TanStack Source REST API via authenticated src CLI and local Git object inspection",
+  "capturedAt": "2026-12-30T12:05:12Z",
+  "captureMethod": "Read-only TanStack Source REST API via authenticated src CLI; original PR head commit and tree evidence captured for squash-landing corroboration",
   "pullRequests": [
     {
       "repository": "lhajoosten/rolling-release",
@@ -301,6 +301,95 @@
       "tree": "e558a989c3eb0bd2d81db6edbb4c9ad55ece6c50",
       "parents": ["15d99295fd3d800f334676698b1ddbe6256a6590"],
       "subject": "chore: pin Rolling Release v1.3.3 (#516)"
+    }
+  ],
+  "headCommitEvidence": [
+    {
+      "repository": "lhajoosten/rolling-release",
+      "commit": "933a5e853c7d08840bff5661008f8fd06ef19cf3",
+      "tree": "9ba5a516af81f8e003bb68de01a0873399ff3508",
+      "parents": [
+        "bcbd3e5b2adaef9d6222e24589aacd0f337c3aca",
+        "ddd6ff0a7c14dae40aa92d5fc8acf57fd36c8811"
+      ],
+      "subject": "Merge branch 'main' into docs/project-banner"
+    },
+    {
+      "repository": "lhajoosten/rolling-release",
+      "commit": "220c8fa56360445d5f0a1b1f70712a5298d058ea",
+      "tree": "fdf82ac9c8f5bd76763093793580b46ce5bc0889",
+      "parents": ["17668115e4d831a40de20823848c5ac39de06f2c"],
+      "subject": "docs: standardize Source repository governance"
+    },
+    {
+      "repository": "lhajoosten/rolling-release",
+      "commit": "1c3355c70920dcc5efd9289b879974f027e46590",
+      "tree": "af44a9c861a747dcb5f2ddd78d46f9ea9cb12e57",
+      "parents": ["9b40c07c2e1a76e66c3166195c7816e815b9ca51"],
+      "subject": "style: distinguish the Source response from a pull row"
+    },
+    {
+      "repository": "lhajoosten/rolling-release",
+      "commit": "9fcc428e3fecc9eac6047db148e226c83e324a98",
+      "tree": "4ce6d82aa6784f0e3a625c9fbf8b9aca8160ea06",
+      "parents": ["a664f1149391897753be0348c90557d62e724fc3"],
+      "subject": "fix: retain the diagnostic for invalid Source merge shapes"
+    },
+    {
+      "repository": "lhajoosten/lint-gate",
+      "commit": "95e5d13994c9ec051083826a5b3c94d0b624b721",
+      "tree": "1798946d2c47c4a488d64800002cb66f160fbfbb",
+      "parents": ["d13555373562bb9f8718069c3e6bc600db6aabda"],
+      "subject": "docs: refresh project banner"
+    },
+    {
+      "repository": "lhajoosten/lint-gate",
+      "commit": "5093402c4768158edeb1fa6f374faf541c848176",
+      "tree": "1246a333a861a6f7ca4e504bf78654aaaa6a319c",
+      "parents": ["1ab6f32f53a4887591ca467e1a7ef60f2d8d1089"],
+      "subject": "docs: standardize Source repository governance"
+    },
+    {
+      "repository": "lhajoosten/lint-gate",
+      "commit": "cca53b2ee9d6c00f213e76fba0165d377bfe4a30",
+      "tree": "c95bfa0271f4e054a9e6f9676bffbebc25ef2a31",
+      "parents": ["0c7d1c9c0b7dcb2adcbd93dd26b7a99c9a4340b1"],
+      "subject": "fix(oxlint): resolve trusted overrides from the disposable job root"
+    },
+    {
+      "repository": "lhajoosten/lint-gate",
+      "commit": "db65fc8789d809eb98f149f041f8231104cf9240",
+      "tree": "7e99bb096d602fdb94de08252504ff8e4029ba7a",
+      "parents": ["4c7c8cda4db31711e0ba2175172876b28f1365fc"],
+      "subject": "chore: pin Rolling Release v1.3.3"
+    },
+    {
+      "repository": "lhajoosten/upkeep-bot",
+      "commit": "580b135218ec3e6de488342477aade920f6a6228",
+      "tree": "d22a149433253a5bdf71ccfa77078388f6e16c8f",
+      "parents": ["5eaa559a92c183413b69efe33e92bfe8fb8b9809"],
+      "subject": "docs: refresh project banner"
+    },
+    {
+      "repository": "lhajoosten/upkeep-bot",
+      "commit": "3646890d6bf22f985ed2259f004bf86f044d592a",
+      "tree": "2d829b799e24f46156ada2012c5d4963de52ec51",
+      "parents": ["3c007ad8e9585236f2e2ee972fa3072a437b2d2a"],
+      "subject": "docs: standardize Source repository governance"
+    },
+    {
+      "repository": "lhajoosten/upkeep-bot",
+      "commit": "11ac99e0d4a8fd8d63977e80a5eb07678f8a5322",
+      "tree": "1d956c47bca7c58871e5763517237efb00825149",
+      "parents": ["1edf15f82308793277edab6055d9ca9c75a69a54"],
+      "subject": "chore: pin Rolling Release v1.3.3"
+    },
+    {
+      "repository": "lhajoosten/product-tree",
+      "commit": "45c02353715b9fbba45da1f6a4bc49bc023cdb90",
+      "tree": "c9068ed9fda3ba68e0ff3e83ec4a8c7a010235cc",
+      "parents": ["860a83467bd2268679ee4a98144a6eba02a6bdd1"],
+      "subject": "chore: refresh checks after stack fixes"
     }
   ]
 }

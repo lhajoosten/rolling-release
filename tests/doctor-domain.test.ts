@@ -34,11 +34,8 @@ import {
   decodeTagRules,
   metadataReport,
 } from "../src/domain/doctor/validation.ts";
-import type {
-  BranchRuleReport,
-  CiIdentityObservation,
-  ProviderMetadataReport,
-} from "../src/domain/doctor/model.ts";
+import type { BranchRuleReport, CiIdentityObservation } from "../src/domain/doctor/model.ts";
+import type { RepositoryMetadata } from "../src/domain/doctor/validation.ts";
 
 const repository = "acme/widget";
 const branchRule: BranchRuleReport = {
@@ -55,12 +52,19 @@ const ciIdentity: CiIdentityObservation = {
   detected: true,
   actor: "release-bot",
   repository,
+  sourceRepository: repository,
+  jobId: "job",
   ref: "refs/heads/main",
+  sourceRef: "refs/heads/main",
+  event: "push",
+  sourceRevision: "a".repeat(40),
+  contextRevision: "a".repeat(40),
   trust: "protected",
+  protectedInvocation: true,
   credentialPresent: true,
 };
 
-const providerMetadata: ProviderMetadataReport = {
+const providerMetadata: RepositoryMetadata = {
   id: "repo",
   owner: "acme",
   name: "widget",
@@ -69,6 +73,7 @@ const providerMetadata: ProviderMetadataReport = {
   defaultBranch: "main",
   archived: false,
   viewerCanAdminister: true,
+  branches: ["main", "release/next"],
 };
 
 void test("Given invalid configuration, When parsed, Then the exact schema boundary fails closed", () => {
@@ -110,16 +115,28 @@ void test("Given stable tags, When classified and sorted, Then only strict v-tag
 void test("Given Source pins and locks, When evaluated, Then references and lock consistency stay exact", () => {
   const commit = "a".repeat(40);
   const references = sourceReferences([
-    { path: "b.ts", content: `src:acme/tool@${commit}/b.ts` },
-    { path: "a.ts", content: `src:acme/tool@${commit}/a.ts` },
+    {
+      path: "b.ts",
+      content: `import { rollingRelease } from 'src:lhajoosten/rolling-release@${commit}/b.ts'\n`,
+    },
+    {
+      path: "a.ts",
+      content: `import { rollingRelease } from 'src:lhajoosten/rolling-release@${commit}/a.ts'\n`,
+    },
   ]);
   assert.deepEqual(uniqueSourceReferences(references), [
-    { repository: "acme/tool", commitSha: commit, workflowPath: "b.ts" },
+    { repository: "lhajoosten/rolling-release", commitSha: commit, workflowPath: "b.ts" },
   ]);
   assert.deepEqual(
     sourceReferences([
-      { path: "a.ts", content: `src:acme/tool@${commit}/first` },
-      { path: "a.ts", content: `src:acme/tool@${commit}/second` },
+      {
+        path: "a.ts",
+        content: `import { rollingRelease } from 'src:lhajoosten/rolling-release@${commit}/first'\n`,
+      },
+      {
+        path: "a.ts",
+        content: `import { rollingRelease } from 'src:lhajoosten/rolling-release@${commit}/second'\n`,
+      },
     ]).map((reference) => reference.workflowPath),
     ["a.ts", "a.ts"],
   );
@@ -138,10 +155,10 @@ void test("Given Source pins and locks, When evaluated, Then references and lock
   assert.equal(selectedPinReport(reference, true, true, false).status, "unreachable");
   assert.equal(selectedPinReport(reference, true, false, true).status, "lock-mismatch");
   assert.equal(selectedPinReport(reference, true, true, true).status, "reachable");
-  assert.equal(consistentSourceLock(null, "acme/tool", commit), false);
-  assert.equal(consistentSourceLock("{", "acme/tool", commit), false);
+  assert.equal(consistentSourceLock(null, "lhajoosten/rolling-release", commit), false);
+  assert.equal(consistentSourceLock("{", "lhajoosten/rolling-release", commit), false);
   const consistentLock = (value: unknown) =>
-    consistentSourceLock(JSON.stringify(value), "acme/tool", commit);
+    consistentSourceLock(JSON.stringify(value), "lhajoosten/rolling-release", commit);
   assert.equal(consistentLock(null), false);
   assert.equal(consistentLock({ version: 2 }), false);
   assert.equal(consistentLock({ version: 1 }), false);
@@ -151,7 +168,7 @@ void test("Given Source pins and locks, When evaluated, Then references and lock
     consistentLock({
       version: 1,
       imports: {
-        [`acme/tool@${commit}`]: {
+        [`lhajoosten/rolling-release@${commit}`]: {
           commit: "b".repeat(40),
           tree: "d".repeat(40),
           hash: "sha256:" + "e".repeat(64),
@@ -164,7 +181,11 @@ void test("Given Source pins and locks, When evaluated, Then references and lock
     consistentLock({
       version: 1,
       imports: {
-        [`acme/tool@${commit}`]: { commit, tree: "short", hash: "sha256:" + "e".repeat(64) },
+        [`lhajoosten/rolling-release@${commit}`]: {
+          commit,
+          tree: "short",
+          hash: "sha256:" + "e".repeat(64),
+        },
       },
     }),
     false,
@@ -173,7 +194,11 @@ void test("Given Source pins and locks, When evaluated, Then references and lock
     consistentLock({
       version: 1,
       imports: {
-        [`acme/tool@${commit}`]: { commit, tree: "d".repeat(64), hash: "sha256:" + "e".repeat(64) },
+        [`lhajoosten/rolling-release@${commit}`]: {
+          commit,
+          tree: "d".repeat(64),
+          hash: "sha256:" + "e".repeat(64),
+        },
       },
     }),
     false,
@@ -182,7 +207,7 @@ void test("Given Source pins and locks, When evaluated, Then references and lock
     consistentLock({
       version: 1,
       imports: {
-        [`acme/tool@${commit}`]: { commit, tree: "d".repeat(40), hash: "md5:abc" },
+        [`lhajoosten/rolling-release@${commit}`]: { commit, tree: "d".repeat(40), hash: "md5:abc" },
       },
     }),
     false,
@@ -191,7 +216,7 @@ void test("Given Source pins and locks, When evaluated, Then references and lock
     consistentLock({
       version: 1,
       imports: {
-        [`acme/tool@${commit}`]: {
+        [`lhajoosten/rolling-release@${commit}`]: {
           commit,
           tree: "d".repeat(40),
           hash: "sha256:" + "e".repeat(64),
@@ -321,16 +346,51 @@ void test("Given provider observations, When evaluated, Then branch, protection,
   );
   assert.deepEqual(evaluateProtection("main", [branchRule], [{ pattern: "v*" }]).blockers, []);
 
-  assert.equal(evaluateWriteScope(null).blocker, "BRANCH_WRITE_SCOPE_MISSING");
+  const writeScopeContext = {
+    repository,
+    actor: "release-bot",
+    branches: ["main", "release/next"],
+  };
   assert.equal(
-    evaluateWriteScope({ ...providerMetadata, viewerCanAdminister: false }).blocker,
+    evaluateWriteScope(null, ciIdentity, writeScopeContext).blocker,
     "BRANCH_WRITE_SCOPE_MISSING",
   );
   assert.equal(
-    evaluateWriteScope({ ...providerMetadata, archived: true }).blocker,
+    evaluateWriteScope(
+      {
+        ...providerMetadata,
+        viewerCanAdminister: false,
+        branches: ["main", "release/next"],
+      },
+      ciIdentity,
+      writeScopeContext,
+    ).blocker,
     "BRANCH_WRITE_SCOPE_MISSING",
   );
-  assert.equal(evaluateWriteScope(providerMetadata).blocker, null);
+  assert.equal(
+    evaluateWriteScope(
+      {
+        ...providerMetadata,
+        archived: true,
+        viewerCanAdminister: true,
+        branches: ["main", "release/next"],
+      },
+      ciIdentity,
+      writeScopeContext,
+    ).blocker,
+    "BRANCH_WRITE_SCOPE_MISSING",
+  );
+  assert.equal(
+    evaluateWriteScope(
+      {
+        ...providerMetadata,
+        branches: ["main", "release/next"],
+      },
+      ciIdentity,
+      writeScopeContext,
+    ).blocker,
+    null,
+  );
 
   assert.equal(
     evaluateCiIdentity({ ...ciIdentity, detected: false }, repository).blocker,
@@ -347,8 +407,15 @@ void test("Given provider observations, When evaluated, Then branch, protection,
   assert.equal(evaluateCiIdentity(ciIdentity, repository).blocker, null);
 
   assert.equal(evaluateManifests([], {}).blocker, "MANIFESTS_MISSING");
-  assert.equal(evaluateManifests(["b", "a", "a"], { node: "web" }).blocker, "MANIFESTS_MISSING");
-  assert.deepEqual(evaluateManifests(["b", "a"], { node: "web" }).manifests.files, ["a", "b"]);
+  assert.equal(
+    evaluateManifests(["b/package.json", "a/package.json", "a/package.json"], { node: "web" })
+      .blocker,
+    "MANIFESTS_MISSING",
+  );
+  assert.deepEqual(
+    evaluateManifests(["b/package.json", "a/package.json"], { node: "web" }).manifests.files,
+    ["a/package.json", "b/package.json"],
+  );
   assert.equal(evaluateManifests(["web/package.json"], { node: "web" }).blocker, null);
   assert.equal(
     evaluateManifests(["backend/api/pyproject.toml", "engine/Cargo.toml"], {

@@ -39,13 +39,15 @@ const branchRule = {
   requireConversationResolution: false,
 };
 const tagRules = [{ pattern: "v*" }];
-const releases = [{ tag: "v1.3.3", targetOid: tagCommit, draft: false, prerelease: false }];
+
 const workflow = {
   path: ".source/workflows/rolling-release.ts",
   content:
     "import { rollingRelease } from 'src:lhajoosten/rolling-release@" +
     pinCommit +
-    "/.source/rolling-release.ts'\nexport default rollingRelease()\n",
+    "/.source/rolling-release.ts'\nexport default rollingRelease({ revision: '" +
+    pinCommit +
+    "' })\n",
 };
 const lock = JSON.stringify({
   version: 1,
@@ -63,8 +65,15 @@ const ciIdentity: CiIdentityProbe = {
   detected: true,
   actor: "lhajoosten",
   repository,
+  sourceRepository: repository,
+  jobId: "fixture-job",
   ref: "refs/heads/main",
+  sourceRef: "refs/heads/main",
+  event: "push",
+  sourceRevision: headCommit,
+  contextRevision: headCommit,
   trust: "protected",
+  protectedInvocation: true,
   credentialPresent: true,
 };
 
@@ -89,7 +98,10 @@ function createPorts() {
   let provider: ProbeResult<unknown> = { ok: true, value: metadata };
   let rules: ProbeResult<unknown> = { ok: true, value: [branchRule] };
   let tags: ProbeResult<unknown> = { ok: true, value: tagRules };
-  let releaseList: ProbeResult<unknown> = { ok: true, value: releases };
+  let releaseList: ProbeResult<unknown> = {
+    ok: true,
+    value: [{ tag: "v1.3.3", targetOid: tagCommit, draft: false, prerelease: false }],
+  };
   let forgeCommit: ProbeResult<"exists" | "missing"> = { ok: true, value: "exists" };
   let ci = ciIdentity;
   let registry: RegistryProbe = {
@@ -129,9 +141,9 @@ function createPorts() {
         calls.push("git.branchCommit");
         return branchCommit;
       },
-      async isAncestor(_rootAncestor: string, descendant: string) {
-        calls.push("git.isAncestor");
-        return ancestors.has(`${_rootAncestor}:${descendant}`);
+      async isAncestor(ancestor: string, descendant: string) {
+        calls.push(`git.isAncestor:${ancestor}:${descendant}`);
+        return ancestors.has(`${ancestor}:${descendant}`);
       },
       async commitExists() {
         calls.push("git.commitExists");
@@ -159,8 +171,8 @@ function createPorts() {
         calls.push("forge.readReleases");
         return releaseList;
       },
-      async commitExists() {
-        calls.push("forge.commitExists");
+      async commitExists(probeRepository: string, sha: string) {
+        calls.push(`forge.commitExists:${probeRepository}:${sha}`);
         return forgeCommit;
       },
     },
@@ -171,8 +183,8 @@ function createPorts() {
       },
     },
     registry: {
-      async probe(publishImage: boolean) {
-        calls.push("registry.probe");
+      async probe(publishImage: boolean, options) {
+        calls.push(`registry.probe:${options?.credentialFree === true}`);
         return publishImage ? registry : { ...registry, enabled: false, status: "disabled" };
       },
     },
@@ -294,15 +306,22 @@ void test("Given a ready consumer, When doctor runs, Then it reports every area 
     branchWriteScope: {
       proposalBranch: "release/next",
       allowed: true,
-      evidence: "provider-metadata",
+      evidence: "protected-ci",
     },
     ciIdentity: {
       kind: "source",
       detected: true,
       actor: "lhajoosten",
       repository,
+      sourceRepository: repository,
+      jobId: "fixture-job",
       ref: "refs/heads/main",
+      sourceRef: "refs/heads/main",
+      event: "push",
+      sourceRevision: headCommit,
+      contextRevision: headCommit,
       trust: "protected",
+      protectedInvocation: true,
       credentialPresent: true,
       verified: true,
     },
@@ -337,8 +356,11 @@ void test("Given a ready consumer, When doctor runs, Then it reports every area 
     blockers: [],
   });
   assert.equal(fixture.calls.includes("git.branchCommit"), true);
-  assert.equal(fixture.calls.includes("forge.commitExists"), true);
-  assert.equal(fixture.calls.includes("registry.probe"), true);
+  assert.equal(
+    fixture.calls.includes(`forge.commitExists:lhajoosten/rolling-release:${pinCommit}`),
+    true,
+  );
+  assert.equal(fixture.calls.includes("registry.probe:true"), true);
 });
 
 void test("Given malformed release configuration, When doctor runs, Then CONFIG_INVALID is reported", async () => {
@@ -459,7 +481,7 @@ void test("Given release branch and protection policy gaps, When doctor runs, Th
         f.setProvider({ ok: true, value: { ...metadata, branches: ["trunk"] } });
         f.setBranchCommit(null);
       },
-      ["BASELINE_UNREACHABLE", "RELEASE_BRANCH_MISSING"],
+      ["BASELINE_UNREACHABLE", "BRANCH_WRITE_SCOPE_MISSING", "RELEASE_BRANCH_MISSING"],
     ],
     ["no main pull rule", (f) => f.setRules({ ok: true, value: [] }), ["MAIN_PROTECTION_MISSING"]],
     [
@@ -494,9 +516,12 @@ void test("Given release branch and protection policy gaps, When doctor runs, Th
       ["TAG_PROTECTION_MISSING"],
     ],
     [
-      "write scope missing",
-      (f) => f.setProvider({ ok: true, value: { ...metadata, viewerCanAdminister: false } }),
-      ["BRANCH_WRITE_SCOPE_MISSING"],
+      "write scope uncorroborated",
+      (f) => {
+        f.setProvider({ ok: true, value: { ...metadata, branches: ["main"] } });
+        f.setCi({ ...ciIdentity, actor: null });
+      },
+      ["BRANCH_WRITE_SCOPE_MISSING", "CI_IDENTITY_UNVERIFIED"],
     ],
   ];
   for (const [label, mutate, expected] of cases) {
@@ -507,36 +532,75 @@ void test("Given release branch and protection policy gaps, When doctor runs, Th
   }
 });
 
-void test("Given CI identity gaps, When doctor runs, Then missing, mismatched and unverified identities are distinct", async () => {
-  const cases: readonly [Partial<CiIdentityProbe>, string][] = [
+void test("Given CI identity gaps, When doctor runs, Then only corroborated protected identities verify", async () => {
+  const cases: readonly [string, Partial<CiIdentityProbe>, string][] = [
     [
+      "local",
       {
         kind: "local",
         detected: false,
         actor: null,
         repository: null,
+        sourceRepository: null,
+        jobId: null,
         ref: null,
+        sourceRef: null,
+        event: null,
+        sourceRevision: null,
+        contextRevision: null,
         trust: "unknown",
+        protectedInvocation: false,
         credentialPresent: false,
       },
       "CI_IDENTITY_MISSING",
     ],
-    [{ repository: "other/widget" }, "CI_IDENTITY_REPOSITORY_MISMATCH"],
-    [{ trust: "trusted" }, "CI_IDENTITY_UNVERIFIED"],
-    [{ ref: "refs/heads/feature" }, "CI_IDENTITY_UNVERIFIED"],
-    [{ credentialPresent: false }, "CI_IDENTITY_UNVERIFIED"],
+    ["repository mismatch", { repository: "other/widget" }, "CI_IDENTITY_REPOSITORY_MISMATCH"],
+    [
+      "source repository mismatch",
+      { sourceRepository: "other/widget" },
+      "CI_IDENTITY_REPOSITORY_MISMATCH",
+    ],
+    ["missing job", { jobId: null }, "CI_IDENTITY_UNVERIFIED"],
+    ["source ref mismatch", { sourceRef: "refs/heads/feature" }, "CI_IDENTITY_UNVERIFIED"],
+    ["untrusted event", { event: "pull_request" }, "CI_IDENTITY_UNVERIFIED"],
+    ["source revision mismatch", { sourceRevision: "d".repeat(40) }, "CI_IDENTITY_UNVERIFIED"],
+    ["context revision mismatch", { contextRevision: "d".repeat(40) }, "CI_IDENTITY_UNVERIFIED"],
+    ["unprotected invocation", { protectedInvocation: false }, "CI_IDENTITY_UNVERIFIED"],
+    ["untrusted context", { trust: "trusted" }, "CI_IDENTITY_UNVERIFIED"],
+    ["checkout ref mismatch", { ref: "refs/heads/feature" }, "CI_IDENTITY_UNVERIFIED"],
+    ["credential missing", { credentialPresent: false }, "CI_IDENTITY_UNVERIFIED"],
   ];
-  for (const [override, expected] of cases) {
+  for (const [label, override, expected] of cases) {
     const fixture = createPorts();
     fixture.setCi({ ...ciIdentity, ...override });
     const report = await runDoctor(fixture.ports);
-    assert.deepEqual(codes(report), [expected]);
+    assert.deepEqual(
+      codes(report).toSorted(),
+      [
+        expected,
+        ...(expected === "CI_IDENTITY_MISSING" ||
+        expected === "CI_IDENTITY_REPOSITORY_MISMATCH" ||
+        (expected === "CI_IDENTITY_UNVERIFIED" &&
+          override.ref !== "refs/heads/feature" &&
+          override.credentialPresent !== false) ||
+        override.jobId === null ||
+        override.sourceRepository === "other/widget"
+          ? ["BRANCH_WRITE_SCOPE_MISSING"]
+          : []),
+      ].toSorted(),
+      label,
+    );
   }
 });
 
-void test("Given pin graph variants, When doctor runs, Then missing, ambiguous, lock and reachability blockers are exact", async () => {
+void test("Given pin graph variants, When doctor runs, Then active imports and provider outcomes are exact", async () => {
   const otherPin = "f".repeat(40);
-  const cases: readonly [string, (fixture: ReturnType<typeof createPorts>) => void, string[]][] = [
+  const cases: readonly [
+    string,
+    (fixture: ReturnType<typeof createPorts>) => void,
+    readonly string[],
+    boolean,
+  ][] = [
     [
       "missing pin",
       (f) => {
@@ -544,8 +608,21 @@ void test("Given pin graph variants, When doctor runs, Then missing, ambiguous, 
         f.setLock(null);
       },
       ["PIN_MISSING"],
+      true,
     ],
-    ["missing lock", (f) => f.setLock(null), ["PIN_LOCK_MISMATCH"]],
+    [
+      "commented pin",
+      (f) =>
+        f.setWorkflows([
+          {
+            path: workflow.path,
+            content: `// import { rollingRelease } from 'src:lhajoosten/rolling-release@${pinCommit}/.source/rolling-release.ts'\n`,
+          },
+        ]),
+      ["PIN_MISSING"],
+      true,
+    ],
+    ["missing lock", (f) => f.setLock(null), ["PIN_LOCK_MISMATCH"], true],
     [
       "mismatched lock commit",
       (f) =>
@@ -562,36 +639,64 @@ void test("Given pin graph variants, When doctor runs, Then missing, ambiguous, 
           }),
         ),
       ["PIN_LOCK_MISMATCH"],
+      true,
     ],
     [
-      "ambiguous workflows",
+      "ambiguous provider imports",
       (f) =>
         f.setWorkflows([
           workflow,
           {
             path: ".source/workflows/other.ts",
-            content: "import { x } from 'src:other/provider@" + otherPin + "/entry.ts'\n",
+            content:
+              "import { x } from 'src:lhajoosten/rolling-release@" + otherPin + "/entry.ts'\n",
           },
         ]),
       ["PIN_AMBIGUOUS"],
+      true,
+    ],
+    [
+      "runtime revision mismatch",
+      (f) =>
+        f.setWorkflows([
+          {
+            path: workflow.path,
+            content:
+              "import { rollingRelease } from 'src:lhajoosten/rolling-release@" +
+              pinCommit +
+              "/.source/rolling-release.ts'\nexport default rollingRelease({ revision: '" +
+              otherPin +
+              "' })\n",
+          },
+        ]),
+      ["PIN_RUNTIME_MISMATCH"],
+      true,
     ],
     [
       "forge says pin missing",
       (f) => f.setForgeCommit({ ok: true, value: "missing" }),
       ["PIN_UNREACHABLE"],
+      false,
+    ],
+    [
+      "forge pin authorization missing",
+      (f) => f.setForgeCommit({ ok: false, reason: "unauthenticated" }),
+      ["PIN_AUTH_MISSING"],
+      false,
     ],
     [
       "forge pin lookup fails",
       (f) => f.setForgeCommit({ ok: false, reason: "unavailable" }),
-      ["PIN_UNREACHABLE"],
+      ["PIN_UNAVAILABLE"],
+      false,
     ],
   ];
-  for (const [label, mutate, expected] of cases) {
+  for (const [label, mutate, expected, reachable] of cases) {
     const fixture = createPorts();
     mutate(fixture);
     const report = await runDoctor(fixture.ports);
     assert.deepEqual(codes(report), expected, label);
-    assert.equal(report.pin.reachable, expected[0] !== "PIN_UNREACHABLE", label);
+    assert.equal(report.pin.reachable, reachable, label);
   }
 });
 
@@ -620,9 +725,17 @@ void test("Given baseline variants, When doctor runs, Then reviewed start SHA an
         `${older}:${headCommit}`,
         `${highest}:${headCommit}`,
         `${prerelease}:${headCommit}`,
+        `${older}:${highest}`,
       ]),
     );
+    fixture.setReleases({ ok: true, value: [] });
     const report = await runDoctor(fixture.ports);
+    assert.equal(fixture.calls.includes(`git.isAncestor:${highest}:${headCommit}`), true);
+    assert.equal(
+      report.baseline.status,
+      "ok",
+      JSON.stringify({ baseline: report.baseline, calls: fixture.calls }),
+    );
     assert.deepEqual(report.baseline, {
       status: "ok",
       kind: "stable-tag",
@@ -643,6 +756,7 @@ void test("Given baseline variants, When doctor runs, Then reviewed start SHA an
     });
     fixture.setConfig(JSON.stringify({ publishImage: false, startSha: headCommit }));
     fixture.setAncestors(new Set([`${headCommit}:${headCommit}`]));
+    fixture.setReleases({ ok: true, value: [] });
     const report = await runDoctor(fixture.ports);
     assert.deepEqual(report.baseline, {
       status: "ok",
@@ -662,6 +776,7 @@ void test("Given baseline variants, When doctor runs, Then reviewed start SHA an
       headSha: headCommit,
       tags: [],
     });
+    fixture.setReleases({ ok: true, value: [] });
     const report = await runDoctor(fixture.ports);
     assert.deepEqual(codes(report), ["BASELINE_MISSING"]);
     assert.equal(report.baseline.status, "missing");
@@ -677,6 +792,7 @@ void test("Given baseline variants, When doctor runs, Then reviewed start SHA an
       tags: [{ name: "v1.0.0", commitSha: unreachable }],
     });
     fixture.setAncestors(new Set());
+    fixture.setReleases({ ok: true, value: [] });
     const report = await runDoctor(fixture.ports);
     assert.deepEqual(codes(report), ["BASELINE_UNREACHABLE"]);
     assert.equal(report.baseline.reachable, false);
@@ -684,8 +800,16 @@ void test("Given baseline variants, When doctor runs, Then reviewed start SHA an
 
   {
     const fixture = createPorts();
+    fixture.setGitSnapshot({
+      ok: true,
+      reason: null,
+      currentBranch: "main",
+      headSha: headCommit,
+      tags: [],
+    });
     fixture.setConfig(JSON.stringify({ publishImage: false, startSha: pinCommit }));
     fixture.setAncestors(new Set());
+    fixture.setReleases({ ok: true, value: [] });
     const report = await runDoctor(fixture.ports);
     assert.deepEqual(codes(report), ["BASELINE_UNREACHABLE"]);
     assert.equal(report.baseline.kind, "start-sha");
@@ -706,9 +830,83 @@ void test("Given baseline variants, When doctor runs, Then reviewed start SHA an
   }
 });
 
+void test("Given contradictory baseline evidence, When doctor runs, Then it fails closed", async () => {
+  const other = "e".repeat(40);
+  const older = "1".repeat(40);
+  const highest = "2".repeat(40);
+
+  {
+    const fixture = createPorts();
+    fixture.setReleases({
+      ok: true,
+      value: [{ tag: "v1.3.3", targetOid: other, draft: false, prerelease: false }],
+    });
+
+    const report = await runDoctor(fixture.ports);
+
+    assert.ok(codes(report).includes("BASELINE_EVIDENCE_CONFLICT"));
+    assert.equal(report.baseline.reference, "v1.3.3");
+  }
+
+  {
+    const fixture = createPorts();
+    fixture.setConfig(JSON.stringify({ publishImage: false, startSha: older }));
+    fixture.setAncestors(new Set([`${tagCommit}:${headCommit}`, `${older}:${headCommit}`]));
+    fixture.setReleases({ ok: true, value: [] });
+
+    const report = await runDoctor(fixture.ports);
+
+    assert.equal(report.baseline.kind, "start-sha");
+    assert.equal(report.baseline.commitSha, older);
+    assert.equal(report.baseline.reachable, true);
+    assert.equal(
+      codes(report).some((code) => code.startsWith("BASELINE_")),
+      false,
+    );
+  }
+
+  {
+    const fixture = createPorts();
+    fixture.setGitSnapshot({
+      ok: true,
+      reason: null,
+      currentBranch: "main",
+      headSha: headCommit,
+      tags: [
+        { name: "v2.0.0", commitSha: older },
+        { name: "v1.0.0", commitSha: highest },
+      ],
+    });
+    fixture.setAncestors(new Set([`${older}:${headCommit}`, `${highest}:${headCommit}`]));
+    fixture.setReleases({ ok: true, value: [] });
+
+    const report = await runDoctor(fixture.ports);
+
+    assert.ok(codes(report).includes("BASELINE_AMBIGUOUS"));
+  }
+
+  {
+    const fixture = createPorts();
+    fixture.setGitSnapshot({
+      ok: true,
+      reason: null,
+      currentBranch: "main",
+      headSha: "d".repeat(64),
+      tags: [{ name: "v1.3.3", commitSha: tagCommit }],
+    });
+    fixture.setConfig(JSON.stringify({ publishImage: false, startSha: "d".repeat(64) }));
+    fixture.setReleases({ ok: true, value: [] });
+
+    const report = await runDoctor(fixture.ports);
+
+    assert.ok(codes(report).includes("BASELINE_OBJECT_FORMAT_MISMATCH"));
+  }
+});
+
 void test("Given manifest, registry and legacy migration gaps, When doctor runs, Then blockers are exact", async () => {
   const cases: readonly [string, (fixture: ReturnType<typeof createPorts>) => void, string[]][] = [
     ["no manifests", (f) => f.setManifests([]), ["MANIFESTS_MISSING"]],
+    ["lockfile without manifest", (f) => f.setManifests(["Cargo.lock"]), ["MANIFESTS_INVALID"]],
     [
       "configured directory without manifest",
       (f) => {
@@ -833,15 +1031,15 @@ void test("Given identical evidence, When doctor is replayed, Then output is byt
   assert.deepEqual(first, second);
   assert.deepEqual([...new Set(fixture.calls)].toSorted(), [
     "ci.readIdentity",
-    "forge.commitExists",
+    `forge.commitExists:lhajoosten/rolling-release:${pinCommit}`,
     "forge.readBranchRules",
     "forge.readReleases",
     "forge.readRepository",
     "forge.readTagRules",
     "git.branchCommit",
-    "git.isAncestor",
+    `git.isAncestor:${tagCommit}:${headCommit}`,
     "git.readSnapshot",
-    "registry.probe",
+    "registry.probe:true",
     "workspace.hasLegacyReview",
     "workspace.listManifests",
     "workspace.readConfig",

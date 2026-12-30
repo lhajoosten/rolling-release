@@ -31,7 +31,7 @@ rewritten; the V2 branch isolates all V2 changes.
 | Formatting         | `pnpm check:format` | **FAIL** — `README.md` table misalignment introduced by `#280`. Repaired on the V2 branch in `4404f64` (never on `main`). At tag `v1.3.3` the same check **passes** (verified in a clean clone at `/tmp/opencode/rr133`).                                 |
 | Lint               | `pnpm check:lint`   | PASS (exit 0)                                                                                                                                                                                                                                             |
 | Types              | `pnpm check:types`  | PASS (exit 0)                                                                                                                                                                                                                                             |
-| Source integration | `pnpm test:source`  | PASS — 39 tests against `lhajoosten/lint-gate` context + 10 tests against `lhajoosten/upkeep-bot` context, 0 failures (read-only live reads via `src`)                                                                                                    |
+| Source integration | `pnpm test:source`  | PASS — 39 tests against `lhajoosten/lint-gate` context + 10 tests against `lhajoosten/upkeep-bot` context, 0 failures (deterministic contract tests against a stub forge; not live reads)                                                                 |
 | Unit/integration   | `pnpm test`         | PASS — 210 tests, 209 pass, 0 fail, 1 skipped. Coverage: 88.53% line / 81.43% branch (all files). The skipped test is `tests/source-oci.integration.test.ts`, gated on `destination`/`authority` registry environment variables that are not set locally. |
 | CLI build          | `pnpm build`        | PASS (exit 0)                                                                                                                                                                                                                                             |
 | Docs build         | `pnpm docs:build`   | PASS (exit 0)                                                                                                                                                                                                                                             |
@@ -45,24 +45,28 @@ the repair lives on the V2 branch as a reviewed commit.
 - lefthook `pre-commit` (format staged files, then full `pnpm check`) and
   `commit-msg` (commitlint) are installed in `.git/hooks` and ran on every V2
   branch commit. No hook was bypassed.
-- Pre-switch policy check: unscoped subject `chore: ...` rejected
-  (`scope-empty`), scoped subject accepted. Post-switch policy check on the
-  V2 branch: unscoped rejected, `type(scope): ...` and `type(scope)!: ...`
-  accepted.
+- Pre-switch policy check: `v1.3.3` set `scope-empty` to `[2, "always"]`, so
+  the unscoped subject `chore: ...` was accepted and the scoped
+  `chore(scope): ...` rejected. Post-switch policy check on the V2 branch:
+  `f59cd45` set `scope-empty` to `[2, "never"]`, so unscoped is rejected and
+  `type(scope): ...` and `type(scope)!: ...` accepted.
 
 ## Live vs mock distinction
 
-- Verified live (read-only): `pnpm test:source` reads the real Lint Gate and
-  Upkeep-bot repositories through the authenticated Source CLI; Git ancestry
-  checks run against this repository's real history.
-- Verified local: all unit/integration tests use temporary Git repositories,
-  controlled GitHub responses and synthetic registry data (per CONTRIBUTING).
+- Verified local (deterministic): `pnpm test:source` runs the V1 Source
+  contract tests (`integrations/source/*.test.mjs`) against a stub forge
+  boundary (`TSS_FORGE_URL=http://runner.invalid/api/v1`). They passed with
+  the Source CLI absent and network access restricted; they are not live reads
+  of the Lint Gate or Upkeep-bot repositories, and their Git ancestry checks
+  run against ephemeral `mkdtemp` fixture repositories rather than this
+  repository's real history. All unit/integration tests likewise use temporary
+  Git repositories, controlled GitHub responses and synthetic registry data
+  (per CONTRIBUTING).
 - Not verified at freeze (explicitly): real GitHub provider flows (no
   credentials exercised locally), hosted SHA-256 repositories, OCI registry
-  publication (env-gated test skipped), and consumer repositories beyond the
-  two read-only `test:source` contexts. Product Tree #497 and imported
-  metadata behavior remain unresolved until evidence is approved (#281 RR-001,
-  #289 RR-037).
+  publication (env-gated test skipped), and the consumer repositories.
+  Product Tree #497 and imported metadata behavior remain unresolved until
+  evidence is approved (#281 RR-001, #289 RR-037).
 
 ## Unmerged local work preserved
 

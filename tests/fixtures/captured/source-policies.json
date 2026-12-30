@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "capturedAt": "2026-12-30T09:45:33Z",
-  "captureMethod": "Read-only TanStack Source REST API via authenticated src CLI",
+  "capturedAt": "2026-12-30T12:05:12Z",
+  "captureMethod": "Read-only TanStack Source REST API via authenticated src CLI; repository metadata completed with live branch lists",
   "repositories": [
     {
       "repository": "lhajoosten/rolling-release",
@@ -13,7 +13,8 @@
         "objectFormat": "sha1",
         "defaultBranch": "main",
         "viewerCanAdminister": true,
-        "archived": false
+        "archived": false,
+        "branches": ["feat/281-v2-m0-baseline-architecture", "main", "v2-migration"]
       },
       "branchRules": [
         {
@@ -49,7 +50,8 @@
         "objectFormat": "sha1",
         "defaultBranch": "main",
         "viewerCanAdminister": true,
-        "archived": false
+        "archived": false,
+        "branches": ["astra/native-qualification", "main"]
       },
       "branchRules": [
         {
@@ -85,7 +87,8 @@
         "objectFormat": "sha1",
         "defaultBranch": "main",
         "viewerCanAdminister": true,
-        "archived": false
+        "archived": false,
+        "branches": ["main", "upkeep/state"]
       },
       "branchRules": [
         {
@@ -121,7 +124,15 @@
         "objectFormat": "sha1",
         "defaultBranch": "main",
         "viewerCanAdminister": true,
-        "archived": false
+        "archived": false,
+        "branches": [
+          "docs/ux-convergence-evidence",
+          "fix/v3-feedback",
+          "main",
+          "refactor/simplify-imports",
+          "release/next",
+          "upkeep/state"
+        ]
       },
       "branchRules": [
         {
@@ -151,7 +162,8 @@
         "objectFormat": "sha1",
         "defaultBranch": "main",
         "viewerCanAdminister": true,
-        "archived": false
+        "archived": false,
+        "branches": ["chore/rolling-release-v1-3-3", "main"]
       },
       "branchRules": [
         {

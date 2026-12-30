@@ -1,128 +1,15 @@
 import assert from "node:assert/strict";
-import { execFile, execFileSync } from "node:child_process";
-import { createServer } from "node:http";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { promisify } from "node:util";
 import { runCli } from "../src/cli/run.ts";
-
-const exec = promisify(execFile);
-const pin = "a".repeat(40);
-const repository = "acme/widget";
-
-async function fixtureRepository() {
-  const root = await mkdtemp(join(tmpdir(), "rolling-release-cli-"));
-  const git = (...args: string[]) =>
-    execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: "pipe" }).trim();
-  git("init", "-b", "main");
-  git("config", "user.name", "Fixture");
-  git("config", "user.email", "fixture@example.invalid");
-  await mkdir(join(root, ".rolling-release"), { recursive: true });
-  await mkdir(join(root, ".source", "workflows"), { recursive: true });
-  await writeFile(join(root, ".rolling-release", "config.json"), '{"publishImage":false}\n');
-  await writeFile(join(root, "package.json"), '{"name":"widget","version":"0.1.0"}\n');
-  await writeFile(
-    join(root, ".source", "workflows", "rolling-release.ts"),
-    `import { rollingRelease } from "src:lhajoosten/rolling-release@${pin}/.source/rolling-release.ts";\nexport default rollingRelease();\n`,
-  );
-  await writeFile(
-    join(root, ".source", "src.lock"),
-    JSON.stringify({
-      version: 1,
-      imports: {
-        [`lhajoosten/rolling-release@${pin}`]: {
-          commit: pin,
-          tree: "d".repeat(40),
-          hash: "sha256:" + "e".repeat(64),
-        },
-      },
-    }),
-  );
-  git("add", ".");
-  git("commit", "-m", "chore(fixture): seed release repository");
-  git("tag", "v0.1.0");
-  return {
-    root,
-    cleanup: async () => {
-      await rm(root, { recursive: true, force: true });
-    },
-    git,
-  };
-}
-
-async function fixtureSourceServer() {
-  const requests: { method: string; url: string; authorization: string | null }[] = [];
-  const metadata = {
-    id: "repo-id",
-    owner: "acme",
-    name: "widget",
-    visibility: "public",
-    objectFormat: "sha1",
-    defaultBranch: "main",
-    archived: false,
-    viewerCanAdminister: true,
-    branches: ["main"],
-  };
-  const branchRules = [
-    {
-      pattern: "main",
-      requirePull: true,
-      requiredChecks: ["hidden:lint-gate/scan"],
-      requireUpToDate: true,
-      skippedCountsAsPassed: false,
-      requiredApprovals: 0,
-      requireCodeOwnerApproval: false,
-      dismissStaleApprovals: true,
-      requireLinearHistory: true,
-      requireConversationResolution: false,
-    },
-  ];
-  const server = createServer((request, response) => {
-    requests.push({
-      method: request.method ?? "",
-      url: request.url ?? "",
-      authorization: request.headers.authorization ?? null,
-    });
-    const send = (value: unknown) => {
-      response.writeHead(200, { "content-type": "application/json" });
-      response.end(JSON.stringify(value));
-      return undefined;
-    };
-    const path = request.url ?? "";
-    if (path === `/api/v1/repos/${repository}`) return send(metadata);
-    if (path === `/api/v1/repos/${repository}/ci/rules`) return send(branchRules);
-    if (path === `/api/v1/repos/${repository}/tag-rules`) return send([{ pattern: "v*" }]);
-    if (path === `/api/v1/repos/${repository}/releases?limit=100`)
-      return send({ releases: [], next: null });
-    if (path === `/api/v1/repos/${repository}/commits/${pin}`) return send({ sha: pin });
-    response.writeHead(404, { "content-type": "application/json" });
-    response.end(JSON.stringify({ error: "not found" }));
-    return undefined;
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  assert.ok(address !== null && typeof address === "object");
-  const baseUrl = `http://127.0.0.1:${address.port}/api/v1/`;
-  return {
-    baseUrl,
-    requests,
-    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
-  };
-}
-
-function sourceEnvironment(baseUrl: string): NodeJS.ProcessEnv {
-  return {
-    TSS_FORGE_URL: baseUrl,
-    TSS_TOKEN: "fixture-token",
-    TSS_REPO: repository,
-    TSS_ACTOR: "lhajoosten",
-    TANSTACK_SOURCE_JOB_ID: "fixture-job",
-    ROLLING_RELEASE_SOURCE_CONTEXT_REF: "refs/heads/main",
-    ROLLING_RELEASE_SOURCE_CONTEXT_TRUST: "protected",
-  };
-}
+import {
+  fixtureRepository,
+  fixtureSourceServer,
+  repository,
+  sourceEnvironment,
+} from "./helpers/cli-fixture.ts";
 
 void test("help and version are available without a repository", async () => {
   const output: string[] = [];
@@ -230,40 +117,28 @@ void test("Given a migration blocker, When doctor runs, Then it exits nonzero wi
   }
 });
 
-void test("Given the packaged entrypoint, When invoked as a subprocess, Then it prints deterministic JSON for the same revision", async () => {
+void test("Given a symlinked configuration, When doctor runs with JSON, Then it returns a structured blocker", async () => {
   const fixture = await fixtureRepository();
   const server = await fixtureSourceServer();
   try {
-    const environment = { ...process.env, ...sourceEnvironment(server.baseUrl) };
-    const args = [
-      "src/cli.ts",
-      "doctor",
-      "--json",
-      "--root",
-      fixture.root,
-      "--repository",
-      repository,
-    ];
-    const first = await exec(process.execPath, args, {
-      cwd: process.cwd(),
-      env: environment,
-      timeout: 30_000,
-    });
-    const second = await exec(process.execPath, args, {
-      cwd: process.cwd(),
-      env: environment,
-      timeout: 30_000,
+    const config = join(fixture.root, ".rolling-release", "config.json");
+    await rm(config);
+    await symlink(join(fixture.root, "package.json"), config);
+    const output: string[] = [];
+    const exitCode = await runCli(["doctor", "--json"], {
+      cwd: fixture.root,
+      env: sourceEnvironment(server.baseUrl),
+      stdout: (text) => output.push(text),
+      stderr: () => {},
     });
 
-    const firstReport = JSON.parse(first.stdout);
-    const secondReport = JSON.parse(second.stdout);
-    assert.match(firstReport.observedAt, /^\d{4}-\d{2}-\d{2}T/u);
-    assert.match(secondReport.observedAt, /^\d{4}-\d{2}-\d{2}T/u);
-    delete firstReport.observedAt;
-    delete secondReport.observedAt;
-    assert.deepEqual(firstReport, secondReport);
-    assert.equal(firstReport.ok, true);
-    assert.equal(first.stderr, "");
+    assert.equal(exitCode, 1);
+    const report = JSON.parse(output.join(""));
+    assert.equal(report.ok, false);
+    assert.deepEqual(
+      report.blockers.map((blocker: { code: string }) => blocker.code),
+      ["WORKSPACE_EVIDENCE_INVALID"],
+    );
   } finally {
     await server.close();
     await fixture.cleanup();

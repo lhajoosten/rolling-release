@@ -56,7 +56,7 @@ void test("Given Source read responses, When the adapter reads, Then GET-only re
   assert.deepEqual(await adapter.readBranchRules(), { ok: true, value: branchRules });
   assert.deepEqual(await adapter.readTagRules(), { ok: true, value: tagRules });
   assert.deepEqual(await adapter.readReleases(), { ok: true, value: releases });
-  assert.deepEqual(await adapter.commitExists(sha), { ok: true, value: "exists" });
+  assert.deepEqual(await adapter.commitExists(repository, sha), { ok: true, value: "exists" });
 
   assert.equal(requests.length, 5);
   assert.ok(requests.every((request) => request.method === "GET"));
@@ -141,14 +141,20 @@ void test("Given commit lookup outcomes, When commitExists runs, Then missing, w
     fetch: async () => response(),
   });
 
-  assert.deepEqual(await adapter.commitExists(sha), { ok: false, reason: "unavailable" });
+  assert.deepEqual(await adapter.commitExists(repository, sha), {
+    ok: false,
+    reason: "unavailable",
+  });
   response = () => json({ error: "Commit not found" }, 404);
-  assert.deepEqual(await adapter.commitExists(sha), { ok: true, value: "missing" });
+  assert.deepEqual(await adapter.commitExists(repository, sha), { ok: true, value: "missing" });
   response = () => json({ error: "denied" }, 403);
-  assert.deepEqual(await adapter.commitExists(sha), { ok: false, reason: "unauthenticated" });
+  assert.deepEqual(await adapter.commitExists(repository, sha), {
+    ok: false,
+    reason: "unauthenticated",
+  });
   response = () => json({ sha });
-  assert.deepEqual(await adapter.commitExists(sha), { ok: true, value: "exists" });
-  assert.deepEqual(await adapter.commitExists("not-a-sha"), {
+  assert.deepEqual(await adapter.commitExists(repository, sha), { ok: true, value: "exists" });
+  assert.deepEqual(await adapter.commitExists(repository, "not-a-sha"), {
     ok: false,
     reason: "unavailable",
   });

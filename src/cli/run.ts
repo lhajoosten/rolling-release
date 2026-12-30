@@ -2,6 +2,7 @@ import { findPackageJSON } from "node:module";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { runDoctor } from "../application/doctor.ts";
+import { makeBlocker } from "../domain/doctor/model.ts";
 import { parseDoctorArguments, safeCliToken } from "./arguments.ts";
 import { configuredRepository, createDoctorPorts } from "./compose.ts";
 import { renderHumanReport } from "./format.ts";
@@ -85,7 +86,24 @@ async function emitDoctorReport(
     return report.ok ? 0 : 1;
   } catch (error) {
     const message = error instanceof Error ? error.message : "unknown error";
-    runtime.stderr(`doctor: ${safeCliToken(message)}\n`);
+    if (json) {
+      const blocker = makeBlocker("WORKSPACE_EVIDENCE_INVALID");
+      runtime.stdout(
+        `${JSON.stringify(
+          {
+            schemaVersion: 1,
+            command: "doctor",
+            mode: "read-only",
+            ok: false,
+            repository,
+            blockers: [blocker],
+          },
+          null,
+          2,
+        )}\n`,
+      );
+    } else runtime.stderr(`doctor: ${safeCliToken(message)}\n`);
+
     return 1;
   }
 }

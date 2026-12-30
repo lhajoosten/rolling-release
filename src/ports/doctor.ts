@@ -61,7 +61,7 @@ export interface ForgePort {
   readBranchRules(): Promise<ProbeResult<unknown>>;
   readTagRules(): Promise<ProbeResult<unknown>>;
   readReleases(): Promise<ProbeResult<unknown>>;
-  commitExists(sha: string): Promise<ProbeResult<"exists" | "missing">>;
+  commitExists(repository: string, sha: string): Promise<ProbeResult<"exists" | "missing">>;
 }
 
 export interface CiPort {
@@ -69,7 +69,10 @@ export interface CiPort {
 }
 
 export interface RegistryPort {
-  probe(publishImage: boolean): Promise<RegistryProbe>;
+  probe(
+    publishImage: boolean,
+    options?: { readonly credentialFree?: boolean },
+  ): Promise<RegistryProbe>;
 }
 
 export interface Clock {

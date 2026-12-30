@@ -160,3 +160,26 @@ void test("Given legacy Source OCI settings, When probing, Then explicit registr
   assert.equal(legacy.status, "ready");
   assert.equal(legacy.repository, "https://legacy.example.test/team/legacy");
 });
+
+void test("Given configured credentials, When probing credential-free, Then no authorization is read and no network is used", async () => {
+  let calls = 0;
+  const port = createRegistryPort({
+    environment: {
+      ROLLING_RELEASE_REGISTRY_REPOSITORY: destination,
+      ROLLING_RELEASE_REGISTRY_AUTHORIZATION: authorization,
+      ROLLING_RELEASE_SOURCE_OCI_AUTHORIZATION: authorization,
+    },
+    fetch: async () => {
+      calls++;
+      return new Response(null, { status: 200 });
+    },
+  });
+
+  assert.deepEqual(await port.probe(true, { credentialFree: true }), {
+    enabled: true,
+    status: "credentials-missing",
+    repository: destination,
+    credentialPresent: false,
+  });
+  assert.equal(calls, 0);
+});

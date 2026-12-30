@@ -11,6 +11,7 @@ import {
   decodeRepositoryMetadata,
   decodeTagRules,
   metadataReport,
+  type ReleaseSummary,
   type RepositoryMetadata,
 } from "../../domain/doctor/validation.ts";
 import type { DoctorPorts, ProbeFailureReason, ProbeResult } from "../../ports/doctor.ts";
@@ -20,6 +21,7 @@ export interface ProviderCollection {
   readonly metadata: RepositoryMetadata | null;
   readonly branchRules: readonly BranchRuleReport[] | null;
   readonly tagRules: readonly TagRuleReport[] | null;
+  readonly releases: readonly ReleaseSummary[];
   readonly blockers: readonly BlockerCode[];
 }
 
@@ -92,9 +94,15 @@ function decodeTagRuleProbe(probe: ProbeResult<unknown>): {
   return { tagRules, blockers: [] };
 }
 
-function releaseBlockers(probe: ProbeResult<unknown>): BlockerCode[] {
-  if (!probe.ok || decodeReleases(probe.value) !== null) return [];
-  return ["PROVIDER_READ_FAILED"];
+function releaseCollection(probe: ProbeResult<unknown>): {
+  readonly releases: readonly ReleaseSummary[];
+  readonly blockers: BlockerCode[];
+} {
+  if (!probe.ok) return { releases: [], blockers: [] };
+  const releases = decodeReleases(probe.value);
+  return releases === null
+    ? { releases: [], blockers: ["PROVIDER_READ_FAILED"] }
+    : { releases, blockers: [] };
 }
 
 function unsupportedCollection(forge: DoctorPorts["forge"]): ProviderCollection {
@@ -108,6 +116,7 @@ function unsupportedCollection(forge: DoctorPorts["forge"]): ProviderCollection 
     metadata: null,
     branchRules: null,
     tagRules: null,
+    releases: [],
     blockers: ["PROVIDER_UNSUPPORTED"],
   };
 }
@@ -125,12 +134,13 @@ export async function collectProvider(ports: DoctorPorts): Promise<ProviderColle
   const metadata = decodeMetadata(repositoryProbe, ports.repository);
   const branchRules = decodeBranchRuleProbe(rulesProbe);
   const tagRules = decodeTagRuleProbe(tagsProbe);
+  const releases = releaseCollection(releasesProbe);
   const blockers = [
     ...probeBlockers([repositoryProbe, rulesProbe, tagsProbe, releasesProbe]),
     ...metadata.blockers,
     ...branchRules.blockers,
     ...tagRules.blockers,
-    ...releaseBlockers(releasesProbe),
+    ...releases.blockers,
   ];
 
   return {
@@ -143,6 +153,7 @@ export async function collectProvider(ports: DoctorPorts): Promise<ProviderColle
     metadata: metadata.metadata,
     branchRules: branchRules.branchRules,
     tagRules: tagRules.tagRules,
+    releases: releases.releases,
     blockers,
   };
 }

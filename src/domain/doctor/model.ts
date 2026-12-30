@@ -5,6 +5,10 @@ export const BLOCKER_DEFINITIONS = {
     area: "config",
     message: "The release configuration is missing required structure or has invalid values.",
   },
+  WORKSPACE_EVIDENCE_INVALID: {
+    area: "workspace",
+    message: "The workspace contains an unsafe or unreadable evidence path.",
+  },
   PROVIDER_UNSUPPORTED: {
     area: "provider",
     message: "The configured provider is not supported by this build.",
@@ -89,6 +93,18 @@ export const BLOCKER_DEFINITIONS = {
     area: "pin",
     message: "The pinned Rolling Release revision is not reachable.",
   },
+  PIN_RUNTIME_MISMATCH: {
+    area: "pin",
+    message: "The workflow runtime revision does not match its active Rolling Release import.",
+  },
+  PIN_AUTH_MISSING: {
+    area: "pin",
+    message: "The provider repository could not be read with the available authorization.",
+  },
+  PIN_UNAVAILABLE: {
+    area: "pin",
+    message: "The provider repository could not be reached to verify the pinned revision.",
+  },
   BASELINE_MISSING: {
     area: "baseline",
     message: "No stable tag or reviewed start commit defines a release baseline.",
@@ -97,6 +113,18 @@ export const BLOCKER_DEFINITIONS = {
     area: "baseline",
     message: "The release baseline is not reachable from the release branch.",
   },
+  BASELINE_AMBIGUOUS: {
+    area: "baseline",
+    message: "The reachable stable tag history is not linear.",
+  },
+  BASELINE_EVIDENCE_CONFLICT: {
+    area: "baseline",
+    message: "Published releases and local stable tags disagree about the release baseline.",
+  },
+  BASELINE_OBJECT_FORMAT_MISMATCH: {
+    area: "baseline",
+    message: "The release baseline mixes incompatible Git object formats.",
+  },
   GIT_UNAVAILABLE: {
     area: "git",
     message: "The local Git checkout could not be inspected.",
@@ -104,6 +132,10 @@ export const BLOCKER_DEFINITIONS = {
   MANIFESTS_MISSING: {
     area: "manifests",
     message: "Required release manifests are missing.",
+  },
+  MANIFESTS_INVALID: {
+    area: "manifests",
+    message: "The workspace does not contain an actual supported release manifest.",
   },
   REGISTRY_UNCONFIGURED: {
     area: "registry",
@@ -124,6 +156,10 @@ export const BLOCKER_DEFINITIONS = {
   REGISTRY_CONFIG_INVALID: {
     area: "registry",
     message: "The registry configuration is invalid.",
+  },
+  REGISTRY_UNVERIFIED: {
+    area: "registry",
+    message: "Registry permission was not verified by the credential-free doctor probe.",
   },
   LEGACY_REVIEW_PRESENT: {
     area: "legacy-review",
@@ -201,7 +237,7 @@ export interface ProtectionReport {
 export interface BranchWriteScopeReport {
   readonly proposalBranch: "release/next";
   readonly allowed: boolean;
-  readonly evidence: "provider-metadata" | "unavailable";
+  readonly evidence: "provider-metadata" | "protected-ci" | "unknown" | "unavailable";
 }
 
 export interface CiIdentityObservation {
@@ -209,8 +245,15 @@ export interface CiIdentityObservation {
   readonly detected: boolean;
   readonly actor: string | null;
   readonly repository: string | null;
+  readonly sourceRepository: string | null;
+  readonly jobId: string | null;
   readonly ref: string | null;
+  readonly sourceRef: string | null;
+  readonly event: string | null;
+  readonly sourceRevision: string | null;
+  readonly contextRevision: string | null;
   readonly trust: "protected" | "trusted" | "unknown";
+  readonly protectedInvocation: boolean;
   readonly credentialPresent: boolean;
 }
 
@@ -218,7 +261,13 @@ export interface CiIdentityReport extends CiIdentityObservation {
   readonly verified: boolean;
 }
 
-export type PinStatus = "reachable" | "lock-mismatch" | "ambiguous" | "missing" | "unreachable";
+export type PinStatus =
+  | "reachable"
+  | "lock-mismatch"
+  | "ambiguous"
+  | "missing"
+  | "unreachable"
+  | "unverified";
 
 export interface PinReport {
   readonly status: PinStatus;
@@ -242,7 +291,7 @@ export interface BaselineReport {
 }
 
 export interface ManifestsReport {
-  readonly status: "ok" | "missing";
+  readonly status: "ok" | "missing" | "invalid";
   readonly files: readonly string[];
   readonly directories: VersionDirectories;
 }
@@ -254,6 +303,7 @@ export type RegistryStatus =
   | "unreachable"
   | "unauthorized"
   | "invalid"
+  | "unverified"
   | "ready";
 
 export interface RegistryProbe {

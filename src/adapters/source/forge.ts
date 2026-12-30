@@ -101,26 +101,39 @@ export function createSourceForgePort(options: SourceForgeOptions): ForgePort {
     return json.ok ? { ok: true, value: json.value } : { ok: false, reason: "unavailable" };
   };
 
-  const repositoryPath = `repos/${options.repository}`;
+  const repositoryPath = (repository: string) => {
+    if (!repositoryPattern.test(repository) || /[\r\n]/u.test(repository))
+      throw new Error("Source repository must be an exact owner/name value.");
+    return `repos/${repository}`;
+  };
 
   return {
     kind: "source",
     supported: true,
-    readRepository: () => read(repositoryPath),
-    readBranchRules: () => read(`${repositoryPath}/ci/rules`),
-    readTagRules: () => read(`${repositoryPath}/tag-rules`),
+    readRepository: () => read(repositoryPath(options.repository)),
+    readBranchRules: () => read(`${repositoryPath(options.repository)}/ci/rules`),
+    readTagRules: () => read(`${repositoryPath(options.repository)}/tag-rules`),
     async readReleases() {
-      const result = await read(`${repositoryPath}/releases?limit=100`);
+      const result = await read(`${repositoryPath(options.repository)}/releases?limit=100`);
       if (!result.ok) return result;
       if (isRecord(result.value) && Array.isArray(result.value.releases))
         return { ok: true, value: result.value.releases };
       return result;
     },
-    async commitExists(sha: string): Promise<ProbeResult<"exists" | "missing">> {
+    async commitExists(
+      repository: string,
+      sha: string,
+    ): Promise<ProbeResult<"exists" | "missing">> {
       if (!isFullGitObjectId(sha)) return { ok: false, reason: "unavailable" };
+      let path: string;
+      try {
+        path = `${repositoryPath(repository)}/commits/${sha}`;
+      } catch {
+        return { ok: false, reason: "unavailable" };
+      }
       let response: Response;
       try {
-        response = await request(`${repositoryPath}/commits/${sha}`);
+        response = await request(path);
       } catch {
         return { ok: false, reason: "unavailable" };
       }

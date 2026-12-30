@@ -96,16 +96,62 @@ export function evaluateProtection(
   return { protection: { branchRule, tagRule }, blockers };
 }
 
-export function evaluateWriteScope(metadata: ProviderMetadataReport | null): {
+export interface WriteScopeMetadata extends ProviderMetadataReport {
+  readonly branches: readonly string[];
+}
+
+export interface WriteScopeCorroboration {
+  readonly repository: string;
+  readonly actor: string | null;
+  readonly branches: readonly string[];
+}
+
+export function evaluateWriteScope(
+  metadata: WriteScopeMetadata | null,
+  ci: CiIdentityObservation,
+  context: WriteScopeCorroboration,
+): {
   branchWriteScope: BranchWriteScopeReport;
   blocker: BlockerCode | null;
 } {
-  const allowed = metadata !== null && metadata.viewerCanAdminister && !metadata.archived;
+  const proposalBranch = "release/next";
+
+  const actorMatches =
+    context.actor !== null &&
+    context.actor.length > 0 &&
+    ci.actor !== null &&
+    ci.actor === context.actor;
+
+  const providerCorroborated =
+    metadata !== null &&
+    !metadata.archived &&
+    metadata.viewerCanAdminister &&
+    actorMatches &&
+    context.branches.includes(proposalBranch);
+
+  const ciCorroborated =
+    ci.kind === "source" &&
+    ci.detected &&
+    ci.trust === "protected" &&
+    ci.protectedInvocation &&
+    ci.repository === context.repository &&
+    ci.sourceRepository === context.repository &&
+    actorMatches &&
+    ci.jobId !== null &&
+    ci.jobId.length > 0 &&
+    ci.sourceRef === "refs/heads/main" &&
+    ci.event === "push" &&
+    ci.sourceRevision !== null &&
+    /^[a-f0-9]{40}$/u.test(ci.sourceRevision) &&
+    ci.contextRevision === ci.sourceRevision;
+
+  const allowed = providerCorroborated && ciCorroborated;
+
   return {
     branchWriteScope: {
-      proposalBranch: "release/next",
+      proposalBranch,
       allowed,
-      evidence: metadata === null ? "unavailable" : "provider-metadata",
+      evidence: allowed ? "protected-ci" : metadata === null ? "unavailable" : "unknown",
     },
     blocker: allowed ? null : "BRANCH_WRITE_SCOPE_MISSING",
   };
@@ -121,7 +167,7 @@ export function evaluateCiIdentity(
       blocker: "CI_IDENTITY_MISSING",
     };
   }
-  if (observation.repository !== repository) {
+  if (observation.repository !== repository || observation.sourceRepository !== repository) {
     return {
       ciIdentity: { ...observation, verified: false },
       blocker: "CI_IDENTITY_REPOSITORY_MISMATCH",
@@ -129,11 +175,22 @@ export function evaluateCiIdentity(
   }
   const verified =
     observation.kind === "source" &&
+    observation.detected &&
     observation.actor !== null &&
     observation.actor.length > 0 &&
+    observation.jobId !== null &&
+    observation.jobId.length > 0 &&
+    observation.sourceRepository === repository &&
     observation.ref === "refs/heads/main" &&
+    observation.sourceRef === "refs/heads/main" &&
+    observation.event === "push" &&
+    observation.sourceRevision !== null &&
+    /^[a-f0-9]{40}$/u.test(observation.sourceRevision) &&
+    observation.contextRevision === observation.sourceRevision &&
     observation.trust === "protected" &&
+    observation.protectedInvocation &&
     observation.credentialPresent;
+
   return {
     ciIdentity: { ...observation, verified },
     blocker: verified ? null : "CI_IDENTITY_UNVERIFIED",
@@ -154,15 +211,27 @@ export function evaluateManifests(
 ): ManifestEvaluation {
   const sorted = [...new Set(files)].toSorted();
   const present = new Set(sorted);
-  const missing =
-    sorted.length === 0 || requiredManifests(directories).some((path) => !present.has(path));
+  const required = requiredManifests(directories);
+  const supported = new Set(["package.json", "pyproject.toml", "Cargo.toml"]);
+  if (sorted.length === 0)
+    return {
+      manifests: { status: "missing", files: sorted, directories },
+      blocker: "MANIFESTS_MISSING",
+    };
+  if (!sorted.some((path) => supported.has(path.split("/").at(-1) ?? "")))
+    return {
+      manifests: { status: "invalid", files: sorted, directories },
+      blocker: "MANIFESTS_INVALID",
+    };
+  const missing = required.some((path) => !present.has(path));
+  const manifestsOnly = sorted.every((path) => !supported.has(path.split("/").at(-1) ?? ""));
   return {
     manifests: {
-      status: missing ? "missing" : "ok",
+      status: manifestsOnly ? "invalid" : missing ? "missing" : "ok",
       files: sorted,
       directories,
     },
-    blocker: missing ? "MANIFESTS_MISSING" : null,
+    blocker: manifestsOnly ? "MANIFESTS_INVALID" : missing ? "MANIFESTS_MISSING" : null,
   };
 }
 

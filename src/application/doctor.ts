@@ -1,4 +1,5 @@
 import type { BlockerCode, DoctorBlocker, DoctorReport } from "../domain/doctor/model.ts";
+
 import {
   evaluateCiIdentity,
   evaluateManifests,
@@ -24,18 +25,33 @@ async function collectDoctorObservations(ports: DoctorPorts) {
     provider.branchRules,
     provider.tagRules,
   );
-  const writeScope = evaluateWriteScope(provider.metadata);
+
+  const ciObservation = await ports.ci.readIdentity();
+  const writeScope = evaluateWriteScope(provider.metadata, ciObservation, {
+    repository: ports.repository,
+    actor: ciObservation.actor,
+    branches: provider.metadata?.branches ?? [],
+  });
+
   const evidence = await ports.workspace.readSourceEvidence();
   const pin = await collectPin(ports, evidence, ports.forge.supported);
-  const git = await collectGitBaseline(ports, config.config.startSha, ports.forge.supported);
-  const ci = evaluateCiIdentity(await ports.ci.readIdentity(), ports.repository);
+  const git = await collectGitBaseline(
+    ports,
+    config.config.startSha,
+    ports.forge.supported,
+    provider.metadata?.objectFormat ?? null,
+    provider.releases,
+  );
+
+  const ci = evaluateCiIdentity(ciObservation, ports.repository);
   const manifests = evaluateManifests(
     await ports.workspace.listManifests(),
     config.config.versionDirectories ?? {},
   );
+
   const legacyPresent = await ports.workspace.hasLegacyReview();
   const registry = evaluateRegistry(
-    await ports.registry.probe(config.config.publishImage === true),
+    await ports.registry.probe(config.config.publishImage === true, { credentialFree: true }),
     config.config.publishImage === true,
   );
 
@@ -71,6 +87,7 @@ function doctorBlockers(
     legacyPresent,
     registry,
   } = observations;
+
   return [
     ...config.blockers,
     ...provider.blockers,

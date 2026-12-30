@@ -16,6 +16,8 @@ function statusBlocker(probe: RegistryProbe, publishImage: boolean): BlockerCode
       return "REGISTRY_UNAUTHORIZED";
     case "invalid":
       return "REGISTRY_CONFIG_INVALID";
+    case "unverified":
+      return "REGISTRY_UNVERIFIED";
     default:
       return null;
   }
@@ -25,5 +27,9 @@ export function evaluateRegistry(
   probe: RegistryProbe,
   publishImage: boolean,
 ): { readonly registry: RegistryProbe; readonly blocker: BlockerCode | null } {
-  return { registry: probe, blocker: statusBlocker(probe, publishImage) };
+  const normalized =
+    publishImage && probe.status === "unverified"
+      ? probe
+      : { ...probe, credentialPresent: publishImage ? probe.credentialPresent : false };
+  return { registry: normalized, blocker: statusBlocker(normalized, publishImage) };
 }

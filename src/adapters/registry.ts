@@ -18,10 +18,16 @@ function configuredDestination(environment: NodeJS.ProcessEnv): string | undefin
   return value === undefined || value === "" ? undefined : value;
 }
 
-function configuredAuthorization(environment: NodeJS.ProcessEnv): string | undefined {
+function configuredAuthorization(
+  environment: NodeJS.ProcessEnv,
+  destination: string | undefined,
+): string | undefined {
+  const explicit = environment.ROLLING_RELEASE_REGISTRY_AUTHORIZATION;
+  const legacy = environment.ROLLING_RELEASE_SOURCE_OCI_AUTHORIZATION;
   const value =
-    environment.ROLLING_RELEASE_REGISTRY_AUTHORIZATION ??
-    environment.ROLLING_RELEASE_SOURCE_OCI_AUTHORIZATION;
+    destination === environment.ROLLING_RELEASE_REGISTRY_REPOSITORY && explicit !== undefined
+      ? explicit
+      : legacy;
   if (value === undefined || value === "" || !authorizationPattern.test(value)) return undefined;
   return value;
 }
@@ -51,7 +57,10 @@ export function createRegistryPort(options: RegistryAdapterOptions): RegistryPor
   const timeoutMs = options.timeoutMs ?? 5_000;
 
   return {
-    async probe(publishImage: boolean): Promise<RegistryProbe> {
+    async probe(
+      publishImage: boolean,
+      probeOptions?: { readonly credentialFree?: boolean },
+    ): Promise<RegistryProbe> {
       if (!publishImage)
         return {
           enabled: false,
@@ -60,9 +69,12 @@ export function createRegistryPort(options: RegistryAdapterOptions): RegistryPor
           credentialPresent: false,
         };
 
-      const authorization = configuredAuthorization(options.environment);
-      const credentialPresent = authorization !== undefined;
       const destination = configuredDestination(options.environment);
+      const authorization =
+        probeOptions?.credentialFree === true
+          ? undefined
+          : configuredAuthorization(options.environment, destination);
+      const credentialPresent = authorization !== undefined;
       if (destination === undefined)
         return { enabled: true, status: "unconfigured", repository: null, credentialPresent };
       const repository = validateDestination(destination);

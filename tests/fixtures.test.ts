@@ -3,6 +3,11 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { parseReleaseConfig } from "../src/domain/config/release-config.ts";
 import { consistentSourceLock } from "../src/domain/doctor/pin.ts";
+import {
+  decodeBranchRules,
+  decodeRepositoryMetadata,
+  decodeTagRules,
+} from "../src/domain/doctor/validation.ts";
 import { isFullGitObjectId } from "../src/domain/git/object-id.ts";
 
 type JsonObject = Record<string, unknown>;
@@ -79,6 +84,9 @@ void test("Given Source PR captures, When inspected, Then required PRs and commi
   const commitEvidence = array(data.localCommitEvidence, "localCommitEvidence").map((value) =>
     record(value, "commit evidence"),
   );
+  const headEvidence = array(data.headCommitEvidence, "headCommitEvidence").map((value) =>
+    record(value, "head commit evidence"),
+  );
   const expected = [
     ["lhajoosten/rolling-release", 275, "docs: refresh project banner"],
     [
@@ -105,7 +113,7 @@ void test("Given Source PR captures, When inspected, Then required PRs and commi
     ["lhajoosten/upkeep-bot", 300, "chore: pin Rolling Release v1.3.3"],
     ["lhajoosten/product-tree", 497, "feat(products): add opt-in GitHub consent transport"],
   ] as const;
-  const localCommits = new Set<string>();
+  const localCommits = new Map<string, JsonObject>();
   for (const commit of commitEvidence) {
     const repository = string(commit.repository, "commit repository");
     const sha = string(commit.commit, "commit sha");
@@ -115,7 +123,19 @@ void test("Given Source PR captures, When inspected, Then required PRs and commi
     for (const parent of array(commit.parents, "parents"))
       assert.ok(fullSha(parent), `${repository} parent is a full object ID`);
     assert.ok(string(commit.subject, "subject").length > 0);
-    localCommits.add(`${repository}@${sha}`);
+    localCommits.set(`${repository}@${sha}`, commit);
+  }
+  const headCommits = new Map<string, JsonObject>();
+  for (const commit of headEvidence) {
+    const repository = string(commit.repository, "head commit repository");
+    const sha = string(commit.commit, "head commit sha");
+    assert.ok(fullSha(sha), `${repository} head commit is a full object ID`);
+    assert.ok(fullSha(commit.tree), `${repository} head tree is a full object ID`);
+    assert.ok(array(commit.parents, "head parents").length > 0, `${repository} head has parents`);
+    for (const parent of array(commit.parents, "head parents"))
+      assert.ok(fullSha(parent), `${repository} head parent is a full object ID`);
+    assert.ok(string(commit.subject, "head subject").length > 0);
+    headCommits.set(`${repository}@${sha}`, commit);
   }
   for (const [repository, number, title] of expected) {
     const pull = pulls.find(
@@ -132,9 +152,14 @@ void test("Given Source PR captures, When inspected, Then required PRs and commi
     );
     for (const field of ["baseSha", "headSha", "mergeCommitSha"] as const)
       assert.ok(fullSha(pull[field]), `${repository}#${number} ${field}`);
-    assert.ok(
-      localCommits.has(`${repository}@${String(pull.mergeCommitSha)}`),
-      `${repository}#${number} merge commit evidence`,
+    const landing = localCommits.get(`${repository}@${String(pull.mergeCommitSha)}`);
+    assert.ok(landing, `${repository}#${number} merge commit evidence`);
+    const head = headCommits.get(`${repository}@${String(pull.headSha)}`);
+    assert.ok(head, `${repository}#${number} original head commit evidence`);
+    assert.equal(
+      head.tree,
+      landing.tree,
+      `${repository}#${number} head tree must equal the landing tree`,
     );
   }
   assert.match(
@@ -165,6 +190,17 @@ void test("Given Source policy captures, When inspected, Then protection and rep
     assert.equal(metadata.objectFormat, "sha1", repository);
     assert.equal(boolean(metadata.viewerCanAdminister, `${repository} admin`), true, repository);
     assert.equal(metadata.visibility, expected.get(repository)?.visibility, repository);
+    const decodedMetadata = decodeRepositoryMetadata(metadata);
+    assert.ok(decodedMetadata, `${repository} metadata decodes through the production contract`);
+    assert.equal(
+      decodedMetadata.branches.includes("main"),
+      true,
+      `${repository} recorded branches include the release branch`,
+    );
+    assert.ok(
+      decodeBranchRules(entry.branchRules) !== null,
+      `${repository} branch rules decode through the production contract`,
+    );
     const branchRules = array(entry.branchRules, `${repository} branchRules`).map((value) =>
       record(value, "branch rule"),
     );
@@ -174,6 +210,10 @@ void test("Given Source policy captures, When inspected, Then protection and rep
       assert.equal(boolean(mainRule[field], `${repository} ${field}`), true, repository);
     assert.deepEqual(mainRule.requiredChecks, ["hidden:lint-gate/scan"], repository);
     const tagRules = array(entry.tagRules, `${repository} tagRules`);
+    assert.ok(
+      decodeTagRules(entry.tagRules) !== null,
+      `${repository} tag rules decode through the production contract`,
+    );
     assert.equal(
       tagRules.some((rule) => record(rule, "tag rule").pattern === "v*"),
       expected.get(repository)?.tags,
@@ -187,8 +227,8 @@ void test("Given consumer captures, When inspected, Then pins, manifests and boo
   const consumers = array(data.consumers, "consumers").map((value) => record(value, "consumer"));
   const expected = new Map([
     ["lhajoosten/rolling-release", "v1.3.3"],
-    ["lhajoosten/lint-gate", "v0.10.0"],
-    ["lhajoosten/upkeep-bot", "v0.12.0"],
+    ["lhajoosten/lint-gate", "v0.11.1"],
+    ["lhajoosten/upkeep-bot", "v0.13.1"],
     ["lhajoosten/product-tree", "v0.9.1"],
     ["lhajoosten/observabot", null],
   ]);
