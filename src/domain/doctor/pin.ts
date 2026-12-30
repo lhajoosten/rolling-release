@@ -46,30 +46,39 @@ function record(value: unknown): Record<string, unknown> | null {
   return Object.fromEntries(Object.entries(value));
 }
 
+function parseLock(lock: string | null): Record<string, unknown> | null {
+  if (lock === null) return null;
+  try {
+    return record(JSON.parse(lock));
+  } catch {
+    return null;
+  }
+}
+
+function hasMatchingTree(entry: Record<string, unknown>, commitSha: string): boolean {
+  return (
+    entry.commit === commitSha &&
+    isFullGitObjectId(entry.tree) &&
+    entry.tree.length === commitSha.length
+  );
+}
+
+function hasDigest(entry: Record<string, unknown>): boolean {
+  return typeof entry.hash === "string" && /^sha256:[a-f0-9]{64}$/u.test(entry.hash);
+}
+
 export function consistentSourceLock(
   lock: string | null,
   repository: string,
   commitSha: string,
 ): boolean {
-  if (lock === null) return false;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(lock);
-  } catch {
-    return false;
-  }
-  const data = record(parsed);
+  const data = parseLock(lock);
   if (!data || data.version !== 1) return false;
   const imports = record(data.imports);
   if (!imports) return false;
   const entry = record(imports[`${repository}@${commitSha}`]);
-  if (!entry || entry.commit !== commitSha) return false;
-  return (
-    isFullGitObjectId(entry.tree) &&
-    entry.tree.length === commitSha.length &&
-    typeof entry.hash === "string" &&
-    /^sha256:[a-f0-9]{64}$/u.test(entry.hash)
-  );
+  if (!entry) return false;
+  return hasMatchingTree(entry, commitSha) && hasDigest(entry);
 }
 
 export function missingPinReport(lockPresent: boolean): PinReport {

@@ -27,34 +27,62 @@ function optionValue(
   return { ok: true, value, next: index + 1 };
 }
 
-export function parseDoctorArguments(args: readonly string[]): ParsedDoctorArguments {
-  let json = false;
-  let help = false;
-  let root: string | undefined;
-  let repository: string | undefined;
-  for (let index = 0; index < args.length; index++) {
-    const argument = args[index] ?? "";
-    if (argument === "--help" || argument === "-h") {
-      help = true;
-      continue;
-    }
-    if (argument === "--json") {
-      json = true;
-      continue;
-    }
-    if (argument === "--root" || argument === "--repository") {
+interface DoctorArgumentState {
+  readonly json: boolean;
+  readonly help: boolean;
+  readonly root: string | undefined;
+  readonly repository: string | undefined;
+}
+
+type AppliedArgument =
+  | { readonly ok: true; readonly state: DoctorArgumentState; readonly next: number }
+  | { readonly ok: false; readonly error: string };
+
+const initialState: DoctorArgumentState = {
+  json: false,
+  help: false,
+  root: undefined,
+  repository: undefined,
+};
+
+function optionError(name: string): string {
+  return name === "--root" ? "--root requires a path" : "--repository requires a repository";
+}
+
+function applyArgument(
+  state: DoctorArgumentState,
+  args: readonly string[],
+  index: number,
+): AppliedArgument {
+  const argument = args[index] ?? "";
+  switch (argument) {
+    case "--help":
+    case "-h":
+      return { ok: true, state: { ...state, help: true }, next: index };
+    case "--json":
+      return { ok: true, state: { ...state, json: true }, next: index };
+    case "--root": {
       const parsed = optionValue(args, index, argument);
-      if (!parsed.ok) {
-        const message =
-          argument === "--root" ? "--root requires a path" : "--repository requires a repository";
-        return { ok: false, error: message };
-      }
-      index = parsed.next;
-      if (argument === "--root") root = parsed.value;
-      else repository = parsed.value;
-      continue;
+      if (!parsed.ok) return { ok: false, error: optionError(argument) };
+      return { ok: true, state: { ...state, root: parsed.value }, next: parsed.next };
     }
-    return { ok: false, error: `Unknown doctor option: ${safeCliToken(argument)}` };
+    case "--repository": {
+      const parsed = optionValue(args, index, argument);
+      if (!parsed.ok) return { ok: false, error: optionError(argument) };
+      return { ok: true, state: { ...state, repository: parsed.value }, next: parsed.next };
+    }
+    default:
+      return { ok: false, error: `Unknown doctor option: ${safeCliToken(argument)}` };
   }
-  return { ok: true, options: { json, help, root, repository } };
+}
+
+export function parseDoctorArguments(args: readonly string[]): ParsedDoctorArguments {
+  let state = initialState;
+  for (let index = 0; index < args.length; index++) {
+    const applied = applyArgument(state, args, index);
+    if (!applied.ok) return { ok: false, error: applied.error };
+    state = applied.state;
+    index = applied.next;
+  }
+  return { ok: true, options: state };
 }

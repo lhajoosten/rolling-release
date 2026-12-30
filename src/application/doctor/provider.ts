@@ -53,22 +53,68 @@ function repositoryBlockers(
   return blockers;
 }
 
+function probeBlockers(probes: readonly ProbeResult<unknown>[]): BlockerCode[] {
+  const blockers: BlockerCode[] = [];
+  for (const probe of probes) {
+    const blocker = failureBlocker(probe);
+    if (blocker !== null) blockers.push(blocker);
+  }
+  return blockers;
+}
+
+function decodeMetadata(
+  probe: ProbeResult<unknown>,
+  repository: string,
+): { readonly metadata: RepositoryMetadata | null; readonly blockers: BlockerCode[] } {
+  if (!probe.ok) return { metadata: null, blockers: [] };
+  const metadata = decodeRepositoryMetadata(probe.value);
+  if (metadata === null) return { metadata: null, blockers: ["PROVIDER_READ_FAILED"] };
+  return { metadata, blockers: repositoryBlockers(metadata, repository) };
+}
+
+function decodeBranchRuleProbe(probe: ProbeResult<unknown>): {
+  readonly branchRules: readonly BranchRuleReport[] | null;
+  readonly blockers: BlockerCode[];
+} {
+  if (!probe.ok) return { branchRules: null, blockers: [] };
+  const branchRules = decodeBranchRules(probe.value);
+  if (branchRules === null) return { branchRules: null, blockers: ["PROVIDER_READ_FAILED"] };
+  return { branchRules, blockers: [] };
+}
+
+function decodeTagRuleProbe(probe: ProbeResult<unknown>): {
+  readonly tagRules: readonly TagRuleReport[] | null;
+  readonly blockers: BlockerCode[];
+} {
+  if (!probe.ok) return { tagRules: null, blockers: [] };
+  const tagRules = decodeTagRules(probe.value);
+  if (tagRules === null) return { tagRules: null, blockers: ["PROVIDER_READ_FAILED"] };
+  return { tagRules, blockers: [] };
+}
+
+function releaseBlockers(probe: ProbeResult<unknown>): BlockerCode[] {
+  if (!probe.ok || decodeReleases(probe.value) !== null) return [];
+  return ["PROVIDER_READ_FAILED"];
+}
+
+function unsupportedCollection(forge: DoctorPorts["forge"]): ProviderCollection {
+  return {
+    provider: {
+      kind: forge.kind,
+      status: "blocked",
+      capabilities: capabilities(false),
+      metadata: null,
+    },
+    metadata: null,
+    branchRules: null,
+    tagRules: null,
+    blockers: ["PROVIDER_UNSUPPORTED"],
+  };
+}
+
 export async function collectProvider(ports: DoctorPorts): Promise<ProviderCollection> {
   const forge = ports.forge;
-  if (!forge.supported) {
-    return {
-      provider: {
-        kind: forge.kind,
-        status: "blocked",
-        capabilities: capabilities(false),
-        metadata: null,
-      },
-      metadata: null,
-      branchRules: null,
-      tagRules: null,
-      blockers: ["PROVIDER_UNSUPPORTED"],
-    };
-  }
+  if (!forge.supported) return unsupportedCollection(forge);
 
   const [repositoryProbe, rulesProbe, tagsProbe, releasesProbe] = await Promise.all([
     forge.readRepository(),
@@ -76,35 +122,27 @@ export async function collectProvider(ports: DoctorPorts): Promise<ProviderColle
     forge.readTagRules(),
     forge.readReleases(),
   ]);
-  const blockers: BlockerCode[] = [];
-  for (const probe of [repositoryProbe, rulesProbe, tagsProbe, releasesProbe]) {
-    const blocker = failureBlocker(probe);
-    if (blocker !== null) blockers.push(blocker);
-  }
-
-  const metadata = repositoryProbe.ok ? decodeRepositoryMetadata(repositoryProbe.value) : null;
-  if (repositoryProbe.ok && metadata === null) blockers.push("PROVIDER_READ_FAILED");
-  blockers.push(...repositoryBlockers(metadata, ports.repository));
-
-  const branchRules = rulesProbe.ok ? decodeBranchRules(rulesProbe.value) : null;
-  if (rulesProbe.ok && branchRules === null) blockers.push("PROVIDER_READ_FAILED");
-
-  const tagRules = tagsProbe.ok ? decodeTagRules(tagsProbe.value) : null;
-  if (tagsProbe.ok && tagRules === null) blockers.push("PROVIDER_READ_FAILED");
-
-  if (releasesProbe.ok && decodeReleases(releasesProbe.value) === null)
-    blockers.push("PROVIDER_READ_FAILED");
+  const metadata = decodeMetadata(repositoryProbe, ports.repository);
+  const branchRules = decodeBranchRuleProbe(rulesProbe);
+  const tagRules = decodeTagRuleProbe(tagsProbe);
+  const blockers = [
+    ...probeBlockers([repositoryProbe, rulesProbe, tagsProbe, releasesProbe]),
+    ...metadata.blockers,
+    ...branchRules.blockers,
+    ...tagRules.blockers,
+    ...releaseBlockers(releasesProbe),
+  ];
 
   return {
     provider: {
       kind: forge.kind,
       status: blockers.length === 0 ? "ok" : "blocked",
       capabilities: capabilities(true),
-      metadata: metadata === null ? null : metadataReport(metadata),
+      metadata: metadata.metadata === null ? null : metadataReport(metadata.metadata),
     },
-    metadata,
-    branchRules,
-    tagRules,
+    metadata: metadata.metadata,
+    branchRules: branchRules.branchRules,
+    tagRules: tagRules.tagRules,
     blockers,
   };
 }

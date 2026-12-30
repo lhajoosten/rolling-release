@@ -26,6 +26,14 @@ function configuredAuthorization(environment: NodeJS.ProcessEnv): string | undef
   return value;
 }
 
+function allowedRegistryProtocol(url: URL): boolean {
+  return url.protocol === "https:" || (url.protocol === "http:" && loopbackHosts.has(url.hostname));
+}
+
+function unsafeRegistryEndpoint(url: URL): boolean {
+  return Boolean(url.username || url.password || url.search || url.hash);
+}
+
 function validateDestination(value: string): string | null {
   let url: URL;
   try {
@@ -33,15 +41,8 @@ function validateDestination(value: string): string | null {
   } catch {
     return null;
   }
-  if (
-    (url.protocol !== "https:" && !(url.protocol === "http:" && loopbackHosts.has(url.hostname))) ||
-    url.username ||
-    url.password ||
-    url.search ||
-    url.hash ||
-    !destinationPattern.test(url.pathname)
-  )
-    return null;
+  if (!allowedRegistryProtocol(url) || unsafeRegistryEndpoint(url)) return null;
+  if (!destinationPattern.test(url.pathname)) return null;
   return url.href === value ? value : null;
 }
 

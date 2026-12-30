@@ -72,6 +72,24 @@ function validRepository(repository: string): boolean {
   return repositoryPattern.test(repository) && !/[\r\n]/u.test(repository);
 }
 
+async function emitDoctorReport(
+  root: string,
+  repository: string,
+  environment: NodeJS.ProcessEnv,
+  json: boolean,
+  runtime: CliRuntime,
+): Promise<number> {
+  try {
+    const report = await runDoctor(createDoctorPorts(root, repository, environment));
+    runtime.stdout(json ? `${JSON.stringify(report, null, 2)}\n` : renderHumanReport(report));
+    return report.ok ? 0 : 1;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "unknown error";
+    runtime.stderr(`doctor: ${safeCliToken(message)}\n`);
+    return 1;
+  }
+}
+
 async function runDoctorCommand(args: readonly string[], runtime: CliRuntime): Promise<number> {
   const parsed = parseDoctorArguments(args);
   if (!parsed.ok) {
@@ -93,17 +111,7 @@ async function runDoctorCommand(args: readonly string[], runtime: CliRuntime): P
     runtime.stderr("Repository must be an exact owner/name value.\n");
     return 1;
   }
-  try {
-    const report = await runDoctor(createDoctorPorts(root, repository, environment));
-    runtime.stdout(
-      parsed.options.json ? `${JSON.stringify(report, null, 2)}\n` : renderHumanReport(report),
-    );
-    return report.ok ? 0 : 1;
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "unknown error";
-    runtime.stderr(`doctor: ${safeCliToken(message)}\n`);
-    return 1;
-  }
+  return emitDoctorReport(root, repository, environment, parsed.options.json, runtime);
 }
 
 export async function runCli(args: readonly string[], runtime: CliRuntime): Promise<number> {

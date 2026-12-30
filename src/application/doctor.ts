@@ -14,7 +14,7 @@ import { collectPin } from "./doctor/pin.ts";
 import { collectProvider } from "./doctor/provider.ts";
 import { evaluateRegistry } from "./doctor/registry.ts";
 
-export async function runDoctor(ports: DoctorPorts): Promise<DoctorReport> {
+async function collectDoctorObservations(ports: DoctorPorts) {
   const observedAt = ports.clock.now().toISOString();
   const config = await collectConfig(ports.workspace);
   const provider = await collectProvider(ports);
@@ -39,7 +39,39 @@ export async function runDoctor(ports: DoctorPorts): Promise<DoctorReport> {
     config.config.publishImage === true,
   );
 
-  const codes: readonly (BlockerCode | null)[] = [
+  return {
+    observedAt,
+    config,
+    provider,
+    releaseBranch,
+    protection,
+    writeScope,
+    pin,
+    git,
+    ci,
+    manifests,
+    legacyPresent,
+    registry,
+  };
+}
+
+function doctorBlockers(
+  observations: Awaited<ReturnType<typeof collectDoctorObservations>>,
+): readonly (BlockerCode | null)[] {
+  const {
+    config,
+    provider,
+    releaseBranch,
+    protection,
+    writeScope,
+    pin,
+    git,
+    ci,
+    manifests,
+    legacyPresent,
+    registry,
+  } = observations;
+  return [
     ...config.blockers,
     ...provider.blockers,
     ...releaseBranch.blockers,
@@ -52,7 +84,25 @@ export async function runDoctor(ports: DoctorPorts): Promise<DoctorReport> {
     legacyPresent ? "LEGACY_REVIEW_PRESENT" : null,
     registry.blocker,
   ];
-  const blockers: DoctorBlocker[] = blockersFor(codes);
+}
+
+export async function runDoctor(ports: DoctorPorts): Promise<DoctorReport> {
+  const observations = await collectDoctorObservations(ports);
+  const blockers: DoctorBlocker[] = blockersFor(doctorBlockers(observations));
+  const {
+    observedAt,
+    provider,
+    releaseBranch,
+    protection,
+    writeScope,
+    pin,
+    git,
+    ci,
+    manifests,
+    legacyPresent,
+    registry,
+  } = observations;
+
   return {
     schemaVersion: 1,
     command: "doctor",

@@ -14,17 +14,23 @@ export interface SourceForgeOptions {
   readonly pause?: (milliseconds: number) => Promise<unknown>;
 }
 
+function allowedProtocol(url: URL): boolean {
+  return url.protocol === "https:" || (url.protocol === "http:" && loopbackHosts.has(url.hostname));
+}
+
+function safeApiEndpoint(url: URL): boolean {
+  return (
+    !url.username &&
+    !url.password &&
+    !url.search &&
+    !url.hash &&
+    (url.pathname === "/api/v1" || url.pathname === "/api/v1/")
+  );
+}
+
 function normalizeBaseUrl(value: string): string {
   const url = URL.parse(value);
-  if (
-    !url ||
-    (url.protocol !== "https:" && !(url.protocol === "http:" && loopbackHosts.has(url.hostname))) ||
-    url.username ||
-    url.password ||
-    url.search ||
-    url.hash ||
-    (url.pathname !== "/api/v1" && url.pathname !== "/api/v1/")
-  )
+  if (!url || !allowedProtocol(url) || !safeApiEndpoint(url))
     throw new Error(
       "Source base URL must be an HTTPS /api/v1 endpoint (loopback HTTP is allowed for local fixtures).",
     );
@@ -33,6 +39,26 @@ function normalizeBaseUrl(value: string): string {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+async function cancelBody(response: Response): Promise<void> {
+  await response.body?.cancel();
+}
+
+async function cancelUnauthorized(response: Response): Promise<boolean> {
+  if (response.status !== 401 && response.status !== 403) return false;
+  await cancelBody(response);
+  return true;
+}
+
+type JsonRead = { readonly ok: true; readonly value: unknown } | { readonly ok: false };
+
+async function readJson(response: Response): Promise<JsonRead> {
+  try {
+    return { ok: true, value: await response.json() };
+  } catch {
+    return { ok: false };
+  }
 }
 
 export function createSourceForgePort(options: SourceForgeOptions): ForgePort {
@@ -66,19 +92,13 @@ export function createSourceForgePort(options: SourceForgeOptions): ForgePort {
     } catch {
       return { ok: false, reason: "unavailable" };
     }
-    if (response.status === 401 || response.status === 403) {
-      await response.body?.cancel();
-      return { ok: false, reason: "unauthenticated" };
-    }
+    if (await cancelUnauthorized(response)) return { ok: false, reason: "unauthenticated" };
     if (!response.ok) {
-      await response.body?.cancel();
+      await cancelBody(response);
       return { ok: false, reason: "unavailable" };
     }
-    try {
-      return { ok: true, value: await response.json() };
-    } catch {
-      return { ok: false, reason: "unavailable" };
-    }
+    const json = await readJson(response);
+    return json.ok ? { ok: true, value: json.value } : { ok: false, reason: "unavailable" };
   };
 
   const repositoryPath = `repos/${options.repository}`;
@@ -104,24 +124,18 @@ export function createSourceForgePort(options: SourceForgeOptions): ForgePort {
       } catch {
         return { ok: false, reason: "unavailable" };
       }
-      if (response.status === 401 || response.status === 403) {
-        await response.body?.cancel();
-        return { ok: false, reason: "unauthenticated" };
-      }
+      if (await cancelUnauthorized(response)) return { ok: false, reason: "unauthenticated" };
       if (response.status === 404) {
-        await response.body?.cancel();
+        await cancelBody(response);
         return { ok: true, value: "missing" };
       }
       if (!response.ok) {
-        await response.body?.cancel();
+        await cancelBody(response);
         return { ok: false, reason: "unavailable" };
       }
-      try {
-        const value: unknown = await response.json();
-        if (isRecord(value) && value.sha === sha) return { ok: true, value: "exists" };
-      } catch {
-        // Malformed responses are reported as unavailable below.
-      }
+      const json = await readJson(response);
+      if (json.ok && isRecord(json.value) && json.value.sha === sha)
+        return { ok: true, value: "exists" };
       return { ok: false, reason: "unavailable" };
     },
   };

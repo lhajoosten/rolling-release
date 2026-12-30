@@ -1,3 +1,4 @@
+import type { Dirent, Stats } from "node:fs";
 import { lstat, readdir, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { SourceEvidence, SourceWorkflowEvidence, WorkspacePort } from "../ports/doctor.ts";
@@ -46,20 +47,27 @@ async function statOptional(path: string) {
   }
 }
 
+function unsafeSegment(segment: string): boolean {
+  return !segment || segment === "." || segment === ".." || /[\\/]/u.test(segment);
+}
+
+function hasExpectedKind(info: Stats, index: number, total: number): boolean {
+  if (index < total - 1) return info.isDirectory();
+  return info.isFile();
+}
+
 async function readWorkspaceFile(
   root: string,
   segments: readonly string[],
 ): Promise<string | null> {
   let current = resolve(root);
   for (const [index, segment] of segments.entries()) {
-    if (!segment || segment === "." || segment === ".." || /[\\/]/u.test(segment))
-      throw new Error("Unsafe workspace path");
+    if (unsafeSegment(segment)) throw new Error("Unsafe workspace path");
     current = join(current, segment);
     const info = await statOptional(current);
     if (info === null) return null;
     if (info.isSymbolicLink()) throw new Error(`Unsafe workspace symlink: ${segments.join("/")}`);
-    if (index < segments.length - 1 && !info.isDirectory()) return null;
-    if (index === segments.length - 1 && !info.isFile()) return null;
+    if (!hasExpectedKind(info, index, segments.length)) return null;
   }
   return readFile(current, "utf8");
 }
@@ -87,24 +95,28 @@ async function workflowEvidence(root: string): Promise<SourceWorkflowEvidence[]>
   return workflows;
 }
 
+async function optionalEntries(directory: string): Promise<Dirent[] | null> {
+  try {
+    return await readdir(directory, { withFileTypes: true });
+  } catch (error) {
+    if (missing(error)) return null;
+    throw error;
+  }
+}
+
 async function collectManifests(
   directory: string,
   prefix: string,
   manifests: string[],
 ): Promise<void> {
-  let entries;
-  try {
-    entries = await readdir(directory, { withFileTypes: true });
-  } catch (error) {
-    if (missing(error)) return;
-    throw error;
-  }
+  const entries = await optionalEntries(directory);
+  if (entries === null) return;
   for (const entry of entries.toSorted((left, right) => (left.name < right.name ? -1 : 1))) {
     if (entry.isSymbolicLink()) continue;
     const relative = prefix + entry.name;
     if (entry.isDirectory()) {
-      if (ignoredDirectories.has(entry.name)) continue;
-      await collectManifests(join(directory, entry.name), relative + "/", manifests);
+      if (!ignoredDirectories.has(entry.name))
+        await collectManifests(join(directory, entry.name), relative + "/", manifests);
       continue;
     }
     if (entry.isFile() && manifestNames.has(entry.name)) manifests.push(relative);
