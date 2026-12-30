@@ -52,5 +52,7 @@ export interface ReleasePlanPorts {
   readonly repository: string;
   readonly provider: ReleasePlanProvider;
   readonly git: ReleasePlanGitPort;
+  /** Identifies live collection at the caller boundary; both modes share range filtering. */
+  readonly liveEvidence?: boolean;
   readEvidence(): Promise<unknown>;
 }

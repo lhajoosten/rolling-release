@@ -2,7 +2,7 @@
 
 Rolling Release is a deterministic, PR-based release tool. Its V2 work begins from the frozen, published V1.3.3 behavior and rebuilds the release lifecycle as a strict TypeScript modular monolith.
 
-> **V2 M1 status:** this branch provides the V1.3.3 evidence baseline, strict domain/application/ports/adapters/CLI boundaries, a read-only `doctor` command and a read-only deterministic `plan` command. Proposal writes, tagging and publication are later milestones and are not available from this branch.
+> **V2 M3 status:** this branch provides the V1.3.3 evidence baseline, strict domain/application/ports/adapters/CLI boundaries, a read-only `doctor` command and a read-only deterministic `plan` command with captured or live Source evidence. Proposal writes, tagging and publication remain later milestones and are not available from this branch.
 
 ![Rolling Release prepares a release PR with a changelog and tags the merged commit.](docs/assets/rolling-release-header.webp)
 
@@ -20,11 +20,12 @@ M1 exposes two read-only commands:
 node src/cli.ts doctor --repository lhajoosten/rolling-release
 node src/cli.ts doctor --repository lhajoosten/rolling-release --json
 node src/cli.ts plan --repository lhajoosten/rolling-release --evidence ./plan-evidence.json --json
+node src/cli.ts plan --repository lhajoosten/rolling-release --live --json
 ```
 
 `doctor` reports provider capabilities, `main` and `v*` policy, proposal-branch write scope, CI identity, source-pin reachability, release baseline, manifests, registry readiness and legacy review state. It exits `0` when the report is ready and `1` when it is blocked. It never writes to Git, the forge or a registry, and it never prints credential values.
 
-`plan` computes a deterministic release plan from an exact local Git history and a captured typed evidence file. It exits `0` for planned, pending and no-release results and `1` for blocked results. It never writes to Git, the forge or a registry. See [the M1 release-plan contract](docs/v2/m1-release-plan.md) for the evidence schema and operational limits.
+`plan` computes a deterministic release plan from an exact local Git history and either a captured typed evidence file or a bounded live Source read (`--live`). It exits `0` for planned, pending and no-release results and `1` for blocked results. It never writes to Git, the forge or a registry. See [the release-plan contract](docs/v2/m1-release-plan.md) for the evidence schema and operational limits.
 
 Repository resolution is explicit-first:
 
@@ -33,7 +34,7 @@ Repository resolution is explicit-first:
 3. `TSS_REPO`
 4. `ROLLING_RELEASE_SOURCE_REPOSITORY`
 
-The Source adapter is read-only. It uses `TSS_TOKEN` only when present and accepts an alternate API root through `TSS_FORGE_URL` for controlled testing. Image probing is skipped unless `.rolling-release/config.json` sets `publishImage: true`; configured destinations and authorization then come from `ROLLING_RELEASE_REGISTRY_REPOSITORY` and `ROLLING_RELEASE_REGISTRY_AUTHORIZATION`, with the legacy Source OCI variables as fallbacks.
+The Source adapter is read-only. Doctor uses `TSS_TOKEN` only when present; live planning uses the separate optional `TSS_READ_TOKEN` and never the writer token. Both accept an alternate API root through `TSS_FORGE_URL` for controlled testing. Image probing is skipped unless `.rolling-release/config.json` sets `publishImage: true`; configured destinations and authorization then come from `ROLLING_RELEASE_REGISTRY_REPOSITORY` and `ROLLING_RELEASE_REGISTRY_AUTHORIZATION`, with the legacy Source OCI variables as fallbacks.
 
 ## Preserved deterministic behavior
 

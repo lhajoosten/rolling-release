@@ -71,6 +71,15 @@ export const RELEASE_PLAN_BLOCKER_DEFINITIONS = {
   EVIDENCE_INVALID: {
     message: "The captured release evidence is malformed or incomplete.",
   },
+  FORGE_UNAVAILABLE: {
+    message: "The forge could not complete a bounded read-only collection.",
+  },
+  FORGE_EVIDENCE_INVALID: {
+    message: "The forge returned malformed, truncated, or conflicting evidence.",
+  },
+  FORGE_PAGINATION_INVALID: {
+    message: "The forge returned an invalid or repeated pagination cursor.",
+  },
   CONFIG_INVALID: {
     message: "The reviewed release configuration is invalid.",
   },

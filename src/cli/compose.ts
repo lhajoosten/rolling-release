@@ -1,6 +1,7 @@
 import { parseUniqueJson } from "../domain/config/unique-json.ts";
 import { readFile } from "node:fs/promises";
 
+import { collectReleaseEvidence } from "../application/collect-release-evidence.ts";
 import { createCiPort } from "../adapters/ci.ts";
 import { systemClock } from "../adapters/clock.ts";
 import { createGitPort } from "../adapters/git.ts";
@@ -9,7 +10,7 @@ import { createProposalPort } from "../adapters/proposal.ts";
 import { createRegistryPort } from "../adapters/registry.ts";
 import { createSourceForgePort } from "../adapters/source/forge.ts";
 import { createWorkspacePort } from "../adapters/workspace.ts";
-import type { DoctorPorts } from "../ports/doctor.ts";
+import type { Clock, DoctorPorts } from "../ports/doctor.ts";
 import type { ReleasePlanPorts } from "../ports/release-plan.ts";
 import type { ReleaseProposalPorts } from "../ports/proposal.ts";
 
@@ -60,6 +61,39 @@ export function createPlanPorts(
     provider: "source",
     git: createReleaseGitPort(root),
     readEvidence: async () => parseUniqueJson(await readFile(evidencePath, "utf8")),
+  };
+}
+
+export interface LivePlanCompositionOptions {
+  readonly fetch?: typeof fetch;
+  readonly clock?: Clock;
+}
+
+export function createLivePlanPorts(
+  root: string,
+  repository: string,
+  environment: NodeJS.ProcessEnv,
+  options: LivePlanCompositionOptions = {},
+): ReleasePlanPorts {
+  const git = createReleaseGitPort(root);
+  const forge = createSourceForgePort({
+    repository,
+    token: nonEmpty(environment.TSS_READ_TOKEN),
+    baseUrl: nonEmpty(environment.TSS_FORGE_URL),
+    ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
+  });
+  return {
+    repository,
+    provider: "source",
+    git,
+    liveEvidence: true,
+    readEvidence: () =>
+      collectReleaseEvidence({
+        repository,
+        git,
+        forge,
+        clock: options.clock ?? systemClock,
+      }),
   };
 }
 

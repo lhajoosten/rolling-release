@@ -593,6 +593,75 @@ void test("Given stacked squash landings, When planned, Then each PR keeps its e
   );
 });
 
+void test("[M3 review] Given an explicit stack with a mismatched preceding head, When planned, Then it blocks", async () => {
+  const firstLanding = "1".repeat(64);
+  const firstHead = "2".repeat(64);
+  const secondHead = "3".repeat(64);
+  const result = await planRelease(
+    ports({
+      async readEvidence() {
+        const pull = evidence().pullRequests[0];
+        assert.ok(pull);
+        return {
+          ...evidence(),
+          pullRequests: [
+            {
+              ...pull,
+              number: 41,
+              landingKind: "stacked-squash",
+              head: { ...pull.head, ref: "feature-41", sha: firstHead },
+              landings: [firstLanding],
+              originalCommits: [
+                {
+                  ...pull.originalCommits[0],
+                  sha: firstHead,
+                  subject: "feat: first",
+                  parents: [baseline],
+                },
+              ],
+            },
+            {
+              ...pull,
+              number: 42,
+              landingKind: "stacked-squash",
+              base: { repository, ref: "main", sha: baseline },
+              head: { ...pull.head, ref: "feature-42", sha: secondHead },
+              landings: [source],
+              originalCommits: [
+                {
+                  ...pull.originalCommits[0],
+                  sha: secondHead,
+                  subject: "feat: second",
+                  parents: [baseline],
+                },
+              ],
+            },
+          ],
+        };
+      },
+      git: gitPort({
+        async readFirstParentRange() {
+          return [firstLanding, source];
+        },
+        async readCommitRange(from, to) {
+          if (from === baseline && to === firstHead) return [firstHead];
+          if (from === baseline && to === secondHead) return [secondHead];
+          return [];
+        },
+        async readCommit(sha) {
+          if (sha === firstLanding) return commit(firstLanding, [baseline], "feat: first");
+          if (sha === source) return commit(source, [firstLanding], "feat: second");
+          if (sha === firstHead) return commit(firstHead, [baseline], "feat: first");
+          if (sha === secondHead) return commit(secondHead, [baseline], "feat: second");
+          return null;
+        },
+      }),
+    }),
+  );
+  assert.equal(result.status, "blocked", JSON.stringify(result, null, 2));
+  assert.equal(result.blockers[0]?.code, "ASSOCIATION_CONFLICT");
+});
+
 void test("Given a supported rebase mapping, When planned, Then every rebased landing is included once", async () => {
   const firstLanding = "1".repeat(64);
   const firstHead = "2".repeat(64);
@@ -1368,4 +1437,77 @@ void test("Given attribution and literal escaping, When validated, Then valid va
     requiredActions: [],
   });
   assert.match(notes, /https:\/\/source\.tanstack\.com\/apps\/rolling-release/u);
+});
+
+void test("[M3 review] Given an ordinary multi-commit squash, When planned, Then the complete original range is accepted", async () => {
+  const basePull = evidence().pullRequests[0];
+  assert.ok(basePull);
+  const original = basePull.originalCommits[0];
+  assert.ok(original);
+  const first = "1".repeat(64);
+  const result = await planRelease(
+    ports({
+      async readEvidence() {
+        return {
+          ...evidence(),
+          pullRequests: [
+            {
+              ...basePull,
+              landingKind: "squash",
+              commitCount: 2,
+              originalCommits: [
+                { ...original, sha: first, subject: "feat: first", parents: [baseline] },
+                { ...original, sha: head, subject: "feat: second", parents: [first] },
+              ],
+            },
+          ],
+        };
+      },
+      git: gitPort({
+        async readFirstParentRange() {
+          return [source];
+        },
+        async readCommitRange(from) {
+          return from === baseline ? [first, head] : [head];
+        },
+        async readCommit(sha) {
+          if (sha === baseline) return commit(baseline, [], "chore: baseline");
+          if (sha === source) return commit(source, [baseline], "custom squash");
+          if (sha === first) return commit(first, [baseline], "feat: first");
+          if (sha === head) return commit(head, [first], "feat: second");
+          return null;
+        },
+      }),
+    }),
+  );
+  assert.equal(result.status, "planned", JSON.stringify(result, null, 2));
+  if (result.status === "planned") assert.equal(result.changes.length, 2);
+});
+
+void test("[M3 review] Given a provider landing parent contradicted by Git, When planned, Then it blocks", async () => {
+  const basePull = evidence().pullRequests[0];
+  assert.ok(basePull);
+  const result = await planRelease(
+    ports({
+      async readEvidence() {
+        return {
+          ...evidence(),
+          pullRequests: [{ ...basePull, landingKind: "merge" }],
+        };
+      },
+      git: gitPort({
+        async readFirstParentRange() {
+          return [source];
+        },
+        async readCommit(sha) {
+          if (sha === baseline) return commit(baseline, [], "chore: baseline");
+          if (sha === source) return commit(source, ["9".repeat(64), head], "merge landing");
+          if (sha === head) return commit(head, [baseline], "feat(export): add CSV export");
+          return null;
+        },
+      }),
+    }),
+  );
+  assert.equal(result.status, "blocked", JSON.stringify(result, null, 2));
+  assert.equal(result.blockers[0]?.code, "ASSOCIATION_CONFLICT");
 });

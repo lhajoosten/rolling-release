@@ -5,6 +5,8 @@ import { runDoctor } from "../application/doctor.ts";
 import { planRelease } from "../application/plan-release.ts";
 import { proposeRelease } from "../application/propose-release.ts";
 import { makeBlocker } from "../domain/doctor/model.ts";
+import type { Clock } from "../ports/doctor.ts";
+import type { ReleasePlanPorts } from "../ports/release-plan.ts";
 import {
   parseDoctorArguments,
   parsePlanArguments,
@@ -14,6 +16,7 @@ import {
 import {
   configuredRepository,
   createDoctorPorts,
+  createLivePlanPorts,
   createPlanPorts,
   createProposalPorts,
 } from "./compose.ts";
@@ -28,7 +31,7 @@ Usage:
 
 Commands:
   doctor    Inspect local and Source release readiness without writing
-  plan      Compute a read-only deterministic release plan from captured evidence
+  plan      Compute a read-only deterministic release plan from captured or live evidence
   propose   Generate and validate an exact local proposal tree
 
 Options:
@@ -53,13 +56,15 @@ Options:
 const planHelp = `Usage:
   release-log plan [options]
 
-Computes a read-only deterministic release plan from a captured typed evidence
-file and the exact local Git history. It never mutates Git, Source or a registry.
+Computes a read-only deterministic release plan from captured typed evidence or
+a bounded live Source read and the exact local Git history. It never mutates Git,
+Source or a registry.
 
 Options:
   --root <path>          Repository checkout to inspect (default: current directory)
   --repository <owner/name>  Exact Source repository to inspect
-  --evidence <path>      Captured release-plan evidence JSON (required)
+  --evidence <path>      Captured release-plan evidence JSON (required without --live)
+  --live                 Collect Source evidence read-only; never use writer credentials
   --json                 Print the versioned machine-readable plan
   --help                 Show this help
 `;
@@ -83,6 +88,8 @@ Options:
 export interface CliRuntime {
   readonly cwd?: string;
   readonly env?: NodeJS.ProcessEnv;
+  readonly fetch?: typeof fetch;
+  readonly clock?: Clock;
   readonly stdout: (text: string) => void;
   readonly stderr: (text: string) => void;
 }
@@ -197,13 +204,25 @@ async function runPlanCommand(args: readonly string[], runtime: CliRuntime): Pro
     runtime.stderr("Repository must be an exact owner/name value.\n");
     return 1;
   }
-  if (parsed.options.evidence === undefined) {
-    runtime.stderr("Evidence is required (use --evidence <path>).\n");
-    return 1;
+  let ports: ReleasePlanPorts;
+  if (parsed.options.live) {
+    if (parsed.options.evidence !== undefined) {
+      runtime.stderr("--live and --evidence are mutually exclusive.\n");
+      return 1;
+    }
+    ports = createLivePlanPorts(root, repository, environment, {
+      ...(runtime.fetch === undefined ? {} : { fetch: runtime.fetch }),
+      ...(runtime.clock === undefined ? {} : { clock: runtime.clock }),
+    });
+  } else {
+    if (parsed.options.evidence === undefined) {
+      runtime.stderr("Evidence is required (use --evidence <path> or --live).\n");
+      return 1;
+    }
+    ports = createPlanPorts(root, repository, resolve(root, parsed.options.evidence));
   }
-  const evidencePath = resolve(root, parsed.options.evidence);
   try {
-    const plan = await planRelease(createPlanPorts(root, repository, evidencePath));
+    const plan = await planRelease(ports);
     runtime.stdout(
       parsed.options.json ? `${JSON.stringify(plan, null, 2)}\n` : renderHumanPlan(plan),
     );

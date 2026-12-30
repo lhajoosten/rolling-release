@@ -40,7 +40,7 @@ The pure V1.3.3 release and version transforms live in `src/domain/release/` and
 
 ## Release-plan scope
 
-`release-log plan` is read-only. It combines an exact local first-parent Git range with a captured typed evidence file, then returns a deterministic planned, pending, no-release or blocked result with a SHA-256 digest. It must not mutate Git, forge or registry state, use wall-clock time, infer breaking changes from prose or render PR title/body content. Provider collection and proposal writes belong to later milestones; M1 consumes their typed evidence contracts.
+`release-log plan` is read-only. It combines an exact local first-parent Git range with captured typed evidence or a bounded live Source collection, then returns a deterministic planned, pending, no-release or blocked result with a SHA-256 digest. It must not mutate Git, forge or registry state, infer breaking changes from prose or render PR title/body content. The planner does not read the wall clock; live collection obtains its date from the injected clock and captured replay uses the frozen evidence date. Proposal writes belong to later milestones.
 
 Tests use temporary Git repositories, controlled loopback HTTP responses, captured credential-free fixtures and synthetic registry data. Never use production credentials or perform hosted writes to exercise local tests.
 

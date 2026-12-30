@@ -6,6 +6,7 @@ import type {
   OriginalCommitEvidence,
   PublishedReleaseEvidence,
   ReleaseLandingKind,
+  ReleasePlanBlockerCode,
   ReleasePlanEvidence,
 } from "./model.ts";
 
@@ -13,6 +14,16 @@ export class ReleasePlanEvidenceError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "ReleasePlanEvidenceError";
+  }
+}
+
+export class ReleaseEvidenceCollectionError extends Error {
+  readonly code: ReleasePlanBlockerCode;
+
+  constructor(code: ReleasePlanBlockerCode, message: string) {
+    super(message);
+    this.name = "ReleaseEvidenceCollectionError";
+    this.code = code;
   }
 }
 

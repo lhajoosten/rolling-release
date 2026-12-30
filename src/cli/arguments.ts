@@ -11,6 +11,7 @@ export interface PlanOptions {
   readonly root: string | undefined;
   readonly repository: string | undefined;
   readonly evidence: string | undefined;
+  readonly live: boolean;
 }
 
 export interface ProposeOptions extends PlanOptions {
@@ -115,6 +116,7 @@ interface PlanArgumentState {
   readonly root: string | undefined;
   readonly repository: string | undefined;
   readonly evidence: string | undefined;
+  readonly live: boolean;
 }
 
 const initialPlanState: PlanArgumentState = {
@@ -123,6 +125,7 @@ const initialPlanState: PlanArgumentState = {
   root: undefined,
   repository: undefined,
   evidence: undefined,
+  live: false,
 };
 
 function applyPlanArgument(
@@ -149,6 +152,8 @@ function applyPlanArgument(
       if (!parsed.ok) return { ok: false, error: parsed.error };
       return { ok: true, state: { ...state, repository: parsed.value }, next: parsed.next };
     }
+    case "--live":
+      return { ok: true, state: { ...state, live: true }, next: index };
     case "--evidence": {
       const parsed = optionValue(args, index, argument);
       if (!parsed.ok) return { ok: false, error: parsed.error };
@@ -177,6 +182,7 @@ export function parseProposeArguments(args: readonly string[]): ParsedProposeArg
     root: undefined,
     repository: undefined,
     evidence: undefined,
+    live: false,
     output: undefined,
   };
   for (let index = 0; index < args.length; index++) {

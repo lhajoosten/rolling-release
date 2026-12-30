@@ -6,6 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { runCli } from "../src/cli/run.ts";
+import { parseReleasePlanEvidence } from "../src/domain/release-plan/evidence.ts";
 
 const repository = "acme/widget";
 const date = "2026-12-30";
@@ -122,6 +123,13 @@ async function planFixture(
 
 async function writeEvidence(path: string, value: unknown): Promise<void> {
   await writeFile(path, `${JSON.stringify(value, null, 2)}\n`, "utf8");
+}
+
+function json(value: unknown, status = 200): Response {
+  return new Response(JSON.stringify(value), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
 }
 
 async function runPlan(
@@ -702,6 +710,122 @@ void test("[RR-005] Given sibling originals joined by a merge, When replayed in 
       assert.equal(omitted.exitCode, 1);
       assert.equal(JSON.parse(omitted.output).blockers[0].code, "ASSOCIATION_CONFLICT");
     }
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+void test("[RR-018] Given live Source evidence, When the public CLI plans, Then it uses exact native commits without writer credentials", async () => {
+  const fixture = await planFixture("sha1", 1, true);
+  try {
+    const captured = parseReleasePlanEvidence(
+      JSON.parse(await readFile(fixture.evidencePath, "utf8")),
+    );
+    const native = captured.pullRequests[0];
+    assert.ok(native);
+    const original = native.originalCommits[0];
+    assert.ok(original);
+    const baseUrl = "https://source.example.test/api/v1/";
+    const requests: { url: string; method: string; authorization: string | null }[] = [];
+    const commit = (sha: string, parents: readonly string[], subject: string) => ({
+      sha,
+      title: subject,
+      message: `${subject}\n`,
+      author: { name: "Fixture", email: "fixture@example.invalid" },
+      parents,
+      tree: native.head.tree,
+    });
+    const fetcher: typeof fetch = async (input, requestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      requests.push({
+        url,
+        method: requestInit?.method ?? "GET",
+        authorization: new Headers(requestInit?.headers).get("authorization"),
+      });
+      if (url === `${baseUrl}repos/${repository}`)
+        return json({
+          id: "repo-id",
+          owner: "acme",
+          name: "widget",
+          visibility: "public",
+          objectFormat: "sha1",
+          defaultBranch: "main",
+          archived: false,
+          viewerCanAdminister: true,
+          branches: ["main"],
+        });
+      if (url === `${baseUrl}repos/${repository}/pulls?state=closed`)
+        return json({
+          items: [
+            {
+              number: native.number,
+              state: "merged",
+              base: "main",
+              head: native.head.ref,
+              headSha: native.head.sha,
+            },
+          ],
+          next: null,
+        });
+      if (url === `${baseUrl}repos/${repository}/pulls/${String(native.number)}`)
+        return json({
+          number: native.number,
+          state: "merged",
+          draft: false,
+          author: "alice",
+          title: "custom squash title",
+          body: "",
+          base: "main",
+          baseSha: native.base.sha,
+          head: native.head.ref,
+          headRepo: repository,
+          headSha: native.head.sha,
+          mergeCommitSha: native.landings[0],
+        });
+      if (url === `${baseUrl}repos/${repository}/pulls/${String(native.number)}/commits`)
+        return json({
+          baseSha: native.base.sha,
+          headSha: native.head.sha,
+          mergeBaseSha: native.base.sha,
+          available: true,
+          unavailable: null,
+          tooLarge: null,
+          commitsTruncated: false,
+          commits: [commit(native.head.sha, original.parents, original.subject)],
+          next: null,
+        });
+      if (url === `${baseUrl}repos/${repository}/commits/${native.head.sha}`)
+        return json(commit(native.head.sha, original.parents, original.subject));
+      if (url === `${baseUrl}repos/${repository}/commits/${native.landings[0]}`)
+        return json(commit(native.landings[0] ?? "", [native.base.sha], "custom: shipped 1"));
+      if (url === `${baseUrl}repos/${repository}/releases?limit=100`)
+        return json({ releases: [], next: null });
+      return json({ error: "unexpected" }, 500);
+    };
+    const output: string[] = [];
+    const errors: string[] = [];
+    const exitCode = await runCli(["plan", "--live", "--json", "--repository", repository], {
+      cwd: fixture.root,
+      env: { TSS_FORGE_URL: baseUrl },
+      fetch: fetcher,
+      clock: { now: () => new Date("2026-12-30T12:00:00Z") },
+      stdout: (text) => output.push(text),
+      stderr: (text) => errors.push(text),
+    });
+    const plan = JSON.parse(output.join(""));
+    assert.equal(
+      exitCode,
+      0,
+      `${errors.join("")}\n${output.join("")}\n${JSON.stringify(requests)}`,
+    );
+    assert.equal(plan.status, "planned");
+    assert.equal(plan.objectFormat, "sha1");
+    assert.equal(plan.changes.length, 1);
+    assert.match(plan.notes, /feat\(export\): add CSV export 1/u);
+    assert.doesNotMatch(plan.notes, /custom: shipped 1/u);
+    assert.ok(
+      requests.every((request) => request.method === "GET" && request.authorization === null),
+    );
   } finally {
     await fixture.cleanup();
   }
