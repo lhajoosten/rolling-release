@@ -1,0 +1,32 @@
+import type { DoctorReport } from "../domain/doctor/model.ts";
+
+function yesNo(value: boolean): string {
+  return value ? "yes" : "no";
+}
+
+export function renderHumanReport(report: DoctorReport): string {
+  const status = report.ok ? "OK" : "BLOCKED";
+  const lines = [
+    "Rolling Release doctor (read-only)",
+    `Repository: ${report.repository}`,
+    `Status: ${status}`,
+    `Observed at: ${report.observedAt}`,
+    `Provider: ${report.provider.kind} (${report.provider.status})`,
+    `Release branch: ${report.releaseBranch.name} (exists: ${yesNo(report.releaseBranch.exists)}, default: ${yesNo(report.releaseBranch.matchesDefault)})`,
+    `Branch protection: ${report.protection.branchRule === null ? "missing" : report.protection.branchRule.pattern}`,
+    `Tag protection: ${report.protection.tagRule === null ? "missing" : report.protection.tagRule.pattern}`,
+    `Branch write scope: ${yesNo(report.branchWriteScope.allowed)} (${report.branchWriteScope.proposalBranch})`,
+    `CI identity: ${report.ciIdentity.kind} (verified: ${yesNo(report.ciIdentity.verified)})`,
+    `Pin: ${report.pin.status}${report.pin.commitSha === null ? "" : ` (${report.pin.commitSha})`}`,
+    `Baseline: ${report.baseline.status}${report.baseline.reference === null ? "" : ` (${report.baseline.reference})`}`,
+    `Manifests: ${report.manifests.status} (${report.manifests.files.length} found)`,
+    `Registry: ${report.registry.status}`,
+    `Legacy review: ${report.legacyReview.present ? "present (migration required)" : "absent"}`,
+  ];
+  if (report.blockers.length > 0) {
+    lines.push("", "Blockers:");
+    for (const blocker of report.blockers)
+      lines.push(`- ${blocker.code} [${blocker.area}]: ${blocker.message}`);
+  }
+  return `${lines.join("\n")}\n`;
+}

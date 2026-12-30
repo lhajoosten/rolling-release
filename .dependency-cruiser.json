@@ -1,0 +1,60 @@
+{
+  "$schema": "./node_modules/dependency-cruiser/generated/dependency-cruiser-schema.json",
+  "extends": "./node_modules/dependency-cruiser/configs/recommended.cjs",
+  "includeOnly": [
+    "src/domain/**",
+    "src/application/**",
+    "src/ports/**",
+    "src/adapters/**",
+    "src/cli/**"
+  ],
+  "options": {
+    "tsPreCompilationDeps": true,
+    "doNotFollow": {
+      "path": "^node_modules"
+    },
+    "enhancedResolveOptions": {
+      "extensions": [".ts", ".js"]
+    }
+  },
+  "forbidden": [
+    {
+      "name": "domain-no-adapter-application-cli",
+      "severity": "error",
+      "from": { "path": "^src/domain/" },
+      "to": { "path": "^src/(adapters|application|cli)([/.]|$)" }
+    },
+    {
+      "name": "domain-no-node-io",
+      "severity": "error",
+      "from": { "path": "^src/domain/" },
+      "to": {
+        "path": "^(node:)?(fs|child_process|http|https|net|tls|os|path|worker_threads|dns|http2)(/|$)"
+      }
+    },
+    {
+      "name": "ports-no-adapters",
+      "severity": "error",
+      "from": { "path": "^src/ports/" },
+      "to": { "path": "^src/adapters/" }
+    },
+    {
+      "name": "ports-no-application-cli",
+      "severity": "error",
+      "from": { "path": "^src/ports/" },
+      "to": { "path": "^src/(application|cli)([/.]|$)" }
+    },
+    {
+      "name": "application-no-adapters-cli",
+      "severity": "error",
+      "from": { "path": "^src/application/" },
+      "to": { "path": "^src/(adapters|cli)([/.]|$)" }
+    },
+    {
+      "name": "adapters-no-cli",
+      "severity": "error",
+      "from": { "path": "^src/adapters/" },
+      "to": { "path": "^src/cli([/.]|$)" }
+    }
+  ]
+}

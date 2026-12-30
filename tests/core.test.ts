@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { planRelease, renderRelease } from "../src/release/core.ts";
+import { planRelease, pullRequestImpact, renderRelease } from "../src/domain/release/core.ts";
 
 const changes = [
   { number: 41, title: "feat(export): add CSV export", author: "alice", requiredAction: null },
@@ -52,6 +52,95 @@ void test("credits a captured GitHub App bot without injecting Markdown", () => 
     changes: [{ ...changes[0]!, author: "dependabot[bot]" }],
   });
   assert.ok(output.includes("[@dependabot&#91;bot&#93;](https://github.com/dependabot%5Bbot%5D)"));
+});
+
+void test("accepts a Source app author without treating it as a GitHub bot", () => {
+  const result = planRelease({
+    ...input,
+    provider: "source",
+    changes: [
+      {
+        number: 45,
+        title: "fix(source): recover a lost draft",
+        author: "rolling-release[app]",
+        requiredAction: null,
+      },
+    ],
+  });
+  assert.equal(result.kind, "release");
+  assert.ok(result.markdown.includes("recover a lost draft"));
+  assert.throws(
+    () =>
+      planRelease({
+        ...input,
+        changes: [
+          {
+            number: 45,
+            title: "fix: recover a lost draft",
+            author: "rolling-release[app]",
+            requiredAction: null,
+          },
+        ],
+      }),
+    /Invalid author/u,
+  );
+});
+
+void test("live titles enforce scope, subject and control-character boundaries", () => {
+  assert.equal(pullRequestImpact("feat(export): add CSV"), "minor");
+  assert.equal(pullRequestImpact("fix(export): retain settings"), "patch");
+  assert.equal(pullRequestImpact("chore(deps): bump"), "maintenance (no bump)");
+  assert.equal(pullRequestImpact("feat(export)!: break"), "major (minor before 1.0)");
+  for (const title of [
+    "add CSV export",
+    "feat(Export): add CSV",
+    "feat(export):  add CSV",
+    "feat(export): add CSV ",
+    "feat(export): ...",
+    "feat(export): add\u0007CSV",
+  ])
+    assert.equal(pullRequestImpact(title), null, title);
+});
+
+void test("rejects malformed historical input before rendering", () => {
+  assert.throws(() => planRelease({ ...input, previousVersion: "1.2" }), /Invalid stable version/u);
+  assert.throws(
+    () =>
+      planRelease({
+        ...input,
+        changes: [
+          {
+            ...changes[0]!,
+            requiredAction: "   ",
+          },
+        ],
+      }),
+    /Invalid required action/u,
+  );
+  assert.throws(
+    () => planRelease({ ...input, changes: [{ ...changes[0]!, title: "add CSV export" }] }),
+    /Invalid conventional title/u,
+  );
+});
+
+void test("Given Source rendering, When notes are rendered, Then provider links and app credits stay native", () => {
+  const output = renderRelease({
+    repository: "acme/widget",
+    previousVersion: "1.2.3",
+    provider: "source",
+    version: "1.3.0",
+    changes: [
+      {
+        number: 46,
+        title: "feat(source): refresh drafts",
+        author: "rolling-release[app]",
+        requiredAction: null,
+      },
+    ],
+  });
+  assert.match(output, /https:\/\/source\.tanstack\.com\/@acme\/widget\/pull\/46/u);
+  assert.match(output, /https:\/\/source\.tanstack\.com\/apps\/rolling-release/u);
+  assert.doesNotMatch(output, /Full changelog/u);
 });
 
 void test("targetMajor requests one major without manufacturing a breaking change", () => {

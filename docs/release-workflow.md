@@ -1,5 +1,7 @@
 # Release operations
 
+> **Historical V1.3.3 reference:** these GitHub workflows and recovery procedures were removed on the V2 M0 branch. They are retained as evidence for the frozen release contract, not as executable V2 operations.
+
 `release-propose.yaml` accumulates merged changes. `release-quality.yaml` verifies code and checks freshness on release proposals. `release-promote.yaml` creates the stable tag at the reviewed landing. `release-publish.yaml` publishes the image and the reviewed GitHub Release. A manual run of `changelog-backfill.yaml` opens a separate changelog-only proposal.
 
 ## Recovery
