@@ -581,6 +581,8 @@ export function planNodeEcosystem(input: EcosystemInput): EcosystemPlan {
   const npm = get("package-lock.json");
   const shrinkwrap = get("npm-shrinkwrap.json");
   const bunLock = get("bun.lock");
+  const pnpmLock = get("pnpm-lock.yaml");
+  const pnpmWorkspaceSource = get("pnpm-workspace.yaml");
   if (get("bun.lockb") !== null)
     throw unsupported(
       "Binary bun.lockb is unsupported; migrate to bun.lock first.",
@@ -589,6 +591,10 @@ export function planNodeEcosystem(input: EcosystemInput): EcosystemPlan {
   if (npm !== null && shrinkwrap !== null)
     throw unsupported("Only one npm lockfile is supported.", repoPath("package-lock.json"));
   if (manifestSource === null) {
+    if (pnpmLock !== null || pnpmWorkspaceSource !== null) {
+      const path = pnpmLock !== null ? "pnpm-lock.yaml" : "pnpm-workspace.yaml";
+      throw unsupported("A pnpm lockfile or workspace requires package.json.", repoPath(path));
+    }
     if (npm !== null || shrinkwrap !== null || bunLock !== null)
       throw unsupported(
         "A package lockfile requires package.json.",
@@ -602,12 +608,21 @@ export function planNodeEcosystem(input: EcosystemInput): EcosystemPlan {
     repoPath("package.json"),
     repoPath("package.json"),
   );
-  const pnpmWorkspaceSource = get("pnpm-workspace.yaml");
   const patterns = workspacePatterns(
     manifest,
     pnpmWorkspaceSource,
     repoPath("pnpm-workspace.yaml"),
   );
+  if (pnpmLock !== null && pnpmWorkspaceSource === null)
+    throw unsupported(
+      "A pnpm lockfile requires pnpm-workspace.yaml; refusing to ignore its importers.",
+      repoPath("pnpm-lock.yaml"),
+    );
+  if (pnpmWorkspaceSource !== null && patterns === null)
+    throw unsupported(
+      "The pnpm workspace has no package patterns; refusing to ignore its configuration.",
+      repoPath("pnpm-workspace.yaml"),
+    );
   if (patterns === null && bunLock !== null) {
     // A Bun lock without an explicit workspace definition describes a root-only workspace.
     return planWorkspace(

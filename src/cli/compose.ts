@@ -4,11 +4,13 @@ import { createCiPort } from "../adapters/ci.ts";
 import { systemClock } from "../adapters/clock.ts";
 import { createGitPort } from "../adapters/git.ts";
 import { createReleaseGitPort } from "../adapters/release-git.ts";
+import { createProposalPort } from "../adapters/proposal.ts";
 import { createRegistryPort } from "../adapters/registry.ts";
 import { createSourceForgePort } from "../adapters/source/forge.ts";
 import { createWorkspacePort } from "../adapters/workspace.ts";
 import type { DoctorPorts } from "../ports/doctor.ts";
 import type { ReleasePlanPorts } from "../ports/release-plan.ts";
+import type { ReleaseProposalPorts } from "../ports/proposal.ts";
 
 function nonEmpty(value: string | undefined): string | undefined {
   return value === undefined || value.length === 0 ? undefined : value;
@@ -57,5 +59,17 @@ export function createPlanPorts(
     provider: "source",
     git: createReleaseGitPort(root),
     readEvidence: async () => JSON.parse(await readFile(evidencePath, "utf8")),
+  };
+}
+
+export function createProposalPorts(
+  root: string,
+  repository: string,
+  evidencePath: string,
+  environment: NodeJS.ProcessEnv = process.env,
+): ReleaseProposalPorts {
+  return {
+    ...createPlanPorts(root, repository, evidencePath),
+    proposal: createProposalPort(root, { environment }),
   };
 }

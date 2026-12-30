@@ -37,7 +37,14 @@ const ecosystems: readonly EcosystemDescriptor[] = [
   {
     name: "node",
     manifest: "package.json",
-    lockFiles: ["package-lock.json", "npm-shrinkwrap.json", "bun.lock", "bun.lockb"],
+    lockFiles: [
+      "package-lock.json",
+      "npm-shrinkwrap.json",
+      "bun.lock",
+      "bun.lockb",
+      "pnpm-lock.yaml",
+      "pnpm-workspace.yaml",
+    ],
     plan: planNodeEcosystem,
   },
   {

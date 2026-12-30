@@ -385,6 +385,39 @@ void test("[RR-009] Given a local dependency whose range does not match the memb
   assert.equal(result.failure.kind, "layout-unsupported");
 });
 
+void test("[RR-009] Given pnpm lockfiles without a usable workspace, When planned, Then the scope is rejected", () => {
+  const lock = "lockfileVersion: '9.0'\nimporters:\n  .: {}\n";
+  const manifest = '{"name":"widget","version":"1.2.0"}\n';
+
+  const orphan = planVersionUpdates(fixture([["pnpm-lock.yaml", lock]]));
+  assert.equal(orphan.ok, false);
+  if (orphan.ok) return;
+  assert.equal(orphan.failure.kind, "layout-unsupported");
+  assert.equal(orphan.failure.path, "package.json");
+
+  const withoutWorkspace = planVersionUpdates(
+    fixture([
+      ["package.json", manifest],
+      ["pnpm-lock.yaml", lock],
+    ]),
+  );
+  assert.equal(withoutWorkspace.ok, false);
+  if (withoutWorkspace.ok) return;
+  assert.equal(withoutWorkspace.failure.kind, "layout-unsupported");
+  assert.equal(withoutWorkspace.failure.path, "pnpm-lock.yaml");
+
+  const withoutPatterns = planVersionUpdates(
+    fixture([
+      ["package.json", manifest],
+      ["pnpm-workspace.yaml", "other: []\n"],
+    ]),
+  );
+  assert.equal(withoutPatterns.ok, false);
+  if (withoutPatterns.ok) return;
+  assert.equal(withoutPatterns.failure.kind, "layout-unsupported");
+  assert.equal(withoutPatterns.failure.path, "pnpm-workspace.yaml");
+});
+
 void test("[RR-009] Given no Node manifests, When planned, Then the Node scope is absent without failure", () => {
   const result = planVersionUpdates(fixture([["README.md", "# widget\n"]]));
 

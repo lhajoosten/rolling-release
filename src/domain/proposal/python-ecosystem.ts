@@ -623,6 +623,11 @@ export function planPythonEcosystem(input: EcosystemInput): EcosystemPlan {
       ? rootData.tool.uv.workspace
       : null;
 
+  if (uvLock !== null && poetryLock !== null)
+    throw unsupported(
+      "Combining uv and Poetry lockfiles is unsupported; choose one lockfile layout.",
+      repoPath("poetry.lock"),
+    );
   if (uvWorkspace !== null && poetryLock !== null)
     throw unsupported(
       "Combining uv and Poetry workspaces is unsupported.",

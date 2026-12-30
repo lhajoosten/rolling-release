@@ -10,7 +10,9 @@ export interface ReleaseConfig {
   publishImage?: boolean;
 }
 
-const path = ".rolling-release/config.json";
+export const releaseConfigPath = ".rolling-release/config.json";
+
+const path = releaseConfigPath;
 
 const settings = new Set<string>([
   "autoCorrectPrTitle",

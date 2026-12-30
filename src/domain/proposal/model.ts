@@ -78,7 +78,7 @@ export interface ProposalTreeEntry {
 
 /** Line-ending observation of one changed file; bytes are always preserved exactly. */
 export interface ProposalLineEndings {
-  readonly input: "lf" | "crlf" | "mixed" | "none";
+  readonly input: "lf" | "crlf" | "mixed" | "none" | null;
   readonly output: "lf" | "crlf" | "mixed" | "none";
 }
 
@@ -86,8 +86,8 @@ export interface ProposalLineEndings {
 export interface ProposalFileChange {
   readonly path: string;
   readonly mode: ProposalFileMode;
-  readonly inputOid: string;
-  readonly inputSha256: string;
+  readonly inputOid: string | null;
+  readonly inputSha256: string | null;
   readonly outputOid: string;
   readonly outputSha256: string;
   readonly lineEndings: ProposalLineEndings;
@@ -119,6 +119,7 @@ export interface ProposalManifest {
   readonly source: string;
   readonly date: string;
   readonly objectFormat: GitObjectFormat;
+  readonly publishImage: boolean;
   readonly plan: {
     readonly digest: string;
     readonly version: string;
@@ -137,9 +138,30 @@ export interface ProposalManifest {
   readonly inputs: readonly ProposalInputFile[];
   readonly files: readonly ProposalFileChange[];
   readonly tree: {
+    readonly oid: string;
     readonly entries: readonly ProposalTreeEntry[];
     readonly digest: string;
   };
+  readonly validation: readonly ProposalEcosystemValidation[];
+}
+
+/** Review input persisted in the tree; the external manifest binds the final tree. */
+export interface ProposalReviewRecord {
+  readonly schema: 1;
+  readonly command: "propose";
+  readonly mode: "generate";
+  readonly repository: string;
+  readonly provider: "source";
+  readonly releaseBranch: "main";
+  readonly producer: string;
+  readonly source: string;
+  readonly date: string;
+  readonly objectFormat: GitObjectFormat;
+  readonly publishImage: boolean;
+  readonly plan: ProposalManifest["plan"];
+  readonly scope: ProposalManifest["scope"];
+  readonly inputs: readonly ProposalInputFile[];
+  readonly files: readonly { readonly path: string; readonly sha256: string }[];
   readonly validation: readonly ProposalEcosystemValidation[];
 }
 

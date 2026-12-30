@@ -502,6 +502,55 @@ content-hash = "${"0".repeat(64)}"
   assert.equal(combined.failure.kind, "layout-unsupported");
 });
 
+void test("[RR-010] Given simultaneous uv and Poetry lockfiles, When planned, Then the ambiguous layout is rejected", () => {
+  const manifest = `[project]
+name = "widget"
+version = "1.2.0"
+requires-python = ">=3.12"
+dependencies = []
+
+[tool.poetry]
+name = "widget"
+version = "1.2.0"
+description = "fixture"
+authors = ["Test <test@example.invalid>"]
+
+[tool.poetry.dependencies]
+python = ">=3.12"
+`;
+  const uvLock = `version = 1
+revision = 1
+requires-python = ">=3.12"
+
+[[package]]
+name = "widget"
+version = "1.2.0"
+source = { editable = "." }
+`;
+  const poetryLock = `[[package]]
+name = "widget"
+version = "1.2.0"
+
+[metadata]
+lock-version = "2.1"
+python-versions = ">=3.12"
+content-hash = "${poetryContentHash(manifest)}"
+`;
+
+  const result = planVersionUpdates(
+    fixture([
+      ["pyproject.toml", manifest],
+      ["uv.lock", uvLock],
+      ["poetry.lock", poetryLock],
+    ]),
+  );
+
+  assert.equal(result.ok, false);
+  if (result.ok) return;
+  assert.equal(result.failure.kind, "layout-unsupported");
+  assert.equal(result.failure.path, "poetry.lock");
+});
+
 void test("[RR-010] Given an unsupported Poetry lock or conditional path dependency, When planned, Then the scope is rejected", () => {
   const manifest = `[tool.poetry]
 name = "widget"
