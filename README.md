@@ -2,7 +2,7 @@
 
 Rolling Release is a deterministic, PR-based release tool. Its V2 work begins from the frozen, published V1.3.3 behavior and rebuilds the release lifecycle as a strict TypeScript modular monolith.
 
-> **V2 M0 status:** this branch provides the V1.3.3 evidence baseline, strict domain/application/ports/adapters/CLI boundaries and a read-only `doctor` command. Release planning, proposal writes, tagging and publication are later milestones and are not available from this branch.
+> **V2 M1 status:** this branch provides the V1.3.3 evidence baseline, strict domain/application/ports/adapters/CLI boundaries, a read-only `doctor` command and a read-only deterministic `plan` command. Proposal writes, tagging and publication are later milestones and are not available from this branch.
 
 ![Rolling Release prepares a release PR with a changelog and tags the merged commit.](docs/assets/rolling-release-header.webp)
 
@@ -12,16 +12,19 @@ The published V1.3.3 baseline remains available at its existing tag and containe
 docker pull lhajoosten/rolling-release:v1.3.3
 ```
 
-## Current command
+## Current commands
 
-M0 exposes only the read-only readiness check:
+M1 exposes two read-only commands:
 
 ```sh
 node src/cli.ts doctor --repository lhajoosten/rolling-release
 node src/cli.ts doctor --repository lhajoosten/rolling-release --json
+node src/cli.ts plan --repository lhajoosten/rolling-release --evidence ./plan-evidence.json --json
 ```
 
 `doctor` reports provider capabilities, `main` and `v*` policy, proposal-branch write scope, CI identity, source-pin reachability, release baseline, manifests, registry readiness and legacy review state. It exits `0` when the report is ready and `1` when it is blocked. It never writes to Git, the forge or a registry, and it never prints credential values.
+
+`plan` computes a deterministic release plan from an exact local Git history and a captured typed evidence file. It exits `0` for planned, pending and no-release results and `1` for blocked results. It never writes to Git, the forge or a registry. See [the M1 release-plan contract](docs/v2/m1-release-plan.md) for the evidence schema and operational limits.
 
 Repository resolution is explicit-first:
 
@@ -43,7 +46,7 @@ The pure V1.3.3 release core remains under `src/domain/`:
 | `feat(api)!: remove the old endpoint`             | Major → `v2.0.0`. A breaking change before 1.0 bumps minor.             |
 | `docs: explain exports` or `chore: update checks` | Waits for the next releasable batch.                                    |
 
-The highest bump in a batch wins. Release membership is derived from Git history rather than forge response or merge order. These domain rules are covered by deterministic tests, but M0 does not yet expose a planner or write commands that consume them.
+The highest bump in a batch wins. Release membership is derived from Git history rather than forge response or merge order. M1 exposes these rules through the read-only planner; proposal writes remain a later milestone.
 
 ## Architecture and evidence
 
@@ -54,7 +57,7 @@ The highest bump in a batch wins. Release membership is derived from Git history
 - `src/cli/` parses arguments, composes injected ports and formats output.
 - `pnpm check:architecture` enforces the boundary rules with dependency-cruiser.
 
-RR-001 evidence is recorded in [the V1.3.3 baseline](docs/v2/baseline-evidence.md), [the whole-codebase inventory](docs/v2/v1-inventory.md) and `tests/fixtures/captured/`. The captures cover the required Source PRs, policies, consumer pins and public GitHub flows while explicitly recording unverified private, hosted SHA-256 and OCI claims.
+RR-001 evidence is recorded in [the V1.3.3 baseline](docs/v2/baseline-evidence.md), [the whole-codebase inventory](docs/v2/v1-inventory.md) and `tests/fixtures/captured/`. The captures cover the required Source PRs, policies, consumer pins and public GitHub flows while explicitly recording unverified private, hosted SHA-256 and OCI claims. RR-004–RR-008 are documented in [the M1 release-plan contract](docs/v2/m1-release-plan.md).
 
 Historical V1 guides remain under `docs/` for reference. They describe the published V1.3.3 lifecycle, not commands available on this V2 branch.
 

@@ -2,10 +2,11 @@ import { findPackageJSON } from "node:module";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { runDoctor } from "../application/doctor.ts";
+import { planRelease } from "../application/plan-release.ts";
 import { makeBlocker } from "../domain/doctor/model.ts";
-import { parseDoctorArguments, safeCliToken } from "./arguments.ts";
-import { configuredRepository, createDoctorPorts } from "./compose.ts";
-import { renderHumanReport } from "./format.ts";
+import { parseDoctorArguments, parsePlanArguments, safeCliToken } from "./arguments.ts";
+import { configuredRepository, createDoctorPorts, createPlanPorts } from "./compose.ts";
+import { renderHumanReport, renderHumanPlan } from "./format.ts";
 
 const repositoryPattern = /^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.-]*$/u;
 
@@ -16,6 +17,7 @@ Usage:
 
 Commands:
   doctor    Inspect local and Source release readiness without writing
+  plan      Compute a read-only deterministic release plan from captured evidence
 
 Options:
   --help    Show this help
@@ -33,6 +35,20 @@ Options:
   --root <path>          Repository checkout to inspect (default: current directory)
   --repository <owner/name>  Exact Source repository to inspect
   --json                 Print the versioned machine-readable report
+  --help                 Show this help
+`;
+
+const planHelp = `Usage:
+  release-log plan [options]
+
+Computes a read-only deterministic release plan from a captured typed evidence
+file and the exact local Git history. It never mutates Git, Source or a registry.
+
+Options:
+  --root <path>          Repository checkout to inspect (default: current directory)
+  --repository <owner/name>  Exact Source repository to inspect
+  --evidence <path>      Captured release-plan evidence JSON (required)
+  --json                 Print the versioned machine-readable plan
   --help                 Show this help
 `;
 
@@ -132,6 +148,45 @@ async function runDoctorCommand(args: readonly string[], runtime: CliRuntime): P
   return emitDoctorReport(root, repository, environment, parsed.options.json, runtime);
 }
 
+async function runPlanCommand(args: readonly string[], runtime: CliRuntime): Promise<number> {
+  const parsed = parsePlanArguments(args);
+  if (!parsed.ok) {
+    runtime.stderr(`${parsed.error}\n`);
+    return 1;
+  }
+  if (parsed.options.help) {
+    runtime.stdout(planHelp);
+    return 0;
+  }
+  const environment = runtime.env ?? process.env;
+  const root = resolve(runtime.cwd ?? process.cwd(), parsed.options.root ?? ".");
+  const repository = configuredRepository(parsed.options.repository, environment);
+  if (repository === undefined) {
+    runtime.stderr("Repository is required (use --repository owner/name or set TSS_REPO).\n");
+    return 1;
+  }
+  if (!validRepository(repository)) {
+    runtime.stderr("Repository must be an exact owner/name value.\n");
+    return 1;
+  }
+  if (parsed.options.evidence === undefined) {
+    runtime.stderr("Evidence is required (use --evidence <path>).\n");
+    return 1;
+  }
+  const evidencePath = resolve(root, parsed.options.evidence);
+  try {
+    const plan = await planRelease(createPlanPorts(root, repository, evidencePath));
+    runtime.stdout(
+      parsed.options.json ? `${JSON.stringify(plan, null, 2)}\n` : renderHumanPlan(plan),
+    );
+    return plan.status === "blocked" ? 1 : 0;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "unknown error";
+    runtime.stderr(`plan: ${safeCliToken(message)}\n`);
+    return 1;
+  }
+}
+
 export async function runCli(args: readonly string[], runtime: CliRuntime): Promise<number> {
   const command = args[0];
   if (command === undefined || command === "--help" || command === "-h") {
@@ -140,6 +195,7 @@ export async function runCli(args: readonly string[], runtime: CliRuntime): Prom
   }
   if (command === "--version") return printVersion(runtime);
   if (command === "doctor") return runDoctorCommand(args.slice(1), runtime);
+  if (command === "plan") return runPlanCommand(args.slice(1), runtime);
   runtime.stderr(`Unknown command: ${safeCliToken(command)}\n`);
   return 1;
 }

@@ -1,10 +1,14 @@
+import { readFile } from "node:fs/promises";
+
 import { createCiPort } from "../adapters/ci.ts";
 import { systemClock } from "../adapters/clock.ts";
 import { createGitPort } from "../adapters/git.ts";
+import { createReleaseGitPort } from "../adapters/release-git.ts";
 import { createRegistryPort } from "../adapters/registry.ts";
 import { createSourceForgePort } from "../adapters/source/forge.ts";
 import { createWorkspacePort } from "../adapters/workspace.ts";
 import type { DoctorPorts } from "../ports/doctor.ts";
+import type { ReleasePlanPorts } from "../ports/release-plan.ts";
 
 function nonEmpty(value: string | undefined): string | undefined {
   return value === undefined || value.length === 0 ? undefined : value;
@@ -40,5 +44,18 @@ export function createDoctorPorts(
     ci: createCiPort(environment),
     registry: createRegistryPort({ environment }),
     clock: systemClock,
+  };
+}
+
+export function createPlanPorts(
+  root: string,
+  repository: string,
+  evidencePath: string,
+): ReleasePlanPorts {
+  return {
+    repository,
+    provider: "source",
+    git: createReleaseGitPort(root),
+    readEvidence: async () => JSON.parse(await readFile(evidencePath, "utf8")),
   };
 }

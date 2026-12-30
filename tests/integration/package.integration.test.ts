@@ -125,3 +125,86 @@ void test("Given the built package and a legacy review, When doctor runs, Then i
     await fixture.cleanup();
   }
 });
+
+void test("Given the built package, When plan runs, Then it is deterministic and read-only", async () => {
+  requireBuiltPackage();
+  const fixture = await fixtureRepository();
+  try {
+    fixture.git("commit", "--allow-empty", "-m", "feat(export): add CSV export");
+    const source = fixture.git("rev-parse", "HEAD");
+    const baseline = fixture.git("rev-parse", "v0.1.0^{commit}");
+    const tree = fixture.git("rev-parse", "HEAD^{tree}");
+    const evidencePath = join(fixture.root, "plan-evidence.json");
+    await writeFile(
+      evidencePath,
+      `${JSON.stringify(
+        {
+          schema: 1,
+          repository,
+          provider: "source",
+          releaseBranch: "main",
+          producer: source,
+          source,
+          date: "2026-12-30",
+          publishedReleases: [
+            { tag: "v0.1.0", targetOid: baseline, draft: false, prerelease: false },
+          ],
+          pullRequests: [
+            {
+              number: 41,
+              state: "merged",
+              commitCount: 1,
+              base: { repository, ref: "main", sha: baseline },
+              head: { repository, ref: "feature-export", sha: source, tree },
+              landingKind: "squash",
+              landings: [source],
+              originalCommits: [
+                {
+                  sha: source,
+                  subject: "feat(export): add CSV export",
+                  author: "alice",
+                  gitAuthor: {
+                    name: "Fixture",
+                    email: "fixture@example.invalid",
+                  },
+                  parents: [baseline],
+                  tree,
+                  corroboration: { kind: "local-git" },
+                },
+              ],
+              requiredAction: null,
+            },
+          ],
+        },
+        null,
+        2,
+      )}\n`,
+      "utf8",
+    );
+    const before = fixture.git("status", "--porcelain");
+    const args = [
+      "plan",
+      "--json",
+      "--root",
+      fixture.root,
+      "--repository",
+      repository,
+      "--evidence",
+      evidencePath,
+    ];
+    const env = { ...process.env };
+    const first = await runBuilt(args, env);
+    const second = await runBuilt(args, env);
+
+    assert.equal(first.exitCode, 0, first.stderr);
+    assert.equal(second.exitCode, 0, second.stderr);
+    assert.equal(first.stdout, second.stdout);
+    const plan = JSON.parse(first.stdout);
+    assert.equal(plan.status, "planned");
+    assert.equal(plan.version, "0.2.0");
+    assert.match(plan.digest, /^sha256:[a-f0-9]{64}$/u);
+    assert.equal(fixture.git("status", "--porcelain"), before);
+  } finally {
+    await fixture.cleanup();
+  }
+});

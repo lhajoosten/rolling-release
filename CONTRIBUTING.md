@@ -20,9 +20,9 @@ pnpm verify
 
 Use `node --test tests/<file>.test.ts` for a focused test. Keep meaningful behavioral coverage at the lowest suitable level and include failure and edge cases.
 
-## V2 M0 architecture
+## V2 M1 architecture
 
-M0 is a read-only doctor baseline. The implementation is a strict TypeScript modular monolith:
+M1 keeps the read-only doctor and adds a read-only deterministic release planner. The implementation is a strict TypeScript modular monolith:
 
 - `src/domain/` owns pure release, version, configuration and doctor rules. It must not import Node IO, adapters, application or CLI modules.
 - `src/ports/` owns read-only capability contracts. It must not depend on adapters, application or CLI code.
@@ -32,11 +32,15 @@ M0 is a read-only doctor baseline. The implementation is a strict TypeScript mod
 
 `pnpm check:architecture` enforces these rules with dependency-cruiser `18.9.1`. The locally pinned `17.3.8` line cannot scan TypeScript `7.1.2`, so M0 uses the compatible pinned version rather than weakening the TypeScript gate. `.lint-gate/policy.json` mirrors the architecture roots for the hosted lint gate.
 
-The pure V1.3.3 release and version transforms live in `src/domain/release/` and `src/domain/versions/`. Filesystem-dependent V1 workspace glue was retired rather than copied into the domain. Do not add a second provider lifecycle or reintroduce legacy orchestration into M0.
+The pure V1.3.3 release and version transforms live in `src/domain/release/` and `src/domain/versions/`. Filesystem-dependent V1 workspace glue was retired rather than copied into the domain. Do not add a second provider lifecycle or reintroduce legacy orchestration into the V2 baseline.
 
 ## Doctor scope
 
 `release-log doctor` is read-only. It reports provider capability, protected `main` and `v*` policy, `release/next` write scope, CI identity, source-pin reachability, baseline, manifests, registry readiness and legacy review state with exact blocker codes. It must not mutate Git, forge or registry state, and it must not emit secret values.
+
+## Release-plan scope
+
+`release-log plan` is read-only. It combines an exact local first-parent Git range with a captured typed evidence file, then returns a deterministic planned, pending, no-release or blocked result with a SHA-256 digest. It must not mutate Git, forge or registry state, use wall-clock time, infer breaking changes from prose or render PR title/body content. Provider collection and proposal writes belong to later milestones; M1 consumes their typed evidence contracts.
 
 Tests use temporary Git repositories, controlled loopback HTTP responses, captured credential-free fixtures and synthetic registry data. Never use production credentials or perform hosted writes to exercise local tests.
 

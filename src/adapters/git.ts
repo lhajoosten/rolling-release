@@ -1,13 +1,15 @@
+import { isUtf8 } from "node:buffer";
 import { execFile } from "node:child_process";
 import { isFullGitObjectId } from "../domain/git/object-id.ts";
 import type { GitPort, GitSnapshot, GitTag } from "../ports/doctor.ts";
 
-interface CommandResult {
+export interface CommandResult {
   readonly ok: boolean;
+  readonly exitCode: number | null;
   readonly stdout: string;
 }
 
-function gitEnvironment(): NodeJS.ProcessEnv {
+export function gitEnvironment(): NodeJS.ProcessEnv {
   const environment: NodeJS.ProcessEnv = {
     ...process.env,
     GIT_NO_LAZY_FETCH: "1",
@@ -26,20 +28,30 @@ function gitEnvironment(): NodeJS.ProcessEnv {
   return environment;
 }
 
-function runGit(root: string, args: readonly string[]): Promise<CommandResult> {
+export function runGit(
+  root: string,
+  args: readonly string[],
+  options: { requireUtf8?: boolean } = {},
+): Promise<CommandResult> {
   return new Promise((resolveResult) => {
     execFile(
       "git",
       ["--no-pager", "--no-optional-locks", "--no-replace-objects", ...args],
       {
         cwd: root,
-        encoding: "utf8",
+        encoding: "buffer",
         timeout: 10_000,
         maxBuffer: 16 * 1024 * 1024,
         env: gitEnvironment(),
       },
       (error, stdout) => {
-        resolveResult({ ok: error === null, stdout: typeof stdout === "string" ? stdout : "" });
+        const exitCode =
+          error === null ? 0 : typeof error.code === "number" && !error.killed ? error.code : null;
+        resolveResult({
+          ok: error === null && (!options.requireUtf8 || isUtf8(stdout)),
+          exitCode,
+          stdout: stdout.toString("utf8"),
+        });
       },
     );
   });
