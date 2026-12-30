@@ -22,9 +22,9 @@ docker pull lhajoosten/rolling-release:v1.3.3
 
 ## Choose a provider
 
-| Provider        | Proposal and authentication                                                                                                      | Publication                                                            |
-| --------------- | -------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| GitHub Actions  | The release GitHub App maintains the release PR. Configure the app credentials in Actions.                                       | GitHub tag and release, with optional image publication to GHCR.       |
+| Provider        | Proposal and authentication                                                                                                      | Publication                                                              |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| GitHub Actions  | The release GitHub App maintains the release PR. Configure the app credentials in Actions.                                       | GitHub tag and release, with optional image publication to GHCR.         |
 | TanStack Source | In this repository, a protected CI job creates a draft with the native job identity. The branch and PR are checked before reuse. | Source tag and release, with separately verified Docker Hub publication. |
 
 ### GitHub Actions
