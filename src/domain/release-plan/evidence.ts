@@ -1,0 +1,206 @@
+import { isFullGitObjectId } from "../git/object-id.ts";
+import { canonicalJson } from "./planner.ts";
+import type {
+  NativePullRequestEvidence,
+  OriginalCommitEvidence,
+  PublishedReleaseEvidence,
+  ReleaseLandingKind,
+  ReleasePlanEvidence,
+} from "./model.ts";
+
+export class ReleasePlanEvidenceError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ReleasePlanEvidenceError";
+  }
+}
+
+const repositoryPattern = /^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.-]*$/u;
+const landingKinds = new Set<string>(["squash", "merge", "stacked-squash", "rebase"]);
+
+function isLandingKind(value: unknown): value is ReleaseLandingKind {
+  return typeof value === "string" && landingKinds.has(value);
+}
+
+function optionalText(value: unknown, path: string): string | null {
+  return value === null ? null : text(value, path);
+}
+
+function invalid(message: string): never {
+  throw new ReleasePlanEvidenceError(message);
+}
+
+function record(value: unknown, path: string): Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    invalid(`${path} must be an object`);
+  return Object.fromEntries(Object.entries(value));
+}
+
+function exact(value: unknown, path: string, allowed: readonly string[]): Record<string, unknown> {
+  const data = record(value, path);
+  const keys = Object.keys(data);
+  if (keys.length !== allowed.length || keys.some((key) => !allowed.includes(key)))
+    invalid(`${path} has missing or unknown fields`);
+  return data;
+}
+
+function text(value: unknown, path: string): string {
+  if (typeof value !== "string" || value.trim() !== value || value.length === 0)
+    invalid(`${path} must be a non-empty exact string`);
+  return value;
+}
+
+function oid(value: unknown, path: string): string {
+  if (!isFullGitObjectId(value)) invalid(`${path} must be a full Git object ID`);
+  return value;
+}
+
+function repository(value: unknown, path: string): string {
+  const result = text(value, path);
+  if (!repositoryPattern.test(result) || /[\r\n]/u.test(result))
+    invalid(`${path} must be an exact owner/name repository`);
+  return result;
+}
+
+function boolean(value: unknown, path: string): boolean {
+  if (typeof value !== "boolean") invalid(`${path} must be a boolean`);
+  return value;
+}
+
+function integer(value: unknown, path: string): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0)
+    invalid(`${path} must be a positive integer`);
+  return value;
+}
+
+function shaArray(value: unknown, path: string): readonly string[] {
+  if (!Array.isArray(value) || value.length === 0) invalid(`${path} must be a non-empty array`);
+  const result = value.map((item, index) => oid(item, `${path}[${String(index)}]`));
+  if (new Set(result).size !== result.length) invalid(`${path} contains duplicate object IDs`);
+  return result;
+}
+
+function date(value: unknown): string {
+  const result = text(value, "date");
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/u.exec(result);
+  if (!match?.[1] || !match[2] || !match[3]) invalid("date must be YYYY-MM-DD");
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (month < 1 || month > 12 || day < 1 || day > 31) invalid("date is not a calendar date");
+  const utc = new Date(Date.UTC(year, month - 1, day));
+  if (utc.getUTCFullYear() !== year || utc.getUTCMonth() !== month - 1 || utc.getUTCDate() !== day)
+    invalid("date is not a calendar date");
+  return result;
+}
+
+function publishedRelease(value: unknown, index: number): PublishedReleaseEvidence {
+  const path = `publishedReleases[${String(index)}]`;
+  const data = exact(value, path, ["tag", "targetOid", "draft", "prerelease"]);
+  return {
+    tag: text(data.tag, `${path}.tag`),
+    targetOid: oid(data.targetOid, `${path}.targetOid`),
+    draft: boolean(data.draft, `${path}.draft`),
+    prerelease: boolean(data.prerelease, `${path}.prerelease`),
+  };
+}
+
+function originalCommit(value: unknown, path: string): OriginalCommitEvidence {
+  const data = exact(value, path, ["sha", "subject", "author", "parents", "tree"]);
+  return {
+    sha: oid(data.sha, `${path}.sha`),
+    subject: text(data.subject, `${path}.subject`),
+    author: text(data.author, `${path}.author`),
+    parents: shaArray(data.parents, `${path}.parents`),
+    tree: oid(data.tree, `${path}.tree`),
+  };
+}
+
+function pullRequest(value: unknown, index: number): NativePullRequestEvidence {
+  const path = `pullRequests[${String(index)}]`;
+  const data = exact(value, path, [
+    "number",
+    "state",
+    "base",
+    "head",
+    "landingKind",
+    "landings",
+    "originalCommits",
+    "requiredAction",
+  ]);
+  if (data.state !== "merged") invalid(`${path}.state must be merged`);
+  const base = exact(data.base, `${path}.base`, ["repository", "ref", "sha"]);
+  const head = exact(data.head, `${path}.head`, ["repository", "ref", "sha", "tree"]);
+  const landingKind = data.landingKind;
+  if (!isLandingKind(landingKind)) invalid(`${path}.landingKind is not supported`);
+  const requiredAction = optionalText(data.requiredAction, `${path}.requiredAction`);
+  if (!Array.isArray(data.originalCommits) || data.originalCommits.length === 0)
+    invalid(`${path}.originalCommits must be a non-empty array`);
+
+  return {
+    number: integer(data.number, `${path}.number`),
+    state: "merged",
+    base: {
+      repository: repository(base.repository, `${path}.base.repository`),
+      ref: text(base.ref, `${path}.base.ref`),
+      sha: oid(base.sha, `${path}.base.sha`),
+    },
+    head: {
+      repository: repository(head.repository, `${path}.head.repository`),
+      ref: text(head.ref, `${path}.head.ref`),
+      sha: oid(head.sha, `${path}.head.sha`),
+      tree: oid(head.tree, `${path}.head.tree`),
+    },
+    landingKind,
+    landings: shaArray(data.landings, `${path}.landings`),
+    originalCommits: data.originalCommits.map((item, commitIndex) =>
+      originalCommit(item, `${path}.originalCommits[${String(commitIndex)}]`),
+    ),
+    requiredAction,
+  };
+}
+
+export function parseReleasePlanEvidence(value: unknown): ReleasePlanEvidence {
+  const data = exact(value, "evidence", [
+    "schema",
+    "repository",
+    "provider",
+    "releaseBranch",
+    "source",
+    "date",
+    "publishedReleases",
+    "pullRequests",
+  ]);
+  if (data.schema !== 1) invalid("evidence schema must be 1");
+  if (data.provider !== "source") invalid("evidence provider must be source");
+  if (data.releaseBranch !== "main") invalid("evidence releaseBranch must be main");
+  if (!Array.isArray(data.publishedReleases)) invalid("publishedReleases must be an array");
+  if (!Array.isArray(data.pullRequests)) invalid("pullRequests must be an array");
+  if (data.pullRequests.length > 1_000) invalid("pullRequests exceeds the supported range size");
+
+  const byNumber = new Map<number, NativePullRequestEvidence>();
+  const pullRequests = data.pullRequests
+    .map((item, index) => {
+      const pull = pullRequest(item, index);
+      const existing = byNumber.get(pull.number);
+      if (existing !== undefined) {
+        if (canonicalJson(existing) !== canonicalJson(pull))
+          invalid(`pullRequests contains contradictory records for PR #${pull.number}`);
+        return null;
+      }
+      byNumber.set(pull.number, pull);
+      return pull;
+    })
+    .filter((pull): pull is NativePullRequestEvidence => pull !== null);
+
+  return {
+    schema: 1,
+    repository: repository(data.repository, "repository"),
+    provider: "source",
+    releaseBranch: "main",
+    source: oid(data.source, "source"),
+    date: date(data.date),
+    publishedReleases: data.publishedReleases.map(publishedRelease),
+    pullRequests,
+  };
+}

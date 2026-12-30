@@ -2,12 +2,12 @@ import { execFile } from "node:child_process";
 import { isFullGitObjectId } from "../domain/git/object-id.ts";
 import type { GitPort, GitSnapshot, GitTag } from "../ports/doctor.ts";
 
-interface CommandResult {
+export interface CommandResult {
   readonly ok: boolean;
   readonly stdout: string;
 }
 
-function gitEnvironment(): NodeJS.ProcessEnv {
+export function gitEnvironment(): NodeJS.ProcessEnv {
   const environment: NodeJS.ProcessEnv = {
     ...process.env,
     GIT_NO_LAZY_FETCH: "1",
@@ -26,7 +26,7 @@ function gitEnvironment(): NodeJS.ProcessEnv {
   return environment;
 }
 
-function runGit(root: string, args: readonly string[]): Promise<CommandResult> {
+export function runGit(root: string, args: readonly string[]): Promise<CommandResult> {
   return new Promise((resolveResult) => {
     execFile(
       "git",

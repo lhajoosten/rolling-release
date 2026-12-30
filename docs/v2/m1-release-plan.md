@@ -1,0 +1,80 @@
+# M1 deterministic release-plan contract
+
+`release-log plan` is the read-only V2 planning entry point. It combines the exact local first-parent Git history with a captured typed evidence file and returns a stable JSON plan. It never writes to Git, the forge or a registry, never reads the wall clock and never calls a model.
+
+```sh
+node src/cli.ts plan \
+  --repository <owner/name> \
+  --root <checkout> \
+  --evidence <path> \
+  --json
+```
+
+The command exits `0` for `planned`, `pending` and `no-release` results. It exits `1` for `blocked` results. `--json` prints the complete versioned result; the default output is a concise human summary.
+
+## Evidence contract
+
+The evidence file is schema `1`. It records native provider facts that M1 cannot infer safely from Git alone. M1 validates and consumes these facts; M3 owns live provider collection and M4 owns proposal writes.
+
+```json
+{
+  "schema": 1,
+  "repository": "acme/widget",
+  "provider": "source",
+  "releaseBranch": "main",
+  "source": "<full Git object ID>",
+  "date": "2026-12-30",
+  "publishedReleases": [
+    {
+      "tag": "v1.2.3",
+      "targetOid": "<full Git object ID>",
+      "draft": false,
+      "prerelease": false
+    }
+  ],
+  "pullRequests": [
+    {
+      "number": 41,
+      "state": "merged",
+      "base": {
+        "repository": "acme/widget",
+        "ref": "main",
+        "sha": "<full Git object ID>"
+      },
+      "head": {
+        "repository": "acme/widget",
+        "ref": "feature-export",
+        "sha": "<full Git object ID>",
+        "tree": "<full Git object ID>"
+      },
+      "landingKind": "squash",
+      "landings": ["<full Git object ID>"],
+      "originalCommits": [
+        {
+          "sha": "<full Git object ID>",
+          "subject": "feat(export): add CSV export",
+          "author": "alice",
+          "parents": ["<full Git object ID>"],
+          "tree": "<full Git object ID>"
+        }
+      ],
+      "requiredAction": null
+    }
+  ]
+}
+```
+
+Every Git ID must be a full lowercase SHA-1 or SHA-256 OID and must match the inspected repository's native object format. Abbreviated, mixed-format, wrong-repository or malformed IDs block the plan. The plan digest is an independent SHA-256 digest of the canonical plan input and result; it is not a Git object ID.
+
+## Decisions
+
+- **Baseline:** the highest reachable strict `vX.Y.Z` tag wins after tag peeling and ancestry verification. A higher unreachable tag, ambiguous stable history or conflicting published record blocks. With no stable tag, reviewed `startSha` is the exclusive baseline. The first releasable version defaults to `0.1.0`.
+- **Membership:** the exact first-parent range from baseline to source must be covered once by verified native landings. Squash, merge, stacked-squash and explicit rebase mappings are supported. Original commit identity, not subject text or timestamps, deduplicates content. Missing, ambiguous or contradictory association blocks with a typed reason.
+- **Version:** `feat` is minor; `fix`, `perf` and `revert` are patch; an explicit `!` is major, or minor before `1.0`. The highest impact wins. Documentation and maintenance alone remain pending. Reviewed `targetMajor` can request the next major, including `1.0.0`. Unknown classifications block; breaking intent is never inferred from prose.
+- **Notes:** only verified original commit subjects are rendered. PR titles and bodies are not evidence fields. Entries use canonical Source PR links and verified authors. The fixed structure is version/date, `Summary`, `What changed` with Features, Bugfixes, Documentation and Maintenance, then `Breaking changes` and optional `Required actions`. Literal input is escaped. When a historical changelog exists, its bytes are preserved after the new section.
+
+## Determinism and limits
+
+Identical evidence, configuration and Git state produce byte-identical output. Evidence order does not affect the plan: pull requests and published records are canonicalized, and changes are ordered by PR number and original commit ID. The date is frozen in the evidence; the planner does not use `Date.now()`, random ordering or provider response order.
+
+M1 is Source-only and offline. It does not claim live provider qualification, hosted SHA-256 support, proposal writes, tagging, publication or AI normalization. Invalid historical subjects remain blocked until the separately reviewed normalization milestone supplies frozen, validated evidence.
