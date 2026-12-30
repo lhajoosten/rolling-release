@@ -1,0 +1,128 @@
+import { isFullGitObjectId } from "../../domain/git/object-id.ts";
+import type { ForgePort, ProbeResult } from "../../ports/doctor.ts";
+import { readSourceResponse } from "./http.ts";
+
+const defaultBaseUrl = "https://source.tanstack.com/api/v1/";
+const repositoryPattern = /^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.-]*$/u;
+const loopbackHosts = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+export interface SourceForgeOptions {
+  readonly repository: string;
+  readonly token?: string | undefined;
+  readonly baseUrl?: string | undefined;
+  readonly fetch?: typeof fetch;
+  readonly pause?: (milliseconds: number) => Promise<unknown>;
+}
+
+function normalizeBaseUrl(value: string): string {
+  const url = URL.parse(value);
+  if (
+    !url ||
+    (url.protocol !== "https:" && !(url.protocol === "http:" && loopbackHosts.has(url.hostname))) ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash ||
+    (url.pathname !== "/api/v1" && url.pathname !== "/api/v1/")
+  )
+    throw new Error(
+      "Source base URL must be an HTTPS /api/v1 endpoint (loopback HTTP is allowed for local fixtures).",
+    );
+  return `${url.origin}/api/v1/`;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export function createSourceForgePort(options: SourceForgeOptions): ForgePort {
+  if (!repositoryPattern.test(options.repository) || /[\r\n]/u.test(options.repository))
+    throw new Error("Source repository must be an exact owner/name value.");
+  const base = normalizeBaseUrl(options.baseUrl ?? defaultBaseUrl);
+  const fetcher = options.fetch ?? fetch;
+  const pause = options.pause;
+
+  const request = (path: string) => {
+    const url = base + path;
+    return readSourceResponse(
+      () =>
+        fetcher(url, {
+          method: "GET",
+          headers: {
+            accept: "application/json",
+            ...(options.token ? { authorization: `Bearer ${options.token}` } : {}),
+          },
+          redirect: "error",
+          signal: AbortSignal.timeout(10_000),
+        }),
+      pause === undefined ? {} : { pause },
+    );
+  };
+
+  const read = async (path: string): Promise<ProbeResult<unknown>> => {
+    let response: Response;
+    try {
+      response = await request(path);
+    } catch {
+      return { ok: false, reason: "unavailable" };
+    }
+    if (response.status === 401 || response.status === 403) {
+      await response.body?.cancel();
+      return { ok: false, reason: "unauthenticated" };
+    }
+    if (!response.ok) {
+      await response.body?.cancel();
+      return { ok: false, reason: "unavailable" };
+    }
+    try {
+      return { ok: true, value: await response.json() };
+    } catch {
+      return { ok: false, reason: "unavailable" };
+    }
+  };
+
+  const repositoryPath = `repos/${options.repository}`;
+
+  return {
+    kind: "source",
+    supported: true,
+    readRepository: () => read(repositoryPath),
+    readBranchRules: () => read(`${repositoryPath}/ci/rules`),
+    readTagRules: () => read(`${repositoryPath}/tag-rules`),
+    async readReleases() {
+      const result = await read(`${repositoryPath}/releases?limit=100`);
+      if (!result.ok) return result;
+      if (isRecord(result.value) && Array.isArray(result.value.releases))
+        return { ok: true, value: result.value.releases };
+      return result;
+    },
+    async commitExists(sha: string): Promise<ProbeResult<"exists" | "missing">> {
+      if (!isFullGitObjectId(sha)) return { ok: false, reason: "unavailable" };
+      let response: Response;
+      try {
+        response = await request(`${repositoryPath}/commits/${sha}`);
+      } catch {
+        return { ok: false, reason: "unavailable" };
+      }
+      if (response.status === 401 || response.status === 403) {
+        await response.body?.cancel();
+        return { ok: false, reason: "unauthenticated" };
+      }
+      if (response.status === 404) {
+        await response.body?.cancel();
+        return { ok: true, value: "missing" };
+      }
+      if (!response.ok) {
+        await response.body?.cancel();
+        return { ok: false, reason: "unavailable" };
+      }
+      try {
+        const value: unknown = await response.json();
+        if (isRecord(value) && value.sha === sha) return { ok: true, value: "exists" };
+      } catch {
+        // Malformed responses are reported as unavailable below.
+      }
+      return { ok: false, reason: "unavailable" };
+    },
+  };
+}

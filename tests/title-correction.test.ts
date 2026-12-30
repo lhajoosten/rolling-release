@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { suggestTitle } from "../src/release/title-correction.ts";
-import { parseReleaseConfig } from "../src/controller/config.ts";
+import { suggestTitle } from "../src/domain/release/title-correction.ts";
+import { parseReleaseConfig } from "../src/domain/config/release-config.ts";
 
 void test("correction defaults on and only a boolean can override it", () => {
   for (const contents of [null, "{}", '{"autoCorrectPrTitle":true}'])

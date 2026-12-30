@@ -1,8 +1,26 @@
 # Rolling Release
 
-Rolling Release turns merged GitHub PR titles into stable releases. One bot-owned PR accumulates the next changelog and workspace version updates. Merging that PR publishes its exact reviewed landing.
+Rolling Release turns merged pull requests into one reviewable stable release. V2 starts from the frozen V1.3.3 behavior and rebuilds the lifecycle as a strict TypeScript modular monolith.
 
-- [Set up a consumer](./consumer-setup.md)
-- [Operate the release workflows](./release-workflow.md)
+## V2 M0 baseline
+
+M0 provides the captured V1.3.3 evidence, strict domain/application/ports/adapters/CLI boundaries and a read-only doctor:
+
+```sh
+node src/cli.ts doctor --repository <owner/name>
+```
+
+- [V1.3.3 baseline evidence](./v2/baseline-evidence.md)
+- [Whole-codebase inventory](./v2/v1-inventory.md)
+- Captured regression fixtures: `tests/fixtures/captured/`
+
+Proposal planning, writes, tagging and publication are later milestones. The V1 guides below remain historical references for the published V1.3.3 lifecycle; their workflows and commands are not present on the V2 M0 branch.
+
+## Historical V1 references
+
+- [Consumer setup](./consumer-setup.md)
+- [Release workflow operations](./release-workflow.md)
 - [Container publication](./container-release.md)
+- [Source self-consumer](./source-self-consumer.md)
+- [Source pilot](./source-pilot.md)
 - [Release contract and examples](./spec/186-release-cycle.md)

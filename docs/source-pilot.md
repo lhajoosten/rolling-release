@@ -1,5 +1,7 @@
 # TanStack Source preview and pilot
 
+> **Historical V1.3.3 reference:** this private pilot used V1 Source commands that were removed on the V2 M0 branch. It remains evidence for the migration and authorization history, not an executable V2 workflow.
+
 [Issue 247](https://source.tanstack.com/@lhajoosten/rolling-release/issues/247) covers the migration. Source can preview releases and inspect a landed proposal. Production Source writes remain disabled. The write rehearsal is restricted to the approved private pilot. The corresponding architecture decision in `docs/adr/0006-source-release-cycle.md` records the verified API surface and the rollout gates.
 
 ## Preview with an installation

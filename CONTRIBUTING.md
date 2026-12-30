@@ -1,11 +1,43 @@
 # Contributing
 
-Use the Node version in `.node-version` and the pnpm version in `package.json`. Install with `pnpm install --frozen-lockfile`. Run `pnpm verify` for formatting, type-aware lint, strict TypeScript checks, the test suite, CLI compilation and the documentation build. Use `node --test tests/<file>.test.ts` for a focused test.
+Use the Node version in `.node-version` and the exact pnpm version in `package.json`. Install with `pnpm install --frozen-lockfile`.
 
-The CLI in `src/cli.ts` dispatches to Git and forge controllers. Native Source integration lives in `integrations/source/` and `.source/`. Maintain the GitHub consumer interface where callers pin released workflows. Release planning and Markdown rendering share a pure implementation in `src/release/core.ts`. Version adapters plan file changes before the controller writes them. Registry publication verifies and reuses an existing image by digest.
+Run the canonical verification suite:
 
-Tests use temporary Git repositories, controlled GitHub responses and synthetic registry data. Never use a production credential or publish a release to exercise local tests.
+```sh
+pnpm verify
+```
 
-Open development PRs in Source. Use the scoped conventional title required by
-[AGENTS.md](AGENTS.md). Add a `Required action:` line to the description when
-release readers need to act. See [provider examples](docs/examples/README.md).
+`verify` is an alias for `check`, which runs:
+
+1. `pnpm check:format`
+2. `pnpm check:lint`
+3. `pnpm check:types`
+4. `pnpm check:architecture`
+5. `pnpm test`
+6. `pnpm build`
+7. `pnpm docs:build`
+
+Use `node --test tests/<file>.test.ts` for a focused test. Keep meaningful behavioral coverage at the lowest suitable level and include failure and edge cases.
+
+## V2 M0 architecture
+
+M0 is a read-only doctor baseline. The implementation is a strict TypeScript modular monolith:
+
+- `src/domain/` owns pure release, version, configuration and doctor rules. It must not import Node IO, adapters, application or CLI modules.
+- `src/ports/` owns read-only capability contracts. It must not depend on adapters, application or CLI code.
+- `src/application/` orchestrates doctor use cases through ports. It must not import adapters or CLI code.
+- `src/adapters/` owns Git, Source, registry, workspace, CI and clock effects. It must not depend on CLI code.
+- `src/cli/` owns argument parsing, dependency composition and output formatting. `src/cli.ts` is the executable entrypoint.
+
+`pnpm check:architecture` enforces these rules with dependency-cruiser `18.9.1`. The locally pinned `17.3.8` line cannot scan TypeScript `7.1.2`, so M0 uses the compatible pinned version rather than weakening the TypeScript gate. `.lint-gate/policy.json` mirrors the architecture roots for the hosted lint gate.
+
+The pure V1.3.3 release and version transforms live in `src/domain/release/` and `src/domain/versions/`. Filesystem-dependent V1 workspace glue was retired rather than copied into the domain. Do not add a second provider lifecycle or reintroduce legacy orchestration into M0.
+
+## Doctor scope
+
+`release-log doctor` is read-only. It reports provider capability, protected `main` and `v*` policy, `release/next` write scope, CI identity, source-pin reachability, baseline, manifests, registry readiness and legacy review state with exact blocker codes. It must not mutate Git, forge or registry state, and it must not emit secret values.
+
+Tests use temporary Git repositories, controlled loopback HTTP responses, captured credential-free fixtures and synthetic registry data. Never use production credentials or perform hosted writes to exercise local tests.
+
+Open development pull requests in TanStack Source with `src`. Use the scoped Conventional Commit title required by [AGENTS.md](AGENTS.md). Add a `Required action:` line to the description when release readers need to act.

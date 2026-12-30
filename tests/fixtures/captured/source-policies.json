@@ -1,0 +1,175 @@
+{
+  "schema": 1,
+  "capturedAt": "2026-12-30T09:45:33Z",
+  "captureMethod": "Read-only TanStack Source REST API via authenticated src CLI",
+  "repositories": [
+    {
+      "repository": "lhajoosten/rolling-release",
+      "metadata": {
+        "id": "d980dbb9-ab0a-4bab-a390-280d782b5072",
+        "owner": "lhajoosten",
+        "name": "rolling-release",
+        "visibility": "public",
+        "objectFormat": "sha1",
+        "defaultBranch": "main",
+        "viewerCanAdminister": true,
+        "archived": false
+      },
+      "branchRules": [
+        {
+          "pattern": "main",
+          "requirePull": true,
+          "requiredChecks": ["hidden:lint-gate/scan"],
+          "requireUpToDate": true,
+          "skippedCountsAsPassed": false,
+          "requiredApprovals": 0,
+          "requireCodeOwnerApproval": false,
+          "dismissStaleApprovals": true,
+          "requireLinearHistory": true,
+          "requireConversationResolution": false,
+          "createdAt": 1798331167614,
+          "updatedAt": 1798409345036
+        }
+      ],
+      "tagRules": [
+        {
+          "pattern": "v*",
+          "createdAt": 1798403650657,
+          "updatedAt": 1798403650657
+        }
+      ]
+    },
+    {
+      "repository": "lhajoosten/lint-gate",
+      "metadata": {
+        "id": "0a40afb9-4aa3-4528-b69b-c4baccd57af0",
+        "owner": "lhajoosten",
+        "name": "lint-gate",
+        "visibility": "public",
+        "objectFormat": "sha1",
+        "defaultBranch": "main",
+        "viewerCanAdminister": true,
+        "archived": false
+      },
+      "branchRules": [
+        {
+          "pattern": "main",
+          "requirePull": true,
+          "requiredChecks": ["hidden:lint-gate/scan"],
+          "requireUpToDate": true,
+          "skippedCountsAsPassed": false,
+          "requiredApprovals": 0,
+          "requireCodeOwnerApproval": false,
+          "dismissStaleApprovals": true,
+          "requireLinearHistory": true,
+          "requireConversationResolution": false,
+          "createdAt": 1798404778942,
+          "updatedAt": 1798406109529
+        }
+      ],
+      "tagRules": [
+        {
+          "pattern": "v*",
+          "createdAt": 1798477266819,
+          "updatedAt": 1798477266819
+        }
+      ]
+    },
+    {
+      "repository": "lhajoosten/upkeep-bot",
+      "metadata": {
+        "id": "03ca10fc-3610-4ac7-8a2c-165105913f5a",
+        "owner": "lhajoosten",
+        "name": "upkeep-bot",
+        "visibility": "public",
+        "objectFormat": "sha1",
+        "defaultBranch": "main",
+        "viewerCanAdminister": true,
+        "archived": false
+      },
+      "branchRules": [
+        {
+          "pattern": "main",
+          "requirePull": true,
+          "requiredChecks": ["hidden:lint-gate/scan"],
+          "requireUpToDate": true,
+          "skippedCountsAsPassed": false,
+          "requiredApprovals": 0,
+          "requireCodeOwnerApproval": false,
+          "dismissStaleApprovals": true,
+          "requireLinearHistory": true,
+          "requireConversationResolution": false,
+          "createdAt": 1798404797935,
+          "updatedAt": 1798406136688
+        }
+      ],
+      "tagRules": [
+        {
+          "pattern": "v*",
+          "createdAt": 1798477270452,
+          "updatedAt": 1798477270452
+        }
+      ]
+    },
+    {
+      "repository": "lhajoosten/product-tree",
+      "metadata": {
+        "id": "65f6f987-039c-4e0f-b82c-3f9479bf11f8",
+        "owner": "lhajoosten",
+        "name": "product-tree",
+        "visibility": "public",
+        "objectFormat": "sha1",
+        "defaultBranch": "main",
+        "viewerCanAdminister": true,
+        "archived": false
+      },
+      "branchRules": [
+        {
+          "pattern": "main",
+          "requirePull": true,
+          "requiredChecks": ["hidden:lint-gate/scan"],
+          "requireUpToDate": true,
+          "skippedCountsAsPassed": false,
+          "requiredApprovals": 0,
+          "requireCodeOwnerApproval": false,
+          "dismissStaleApprovals": true,
+          "requireLinearHistory": true,
+          "requireConversationResolution": false,
+          "createdAt": 1798404785659,
+          "updatedAt": 1798405947788
+        }
+      ],
+      "tagRules": []
+    },
+    {
+      "repository": "lhajoosten/observabot",
+      "metadata": {
+        "id": "128c02d1-5ad4-4a17-99e8-c69533e76252",
+        "owner": "lhajoosten",
+        "name": "observabot",
+        "visibility": "private",
+        "objectFormat": "sha1",
+        "defaultBranch": "main",
+        "viewerCanAdminister": true,
+        "archived": false
+      },
+      "branchRules": [
+        {
+          "pattern": "main",
+          "requirePull": true,
+          "requiredChecks": ["hidden:lint-gate/scan"],
+          "requireUpToDate": true,
+          "skippedCountsAsPassed": false,
+          "requiredApprovals": 0,
+          "requireCodeOwnerApproval": false,
+          "dismissStaleApprovals": true,
+          "requireLinearHistory": true,
+          "requireConversationResolution": false,
+          "createdAt": 1798404783719,
+          "updatedAt": 1798407174099
+        }
+      ],
+      "tagRules": []
+    }
+  ]
+}

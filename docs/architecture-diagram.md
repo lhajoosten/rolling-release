@@ -1,5 +1,7 @@
 # Architecture diagram
 
+> **Historical V1.3.3 reference:** this diagram describes the published V1 lifecycle. The V2 M0 branch removes that orchestration and currently exposes only the read-only doctor; the V2 architecture is documented in `CONTRIBUTING.md` and `docs/v2/`.
+
 Rolling Release — reviewed release lifecycle
 
 ![Architecture diagram](assets/architecture-diagram.svg)

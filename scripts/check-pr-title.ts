@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { pullRequestImpact } from "../src/release/core.ts";
+import { pullRequestImpact } from "../src/domain/release/core.ts";
 
 // Keep untrusted text out of annotations, workflow commands and Markdown.
 const title = readFileSync(0, "utf8").replace(/\r?\n$/u, "");

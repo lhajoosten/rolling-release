@@ -1,0 +1,131 @@
+import { lstat, readdir, readFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import type { SourceEvidence, SourceWorkflowEvidence, WorkspacePort } from "../ports/doctor.ts";
+
+const manifestNames = new Set<string>([
+  "package.json",
+  "pnpm-lock.yaml",
+  "pnpm-workspace.yaml",
+  "package-lock.json",
+  "npm-shrinkwrap.json",
+  "bun.lock",
+  "bun.lockb",
+  "Cargo.toml",
+  "Cargo.lock",
+  "pyproject.toml",
+  "uv.lock",
+  "poetry.lock",
+]);
+
+const ignoredDirectories = new Set<string>([
+  ".git",
+  "node_modules",
+  "target",
+  ".venv",
+  "dist",
+  ".pnpm-store",
+  "coverage",
+  ".vitepress",
+]);
+
+function missing(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    (error.code === "ENOENT" || error.code === "ENOTDIR")
+  );
+}
+
+async function statOptional(path: string) {
+  try {
+    return await lstat(path);
+  } catch (error) {
+    if (missing(error)) return null;
+    throw error;
+  }
+}
+
+async function readWorkspaceFile(
+  root: string,
+  segments: readonly string[],
+): Promise<string | null> {
+  let current = resolve(root);
+  for (const [index, segment] of segments.entries()) {
+    if (!segment || segment === "." || segment === ".." || /[\\/]/u.test(segment))
+      throw new Error("Unsafe workspace path");
+    current = join(current, segment);
+    const info = await statOptional(current);
+    if (info === null) return null;
+    if (info.isSymbolicLink()) throw new Error(`Unsafe workspace symlink: ${segments.join("/")}`);
+    if (index < segments.length - 1 && !info.isDirectory()) return null;
+    if (index === segments.length - 1 && !info.isFile()) return null;
+  }
+  return readFile(current, "utf8");
+}
+
+async function fileExists(root: string, segments: readonly string[]): Promise<boolean> {
+  const value = await readWorkspaceFile(root, segments);
+  return value !== null;
+}
+
+async function workflowEvidence(root: string): Promise<SourceWorkflowEvidence[]> {
+  const directory = join(root, ".source", "workflows");
+  let entries;
+  try {
+    entries = await readdir(directory, { withFileTypes: true });
+  } catch (error) {
+    if (missing(error)) return [];
+    throw error;
+  }
+  const workflows: SourceWorkflowEvidence[] = [];
+  for (const entry of entries.toSorted((left, right) => (left.name < right.name ? -1 : 1))) {
+    if (!entry.isFile()) continue;
+    const content = await readWorkspaceFile(root, [".source", "workflows", entry.name]);
+    if (content !== null) workflows.push({ path: `.source/workflows/${entry.name}`, content });
+  }
+  return workflows;
+}
+
+async function collectManifests(
+  directory: string,
+  prefix: string,
+  manifests: string[],
+): Promise<void> {
+  let entries;
+  try {
+    entries = await readdir(directory, { withFileTypes: true });
+  } catch (error) {
+    if (missing(error)) return;
+    throw error;
+  }
+  for (const entry of entries.toSorted((left, right) => (left.name < right.name ? -1 : 1))) {
+    if (entry.isSymbolicLink()) continue;
+    const relative = prefix + entry.name;
+    if (entry.isDirectory()) {
+      if (ignoredDirectories.has(entry.name)) continue;
+      await collectManifests(join(directory, entry.name), relative + "/", manifests);
+      continue;
+    }
+    if (entry.isFile() && manifestNames.has(entry.name)) manifests.push(relative);
+  }
+}
+
+export function createWorkspacePort(root: string): WorkspacePort {
+  return {
+    readConfig: () => readWorkspaceFile(root, [".rolling-release", "config.json"]),
+    async readSourceEvidence(): Promise<SourceEvidence> {
+      const [workflows, lock] = await Promise.all([
+        workflowEvidence(root),
+        readWorkspaceFile(root, [".source", "src.lock"]),
+      ]);
+      return { workflows, lock };
+    },
+    hasLegacyReview: () => fileExists(root, [".rolling-release", "review.json"]),
+    async listManifests(): Promise<readonly string[]> {
+      const manifests: string[] = [];
+      await collectManifests(root, "", manifests);
+      return manifests.toSorted();
+    },
+  };
+}

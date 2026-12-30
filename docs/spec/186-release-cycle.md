@@ -1,5 +1,7 @@
 # Release cycle contract
 
+> **Historical V1.3.3 contract:** this document remains the authoritative frozen behavior reference for RR-001. V2 M0 preserves the pure deterministic rules used by the contract but does not yet expose proposal or publication commands.
+
 One stable release covers the merged PRs reachable between an exclusive reviewed boundary and an inclusive source on main. Git ancestry establishes membership. GitHub supplies PR identities, titles, available author credits and an optional required action. Capture these inputs in the release proposal so subsequent title edits cannot change reviewed release notes. [Issue #186](https://github.com/lhajoosten/rolling-release/issues/186)
 
 ## Golden acceptance example
