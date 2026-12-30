@@ -3,8 +3,7 @@ export type VersionScopeFailureKind =
   | "version-divergent"
   | "version-ambiguous"
   | "layout-unsupported"
-  | "input-unsafe"
-  | "lock-stale";
+  | "input-unsafe";
 
 /** A typed, structured rejection. The planner never guesses past a scope failure. */
 export class VersionScopeError extends Error {
