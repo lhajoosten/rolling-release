@@ -244,13 +244,10 @@ async function resolveBaseline(
   }
 
   const reachable: typeof stable = [];
-  let sawUnreachable = false;
   for (const tag of stable) {
     if (await ports.git.isAncestor(tag.commitSha, source)) reachable.push(tag);
-    else sawUnreachable = true;
   }
   if (reachable.length === 0) return { baseline: null, blockers: ["BASELINE_UNREACHABLE"] };
-  if (sawUnreachable) return { baseline: null, blockers: ["BASELINE_AMBIGUOUS"] };
   for (let index = 1; index < reachable.length; index++) {
     const higher = reachable[index - 1];
     const lower = reachable[index];
@@ -264,6 +261,11 @@ async function resolveBaseline(
 
   const selected = reachable[0];
   if (selected === undefined) return { baseline: null, blockers: ["BASELINE_UNREACHABLE"] };
+  const reachableCommits = new Set(reachable.map((tag) => tag.commitSha));
+  for (const tag of stable) {
+    if (!reachableCommits.has(tag.commitSha) && compareVersions(tag.parsed, selected.parsed) >= 0)
+      return { baseline: null, blockers: ["BASELINE_AMBIGUOUS"] };
+  }
   const publishedTarget = published.targets.get(selected.name);
   if (publishedTarget !== undefined && !publishedTarget.has(selected.commitSha))
     return { baseline: null, blockers: ["BASELINE_EVIDENCE_CONFLICT"] };
@@ -295,6 +297,33 @@ function membershipBlocked(
 
 function sameOidList(left: readonly string[], right: readonly string[]): boolean {
   return left.length === right.length && left.every((value, index) => value === right[index]);
+}
+
+function verifyOriginalHistory(
+  pull: ReleasePlanEvidence["pullRequests"][number],
+): BlockerInput | null {
+  const commits = new Map(pull.originalCommits.map((commit) => [commit.sha, commit]));
+  const expected = new Set(commits.keys());
+  const pending = [pull.head.sha];
+  const visited = new Set<string>();
+  let reachedBase = false;
+  while (pending.length > 0) {
+    const sha = pending.pop();
+    if (sha === undefined) continue;
+    if (sha === pull.base.sha) {
+      reachedBase = true;
+      continue;
+    }
+    if (!expected.has(sha)) return membershipBlocked("ASSOCIATION_CONFLICT");
+    if (visited.has(sha)) continue;
+    visited.add(sha);
+    const commit = commits.get(sha);
+    if (commit === undefined) return membershipBlocked("ASSOCIATION_CONFLICT");
+    pending.push(...commit.parents);
+  }
+  if (!reachedBase || visited.size !== pull.originalCommits.length)
+    return membershipBlocked("ASSOCIATION_CONFLICT");
+  return null;
 }
 
 async function verifyOriginalCommits(
@@ -335,6 +364,9 @@ async function verifyOriginalCommits(
       return membershipBlocked("ASSOCIATION_CONFLICT");
     localCommitCount += 1;
   }
+
+  const historyBlocker = verifyOriginalHistory(pull);
+  if (historyBlocker !== null) return historyBlocker;
 
   for (let index = 1; index < pull.originalCommits.length; index++) {
     const previous = pull.originalCommits[index - 1];

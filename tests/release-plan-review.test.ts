@@ -53,6 +53,36 @@ function original(
   };
 }
 
+function capturedOriginal(
+  subject: string,
+  parents: readonly string[],
+  capturedRepository = repository,
+) {
+  const raw = [
+    `tree ${tree}`,
+    ...parents.map((parent) => `parent ${parent}`),
+    "author Alice Example <alice@example.invalid> 1798584517 +0000",
+    "committer Alice Example <alice@example.invalid> 1798584517 +0000",
+    "",
+    subject,
+  ].join("\n");
+  const sha = createHash("sha256")
+    .update(`commit ${String(Buffer.byteLength(raw))}\u0000`)
+    .update(raw)
+    .digest("hex");
+  return {
+    sha,
+    commit: original(sha, subject, parents, {
+      corroboration: {
+        kind: "captured",
+        capturedAt: "2026-12-30T12:00:00Z",
+        repository: capturedRepository,
+        commitObject: Buffer.from(raw).toString("hex"),
+      },
+    }),
+  };
+}
+
 function evidence(pullRequests: readonly unknown[] = []) {
   return {
     schema: 1,
@@ -315,6 +345,79 @@ void test("[RR-005] Given a valid captured original object, When planned, Then i
   assert.equal(result.status, "planned", JSON.stringify(result, null, 2));
 });
 
+void test("[RR-005] Given a forked captured PR with an omitted ancestor, When planned, Then the incomplete history blocks", async () => {
+  const fork = "other/fork";
+  const missing = "d".repeat(64);
+  const fix = capturedOriginal("fix(export): retain settings", [missing], fork);
+  const result = await planRelease(
+    ports({
+      git: gitPort({
+        async readSnapshot() {
+          return {
+            ok: true,
+            reason: null,
+            objectFormat: "sha256",
+            branch: "main",
+            headSha: source,
+            tags: [{ name: "v1.10.0", objectSha: baseline, commitSha: baseline, peeled: false }],
+          };
+        },
+      }),
+      async readEvidence() {
+        return {
+          ...evidence([
+            squashPull([fix.commit], {
+              head: { repository: fork, ref: "feature", sha: fix.sha, tree },
+            }),
+          ]),
+          publishedReleases: [
+            { tag: "v1.10.0", targetOid: baseline, draft: false, prerelease: false },
+          ],
+        };
+      },
+    }),
+  );
+
+  assert.equal(result.status, "blocked", JSON.stringify(result, null, 2));
+});
+
+void test("[RR-005] Given a complete forked captured history, When planned, Then the verified base relationship is accepted", async () => {
+  const fork = "other/fork";
+  const breaking = capturedOriginal("feat(api)!: remove old API", [baseline], fork);
+  const fix = capturedOriginal("fix(export): retain settings", [breaking.sha], fork);
+  const result = await planRelease(
+    ports({
+      git: gitPort({
+        async readSnapshot() {
+          return {
+            ok: true,
+            reason: null,
+            objectFormat: "sha256",
+            branch: "main",
+            headSha: source,
+            tags: [{ name: "v1.10.0", objectSha: baseline, commitSha: baseline, peeled: false }],
+          };
+        },
+      }),
+      async readEvidence() {
+        return {
+          ...evidence([
+            squashPull([breaking.commit, fix.commit], {
+              head: { repository: fork, ref: "feature", sha: fix.sha, tree },
+            }),
+          ]),
+          publishedReleases: [
+            { tag: "v1.10.0", targetOid: baseline, draft: false, prerelease: false },
+          ],
+        };
+      },
+    }),
+  );
+
+  assert.equal(result.status, "planned", JSON.stringify(result, null, 2));
+  if (result.status === "planned") assert.equal(result.version, "2.0.0");
+});
+
 void test("[RR-005] Given inconsistent rebase mappings, When planned, Then cardinality and intermediate trees block", async () => {
   const secondOriginal = "2".repeat(64);
   const secondTree = "3".repeat(64);
@@ -452,6 +555,41 @@ void test("[RR-004] Given inverted reachable tag history, When planned, Then ord
   );
 
   assert.equal(result.status, "blocked");
+});
+
+void test("[RR-004] Given older unreachable historical tags, When planned, Then the highest reachable tag remains the baseline", async () => {
+  const older = "3".repeat(64);
+  const result = await planRelease(
+    ports({
+      git: gitPort({
+        async readSnapshot() {
+          return {
+            ok: true,
+            reason: null,
+            objectFormat: "sha256",
+            branch: "main",
+            headSha: source,
+            tags: [
+              { name: "v1.10.0", objectSha: source, commitSha: source, peeled: false },
+              { name: "v0.9.0", objectSha: older, commitSha: older, peeled: false },
+            ],
+          };
+        },
+        async isAncestor(left, right) {
+          return left === source && right === source;
+        },
+        async readFirstParentRange() {
+          return [];
+        },
+      }),
+      async readEvidence() {
+        return evidence([]);
+      },
+    }),
+  );
+
+  assert.equal(result.status, "no-release", JSON.stringify(result, null, 2));
+  if (result.status === "no-release") assert.equal(result.baseline?.reference, "v1.10.0");
 });
 
 void test("[RR-006] Given source-revision configuration, When planned, Then uncommitted workspace settings cannot authorize a major", async () => {
