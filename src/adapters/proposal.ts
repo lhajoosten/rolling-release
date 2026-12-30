@@ -38,6 +38,7 @@ import type { VersionScope } from "../domain/proposal/scope.ts";
 import { canonicalJson } from "../domain/release-plan/planner.ts";
 import type { PlannedReleasePlan } from "../domain/release-plan/model.ts";
 import type { ProposalGenerationInput, ProposalPort } from "../ports/proposal.ts";
+import { publishProposal } from "./proposal-output.ts";
 import { gitEnvironment } from "./git.ts";
 import {
   validateNativeEcosystems,
@@ -89,6 +90,7 @@ class ProposalGenerationError extends Error {
 
 export interface ProposalAdapterOptions {
   readonly validate?: NativeValidator;
+  readonly signal?: AbortSignal | undefined;
   readonly environment?: NodeJS.ProcessEnv;
 }
 
@@ -331,6 +333,9 @@ function pythonFlavor(
 ): "uv" | "poetry" {
   const root = scope.python;
   if (root === null) return "uv";
+  const prefix = root === "" ? "" : `${root}/`;
+  if (files.has(`${prefix}poetry.lock`)) return "poetry";
+  if (files.has(`${prefix}uv.lock`)) return "uv";
   const path = root === "" ? "pyproject.toml" : `${root}/pyproject.toml`;
   const file = files.get(path);
   if (file === undefined)
@@ -418,10 +423,12 @@ async function checkOutput(output: string): Promise<string> {
   if (
     output.length === 0 ||
     /[\p{Cc}\p{Cf}\\]/u.test(output) ||
-    output.split(/[\\/]/u).some((segment) => segment === "..")
+    output.split(/[\\/]/u).some((segment) => segment === ".." || segment.toLowerCase() === ".git")
   )
     throw new ProposalGenerationError("INPUT_UNSAFE", "The proposal output path is unsafe.");
   const absolute = resolve(output);
+  if (absolute === sep)
+    throw new ProposalGenerationError("INPUT_UNSAFE", "Invalid output directory.");
   const parts = absolute.split(sep).filter((part) => part.length > 0);
   let current: string = sep;
   for (const part of parts) {
@@ -456,32 +463,6 @@ async function checkOutput(output: string): Promise<string> {
   return absolute;
 }
 
-async function reserveOutput(output: string): Promise<void> {
-  await mkdir(dirname(output), { recursive: true });
-  try {
-    await mkdir(output);
-  } catch (error) {
-    if (errorCode(error) === "EEXIST")
-      throw new ProposalGenerationError(
-        "OUTPUT_CONFLICT",
-        "The proposal output location already exists.",
-      );
-    throw new ProposalGenerationError(
-      "INPUT_UNSAFE",
-      "The proposal output directory cannot be created.",
-    );
-  }
-}
-
-async function writeOutput(output: string, files: readonly OutputFile[]): Promise<void> {
-  for (const file of files) {
-    const target = join(output, ...file.path.split("/"));
-    await mkdir(dirname(target), { recursive: true });
-    await writeFile(target, file.bytes, { flag: "wx" });
-    await chmod(target, file.mode === "100755" ? 0o755 : 0o644);
-  }
-}
-
 function parseDiff(buffer: Buffer): string[] {
   if (!isUtf8(buffer))
     throw new ProposalGenerationError("INPUT_UNSAFE", "The Git diff contains invalid paths.");
@@ -505,12 +486,10 @@ async function generate(
   input: ProposalGenerationInput,
   validate: NativeValidator,
   environment: NodeJS.ProcessEnv,
+  signal?: AbortSignal,
 ): Promise<ReleaseProposalResult> {
   let temporary: string | null = null;
   let validationDirectory: string | null = null;
-  let output: string | null = null;
-  let outputCreated = false;
-  let completed = false;
 
   try {
     const format = input.plan.objectFormat;
@@ -543,7 +522,7 @@ async function generate(
       );
 
     const outputPath = await checkOutput(input.output);
-    output = outputPath;
+    if (signal?.aborted) return blocked("GENERATION_CANCELLED");
     temporary = await mkdtemp(join(tmpdir(), "rolling-release-proposal-tree-"));
     const repository = join(temporary, "repository");
     await git(root, [
@@ -551,7 +530,7 @@ async function generate(
       "core.hooksPath=/dev/null",
       "clone",
       "--quiet",
-      "--shared",
+      "--no-local",
       "--no-checkout",
       "--",
       resolve(root),
@@ -633,12 +612,15 @@ async function generate(
         scope: versions.scope,
         pythonFlavor: pythonFlavor(files, versions.scope),
         environment,
+        signal,
       };
       try {
         nativeValidations = await validate(nativeInput);
       } catch {
+        if (signal?.aborted) return blocked("GENERATION_CANCELLED");
         return blocked("VALIDATION_FAILED", "Native ecosystem validation could not be completed.");
       }
+      if (signal?.aborted) return blocked("GENERATION_CANCELLED");
       const failed = nativeValidations.find((validation) => !validation.ok);
       if (failed !== undefined)
         return blocked("VALIDATION_FAILED", `${failed.command}: ${failed.detail}`);
@@ -768,11 +750,17 @@ async function generate(
       validation: nativeValidations,
     };
     const resultDigest = digest(manifest);
-    const outputFiles = expectedChanges.map((path) => requiredOutput(files, path));
-    await reserveOutput(outputPath);
-    outputCreated = true;
-    await writeOutput(outputPath, outputFiles);
-    completed = true;
+    if (signal?.aborted) return blocked("GENERATION_CANCELLED");
+    await checkOutput(outputPath);
+    const outputFiles = new Map(expectedChanges.map((path) => [path, requiredOutput(files, path)]));
+    const failure = await publishProposal({
+      root,
+      source: input.plan.source,
+      output: outputPath,
+      signal,
+      write: (stage) => writeTreeFiles(stage, outputFiles),
+    });
+    if (failure) return blocked(failure);
     return { status: "proposed", manifest, digest: resultDigest };
   } catch (error) {
     if (error instanceof ProposalGenerationError)
@@ -785,8 +773,6 @@ async function generate(
       await rm(temporary, { recursive: true, force: true }).catch(() => undefined);
     if (validationDirectory !== null)
       await rm(validationDirectory, { recursive: true, force: true }).catch(() => undefined);
-    if (!completed && outputCreated && output !== null)
-      await rm(output, { recursive: true, force: true }).catch(() => undefined);
   }
 }
 
@@ -796,5 +782,5 @@ export function createProposalPort(
 ): ProposalPort {
   const validate = options.validate ?? validateNativeEcosystems;
   const environment = options.environment ?? process.env;
-  return { generate: (input) => generate(root, input, validate, environment) };
+  return { generate: (input) => generate(root, input, validate, environment, options.signal) };
 }

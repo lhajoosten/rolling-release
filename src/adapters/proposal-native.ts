@@ -1,4 +1,6 @@
 import { execFile } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { ProposalEcosystemValidation } from "../domain/proposal/model.ts";
@@ -10,6 +12,7 @@ export interface NativeValidationInput {
   readonly scope: VersionScope;
   readonly pythonFlavor: "uv" | "poetry";
   readonly environment?: NodeJS.ProcessEnv;
+  readonly signal?: AbortSignal | undefined;
 }
 
 export type NativeValidator = (
@@ -29,48 +32,50 @@ interface CommandResult {
   readonly detail: string;
 }
 
-const nativeEnvironmentKeys = [
-  "PATH",
-  "HOME",
-  "USERPROFILE",
-  "TMPDIR",
-  "TEMP",
-  "TMP",
-  "LANG",
-  "LC_ALL",
-  "LC_CTYPE",
-  "SYSTEMROOT",
-  "WINDIR",
-  "COMSPEC",
-  "PATHEXT",
-  "CARGO_HOME",
-  "RUSTUP_HOME",
-  "RUSTUP_TOOLCHAIN",
-  "UV_CACHE_DIR",
-  "POETRY_CACHE_DIR",
-  "NPM_CONFIG_CACHE",
-  "npm_config_cache",
-  "PNPM_HOME",
-  "BUN_INSTALL",
-] as const;
-
-function childEnvironment(environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  // Native tools need path and cache settings, never ambient forge or AI credentials.
-  const child: NodeJS.ProcessEnv = {};
-  for (const key of nativeEnvironmentKeys) {
-    const value = environment[key];
-    if (value !== undefined) child[key] = value;
+function childEnvironment(environment: NodeJS.ProcessEnv, home: string): NodeJS.ProcessEnv {
+  // Package managers consult dotfiles even when token variables are absent.
+  // Keep the installed Rust toolchain, never the caller's Cargo credentials.
+  const child: NodeJS.ProcessEnv = {
+    HOME: home,
+    USERPROFILE: home,
+    TMPDIR: home,
+    TEMP: home,
+    TMP: home,
+    CARGO_HOME: join(home, "cargo"),
+    UV_OFFLINE: "1",
+    RUSTUP_AUTO_INSTALL: "0",
+    POETRY_VIRTUALENVS_CREATE: "false",
+  };
+  if (environment.RUSTUP_HOME) child.RUSTUP_HOME = environment.RUSTUP_HOME;
+  else if (environment.HOME) child.RUSTUP_HOME = join(environment.HOME, ".rustup");
+  for (const key of [
+    "PATH",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "SYSTEMROOT",
+    "WINDIR",
+    "COMSPEC",
+    "PATHEXT",
+    "RUSTUP_TOOLCHAIN",
+  ]) {
+    if (environment[key] !== undefined) child[key] = environment[key];
   }
   return child;
 }
 
-function execute(spec: CommandSpec, environment: NodeJS.ProcessEnv): Promise<CommandResult> {
+function execute(
+  spec: CommandSpec,
+  environment: NodeJS.ProcessEnv,
+  signal?: AbortSignal,
+): Promise<CommandResult> {
   return new Promise((resolve) => {
     execFile(
       spec.executable,
       spec.args,
       {
         cwd: spec.cwd,
+        signal,
         encoding: "buffer",
         timeout: 30_000,
         maxBuffer: 16 * 1024 * 1024,
@@ -208,16 +213,22 @@ export async function validateNativeEcosystems(
   input: NativeValidationInput,
 ): Promise<readonly ProposalEcosystemValidation[]> {
   const specs = [...nodeSpecs(input), ...pythonSpecs(input), ...cargoSpecs(input)];
-  const environment = childEnvironment(input.environment ?? process.env);
-  const validations: ProposalEcosystemValidation[] = [];
-  for (const item of specs) {
-    const result = await execute(item, environment);
-    validations.push({
-      ecosystem: item.ecosystem,
-      command: item.command,
-      ok: result.ok,
-      detail: result.detail,
-    });
+  const home = await mkdtemp(join(tmpdir(), "rolling-release-validator-"));
+  try {
+    const environment = childEnvironment(input.environment ?? process.env, home);
+    const validations: ProposalEcosystemValidation[] = [];
+    for (const item of specs) {
+      input.signal?.throwIfAborted();
+      const result = await execute(item, environment, input.signal);
+      validations.push({
+        ecosystem: item.ecosystem,
+        command: item.command,
+        ok: result.ok,
+        detail: result.detail,
+      });
+    }
+    return validations;
+  } finally {
+    await rm(home, { recursive: true, force: true });
   }
-  return validations;
 }

@@ -1,6 +1,6 @@
 # M2 transactional proposal-tree contract
 
-`release-log propose` turns an already verified M1 plan into a local, reviewable proposal artifact. It is not a release writer: it does not create or update Git refs, Source refs, tags, releases, pull requests, images, or registry state.
+`release-log propose` turns a verified M1 plan into a local, reviewable proposal artifact. It leaves the source checkout, its Git objects and refs, hosted repositories, registries, and releases untouched. Choose a new output directory outside the checkout to keep generated files separate.
 
 ```sh
 node src/cli.ts propose \
@@ -11,13 +11,17 @@ node src/cli.ts propose \
   --json
 ```
 
-The command exits `0` for a `proposed` result and `1` for a `blocked` result. `--json` emits the complete manifest; without it, the CLI prints a concise human summary. The output directory must not already exist, and an existing path is never overwritten. The output contains the exact changed files, while the manifest describes the complete generated Git tree.
+The command exits `0` for `proposed` and `1` for `blocked`. With `--json` it emits the complete manifest. Otherwise it prints a concise summary. The output directory contains only the changed files. The manifest describes the complete generated Git tree.
 
 ## Source and plan binding
 
-The command reuses the captured evidence and the configuration read from the evidence's source revision. It requires the inspected checkout to be on `main` at exactly the planned source commit. A moved HEAD, a different branch, mismatched evidence identities, an unavailable object format, or an invalid plan blocks generation before an output is reserved.
+The command reads configuration from the source revision in the captured evidence. It requires the inspected checkout to be on `main` at exactly the planned source commit. A different branch, mismatched evidence identities, an unavailable object format, or an invalid plan blocks generation. It checks the branch and HEAD again immediately before publication. This detects a move during validation without taking a lock on the caller's Git refs.
 
-Version updates use the shared RR-009–RR-012 planner. The planner validates every participating manifest and lockfile before any output is written. Divergent versions, ambiguous ownership, dynamic Python versions, unsupported workspace layouts, binary inputs, symlinks, and unsafe paths reject the whole update rather than producing a partial proposal.
+All participating manifests and locks must agree before the shared planner produces a change set. It rejects duplicate JSON keys, divergent versions, ambiguous ownership, dynamic Python versions, unsupported layouts, binary inputs and unsafe paths.
+
+- A shared pnpm project lock must own exactly the root and member importers. Each declared local link must agree with its importer, specifier and target directory. A separate manager configuration document stays unchanged. A member lock outside the shared update blocks the transaction.
+- Python lock ownership follows `uv.lock` or `poetry.lock`, including when a uv project also has Poetry settings. A local Poetry path requires an unconditional declaration, a tracked member manifest and a matching directory record in the shared lock. Conditional, grouped and nested path sources are unsupported.
+- Each ecosystem resolves member paths relative to its configured root, including nested workspaces.
 
 ## Exact generated tree
 
@@ -35,7 +39,7 @@ The external JSON manifest binds:
 
 ## Native validation
 
-When a version ecosystem is present, validation runs in a separate disposable copy and records each command result. A failed or unavailable command blocks the proposal with `VALIDATION_FAILED`; raw command output and credentials are not included in the manifest.
+Native checks run in a separate disposable copy. A failed or unavailable command blocks the proposal with `VALIDATION_FAILED`. The manifest omits raw command output and credentials.
 
 | Ecosystem | Validation                                                                            |
 | --------- | ------------------------------------------------------------------------------------- |
@@ -46,15 +50,21 @@ When a version ecosystem is present, validation runs in a separate disposable co
 | Poetry    | `poetry check --lock` with interaction, cache, and plugins disabled                   |
 | Cargo     | `cargo metadata --locked --offline` after any required lockfile generation            |
 
-These checks require the corresponding native executables and any locally cached dependencies needed by an offline fixture. Native children receive only explicit path, home/cache, and locale settings; ambient forge or AI credentials are not forwarded. They do not require AI credentials, a model, hosted writes, or paid infrastructure. Unsupported or missing native tooling is an explicit operational limitation, not a successful validation.
+Install the required executables on `PATH`. Validators receive a fresh temporary home and cache, locale and executable lookup settings, and the installed Rust toolchain location. They do not inherit the caller's package-manager configuration, home directory or credential variables. Offline checks can fail if required packages are unavailable in this isolated environment.
+
+`poetry check --lock` checks freshness against dependency declarations. Poetry 2.1.4 accepts a lock with a matching content hash even if a package record is missing. The planner separately requires named lock records for unconditional project and transitive dependencies and checks local path identities and versions. These checks do not prove full dependency resolution, conditional marker satisfiability or a successful installation.
 
 ## Replay, conflicts, and cleanup
 
-Identical evidence, source-revision configuration, Git state, and native validation inputs produce byte-identical manifests. Replaying to a different new output directory therefore yields the same JSON result. An occupied output path reports `OUTPUT_CONFLICT`; concurrent invocations for one path allow exactly one reservation. Temporary repositories, validation copies, indexes, and incomplete output directories are cleaned up on success and failure paths.
+Identical evidence, source configuration, Git state and native validation inputs produce byte-identical manifests. Use a fresh destination for each replay. Raw `..` and `.git` path components are rejected before normalization. The command opens parent directories without following symlinks, writes all files in a private sibling directory, then publishes the directory in a single no-replace operation. An existing destination, even an empty directory created by a concurrent caller, yields `OUTPUT_CONFLICT`.
+
+Local publication currently requires Linux with `/proc/self/fd`, glibc `renameat2` with `RENAME_NOREPLACE`, filesystem support and a Node build with the experimental `node:ffi` builtin (tested on Node 26.15.1). If atomic publication is unavailable, the command blocks instead of falling back to an overwriting rename.
+
+Normal failures and cancellation during validation clean up disposable repositories, validation homes and staged files. `SIGINT` and `SIGTERM` request cancellation before publication. An uncatchable termination may leave private scratch data. Atomic visibility does not guarantee crash durability or receipt of the final JSON response.
 
 ## Acceptance coverage
 
-The executable scenarios map to the milestone criteria as follows:
+The table maps each criterion to its primary tests. `tests/proposal-evidence.test.ts` covers lock ownership and staged publication conflicts. `tests/integration/proposal.integration.test.ts` exercises the built CLI and can target a production-only tarball install via `RR_TEST_PACKED_CLI`. Its timing barriers and injected tool failures control races and command selection. Use the real native tools separately to verify package-manager behavior.
 
 | Criterion | Primary executable coverage                                                                                                                    |
 | --------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |

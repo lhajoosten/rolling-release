@@ -1,5 +1,6 @@
 import { isScalar, parse as parseYaml, parseAllDocuments } from "yaml";
 
+import { parseUniqueJson } from "../config/unique-json.ts";
 import { updateNpmLockVersion } from "../versions/npm-version.ts";
 import { updatePackageVersion, record } from "../versions/version-adapters.ts";
 import { VersionScopeError } from "./errors.ts";
@@ -29,7 +30,7 @@ function divergent(detail: string, path: string): VersionScopeError {
 function parseJsonObject(source: string, path: string, label: string): JsonObject {
   let value: unknown;
   try {
-    value = JSON.parse(source);
+    value = parseUniqueJson(source);
   } catch {
     throw unsupported(`${label} must be valid JSON.`, path);
   }
@@ -261,6 +262,18 @@ type PnpmSpecifier = {
   readonly updated: string;
 };
 
+function linkTarget(importer: string, version: string): string | null {
+  const segments = importer === "." ? [] : importer.split("/");
+  for (const part of version.slice("link:".length).split("/")) {
+    if (part === ".") continue;
+    if (part === "") return null;
+    if (part === "..") {
+      if (!segments.pop()) return null;
+    } else segments.push(part);
+  }
+  return segments.join("/") || ".";
+}
+
 function localPnpmSpecifier(
   entry: unknown,
   name: string,
@@ -288,8 +301,14 @@ function pnpmFieldSpecifiers(
   if (deps === undefined) return changes;
   if (!record(deps)) throw unsupported("Invalid pnpm dependencies.", path);
   for (const [name, lockEntry] of Object.entries(deps)) {
-    if (!workspace.members.has(name)) continue;
-    const { specifier } = localPnpmSpecifier(lockEntry, name, key, path);
+    const member = workspace.members.get(name);
+    if (!member) continue;
+    const { entry, specifier } = localPnpmSpecifier(lockEntry, name, key, path);
+    if (
+      typeof entry.version !== "string" ||
+      linkTarget(key, entry.version) !== (workspaceKey(member.path) || ".")
+    )
+      throw unsupported(`Wrong local pnpm link for ${name} in ${key}.`, path);
     const updated = rangeVersion(specifier, workspace.versions.previous, workspace.versions.next);
     if (updated !== specifier)
       changes.push({
@@ -340,11 +359,28 @@ function updatePnpmLock(source: string, workspace: Workspace, path: string): str
   if (project) assertDualPnpmLayout(config, project, path);
 
   const document = documents[project ? 1 : 0];
-  const changes = Object.entries(project ?? config).flatMap(([key, importer]) => {
+  const owned = new Map(
+    [...workspace.members.values()].map((member) => [workspaceKey(member.path) || ".", member]),
+  );
+  const projectImporters = project ?? config;
+  if (Object.keys(projectImporters).length !== owned.size)
+    throw unsupported("Missing or unexpected pnpm workspace importers.", path);
+  const changes = Object.entries(projectImporters).flatMap(([key, importer]) => {
+    const owner = owned.get(key);
+    if (!owner) throw unsupported(`Unowned pnpm importer ${key}.`, path);
     if (!record(importer)) throw unsupported("Invalid pnpm importer.", path);
-    return pnpmDependencyFields.flatMap((field) =>
-      pnpmFieldSpecifiers(importer[field], key, field, workspace, path),
-    );
+    return pnpmDependencyFields.flatMap((field) => {
+      const declared = owner.data[field];
+      const locked = importer[field];
+      for (const name of workspace.members.keys()) {
+        const requested = record(declared) ? declared[name] : undefined;
+        const entry = record(locked) ? locked[name] : undefined;
+        if (requested === undefined && entry === undefined) continue;
+        if (!record(entry) || entry.specifier !== requested)
+          throw unsupported(`Inconsistent local pnpm dependency ${name} in ${key}.`, path);
+      }
+      return pnpmFieldSpecifiers(locked, key, field, workspace, path);
+    });
   });
 
   if (!changes.length) return source;
@@ -472,6 +508,23 @@ function planWorkspace(
         `Tracked member manifest is missing: ${repoPath(relative)}.`,
         repoPath(relative),
       );
+    if (relative !== "package.json") {
+      const directory = workspaceKey(relative);
+      for (const lock of [
+        "package-lock.json",
+        "npm-shrinkwrap.json",
+        "bun.lock",
+        "bun.lockb",
+        "pnpm-lock.yaml",
+      ]) {
+        const memberLock = repoPath(`${directory}/${lock}`);
+        if (input.read(memberLock) !== null)
+          throw unsupported(
+            "A member lockfile would be outside the shared lock update.",
+            memberLock,
+          );
+      }
+    }
     const data = parseJsonObject(source, repoPath(relative), repoPath(relative));
     const name = data.name;
     if (typeof name !== "string" || name === "" || names.has(name))

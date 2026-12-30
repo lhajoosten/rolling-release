@@ -1,3 +1,4 @@
+import { parseUniqueJson } from "./unique-json.ts";
 import { isFullGitObjectId } from "../git/object-id.ts";
 import { parseTargetMajor } from "../release/core.ts";
 import { parseVersionDirectories, type VersionDirectories } from "../versions/version-paths.ts";
@@ -26,7 +27,7 @@ function releaseSettings(contents: string | null): Record<string, unknown> {
   if (contents === null) return {};
   let parsed: unknown;
   try {
-    parsed = JSON.parse(contents);
+    parsed = parseUniqueJson(contents);
   } catch {
     throw new Error(`Invalid JSON in ${path}`);
   }

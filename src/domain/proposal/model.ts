@@ -2,6 +2,8 @@ import type { GitObjectFormat } from "../git/object-id.ts";
 
 /** A release proposal blocker code. Every generated-proposal failure is typed. */
 export const PROPOSAL_BLOCKER_DEFINITIONS = {
+  GENERATION_CANCELLED: { message: "Proposal generation was interrupted before publication." },
+  PUBLICATION_UNAVAILABLE: { message: "Atomic no-replace directory publication is unavailable." },
   PLAN_BLOCKED: {
     message: "The verified release plan is blocked, so no proposal can be generated.",
   },

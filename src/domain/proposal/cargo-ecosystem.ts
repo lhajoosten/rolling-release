@@ -45,9 +45,7 @@ function cargoMembers(
 ): CargoPath[] | undefined {
   let data: JsonObject;
   try {
-    const parsed = getStaticTOMLValue(parseTOML(rootSource));
-    if (!record(parsed)) throw new Error("not a table");
-    data = parsed;
+    data = getStaticTOMLValue(parseTOML(rootSource));
   } catch {
     throw unsupported(
       "Cargo.toml must be valid TOML.",
@@ -79,8 +77,10 @@ function cargoMembers(
         root === "" ? pattern : `${root}/${pattern}`,
       );
     for (const path of matched) {
-      if (!isCargoManifest(path)) throw unsupported(`Unsafe Cargo workspace path: ${path}.`, path);
-      expanded.add(path);
+      const relative = root === "" ? path : path.slice(root.length + 1);
+      if (!isCargoManifest(relative))
+        throw unsupported(`Unsafe Cargo workspace path: ${path}.`, path);
+      expanded.add(relative);
     }
   }
   if (expanded.size > maxCargoMembers) throw unsupported("Too many Cargo workspace members.", root);

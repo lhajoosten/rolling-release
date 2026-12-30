@@ -1,6 +1,6 @@
 import { findPackageJSON } from "node:module";
 import { readFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { isAbsolute, resolve, sep } from "node:path";
 import { runDoctor } from "../application/doctor.ts";
 import { planRelease } from "../application/plan-release.ts";
 import { proposeRelease } from "../application/propose-release.ts";
@@ -245,10 +245,17 @@ async function runProposeCommand(args: readonly string[], runtime: CliRuntime): 
     return 1;
   }
   const evidencePath = resolve(root, parsed.options.evidence);
-  const output = resolve(root, parsed.options.output);
+  // Retain raw components until the adapter has checked for traversal.
+  const output = isAbsolute(parsed.options.output)
+    ? parsed.options.output
+    : root + sep + parsed.options.output;
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  process.on("SIGTERM", cancel);
+  process.on("SIGINT", cancel);
   try {
     const proposal = await proposeRelease(
-      createProposalPorts(root, repository, evidencePath, environment),
+      createProposalPorts(root, repository, evidencePath, environment, controller.signal),
       output,
     );
     runtime.stdout(
@@ -261,6 +268,9 @@ async function runProposeCommand(args: readonly string[], runtime: CliRuntime): 
     const message = error instanceof Error ? error.message : "unknown error";
     runtime.stderr(`propose: ${safeCliToken(message)}\n`);
     return 1;
+  } finally {
+    process.off("SIGTERM", cancel);
+    process.off("SIGINT", cancel);
   }
 }
 

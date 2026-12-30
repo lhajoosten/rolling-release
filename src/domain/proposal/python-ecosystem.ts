@@ -182,8 +182,7 @@ function uvWorkspaceMembers(
     for (const path of matched)
       paths.add(path.slice(input.root === "" ? 0 : input.root.length + 1));
   }
-  if (record(rootData.project) && typeof rootData.project.version === "string")
-    paths.add("pyproject.toml");
+  if (record(rootData.project)) paths.add("pyproject.toml");
   if (paths.size > maxUvWorkspaceMembers)
     throw unsupported("Too many uv workspace members.", repoPath("pyproject.toml"));
 
@@ -368,13 +367,21 @@ function poetryPathDependencies(data: JsonObject, manifestPath: string): [string
     )
   )
     throw unsupported("Conditional Poetry path dependencies are unsupported.", manifestPath);
-  return Object.entries(dependencies).filter(
+  const local = Object.entries(dependencies).filter(
     ([, value]) => record(value) && typeof value.path === "string",
   );
+  for (const [, value] of local) {
+    if (
+      record(value) &&
+      Object.keys(value).some((key) => !["path", "develop", "extras"].includes(key))
+    )
+      throw unsupported("A Poetry path dependency must be unconditional.", manifestPath);
+  }
+  return local;
 }
 
 function poetryMemberPath(context: PlanContext, dependency: unknown): string {
-  const { input, repoPath } = context;
+  const { repoPath } = context;
   if (!record(dependency) || typeof dependency.path !== "string")
     throw unsupported("Invalid Poetry path dependency.", repoPath("pyproject.toml"));
   const path = dependency.path.replace(/^\.\//u, "");
@@ -388,7 +395,7 @@ function poetryMemberPath(context: PlanContext, dependency: unknown): string {
       `Unsafe Poetry path dependency: ${dependency.path}.`,
       repoPath("pyproject.toml"),
     );
-  return input.root === "" ? path : `${input.root}/${path}`;
+  return path;
 }
 
 function validatePoetryMember(
@@ -411,10 +418,9 @@ function validatePoetryMember(
   )
     throw unsupported("Poetry path package name mismatch or duplicate.", manifestPath);
   if (
-    record(memberPoetry.dependencies) &&
-    Object.values(memberPoetry.dependencies).some(
-      (value) => record(value) && typeof value.path === "string",
-    )
+    containsPathDependency(memberPoetry.dependencies) ||
+    containsPathDependency(memberPoetry.group) ||
+    containsPathDependency(memberPoetry["dev-dependencies"])
   )
     throw unsupported("Nested Poetry path dependencies are unsupported.", manifestPath);
 }
@@ -478,6 +484,57 @@ function matchingPoetrySource(
   return true;
 }
 
+// Poetry's content-hash authenticates dependency declarations, not the package
+// list. Require a lock witness for each unconditional edge, without resolving.
+function checkPoetryGraph(
+  data: JsonObject,
+  packages: readonly unknown[],
+  local: ReadonlyMap<string, unknown>,
+  path: string,
+): void {
+  const names = new Set<string>();
+  const required = new Set<string>();
+  function collect(table: unknown) {
+    if (!record(table)) return;
+    for (const [name, spec] of Object.entries(table)) {
+      if (name === "python" || Array.isArray(spec)) continue;
+      if (
+        record(spec) &&
+        (spec.optional === true || "markers" in spec || "python" in spec || "platform" in spec)
+      )
+        continue;
+      required.add(normalizeName(name));
+    }
+  }
+  const poetry = record(data.tool) && record(data.tool.poetry) ? data.tool.poetry : {};
+  collect(poetry.dependencies);
+  collect(poetry["dev-dependencies"]);
+  if (record(poetry.group))
+    for (const group of Object.values(poetry.group)) if (record(group)) collect(group.dependencies);
+  const project = record(data.project) ? data.project : {};
+  if (Array.isArray(project.dependencies))
+    for (const requirement of project.dependencies) {
+      if (typeof requirement !== "string") throw unsupported("Invalid project requirement.", path);
+      const match = /^\s*([A-Za-z0-9._-]+)/u.exec(requirement);
+      if (!match?.[1]) throw unsupported("Invalid project requirement.", path);
+      const name = normalizeName(match[1]);
+      if (requirement.includes(";")) {
+        if (local.has(name)) throw unsupported("Conditional local project dependency.", path);
+        continue;
+      }
+      required.add(name);
+    }
+  for (const entry of packages) {
+    if (!record(entry) || typeof entry.name !== "string")
+      throw unsupported("Malformed Poetry lock package.", path);
+    names.add(normalizeName(entry.name));
+    collect(entry.dependencies);
+  }
+  for (const name of required)
+    if (!names.has(name))
+      throw divergent(`Poetry lock omits required package ${name}. Regenerate poetry.lock.`, path);
+}
+
 function planPoetry(
   context: PlanContext,
   manifestSource: string,
@@ -521,7 +578,7 @@ function planPoetry(
       nextVersion: input.nextVersion,
     });
     members.set(normalizeName(name), {
-      path: relative.slice(input.root === "" ? 0 : input.root.length + 1),
+      path: relative,
       version,
     });
     if (updated !== text) files.push({ path: repoPath(memberPath), content: updated });
@@ -573,6 +630,7 @@ function planPoetry(
   }
   if (found.size !== members.size) throw divergent("Poetry lock omits path projects.", lockPath);
 
+  checkPoetryGraph(rootData, packages, members, lockPath);
   let updatedLock = applyTextEdits(poetryLock, edits);
   const updatedData: unknown = getStaticTOMLValue(parseToml(updatedManifest, manifestPath));
   if (!record(updatedData)) throw unsupported("Invalid updated Poetry manifest.", manifestPath);
@@ -631,6 +689,11 @@ export function planPythonEcosystem(input: EcosystemInput): EcosystemPlan {
   if (uvWorkspace !== null && poetryLock !== null)
     throw unsupported(
       "Combining uv and Poetry workspaces is unsupported.",
+      repoPath("poetry.lock"),
+    );
+  if (poetryLock === null && poetryPathDependencies(rootData, repoPath("pyproject.toml")).length)
+    throw unsupported(
+      "Poetry path dependencies require their own poetry.lock.",
       repoPath("poetry.lock"),
     );
   if (uvWorkspace !== null)

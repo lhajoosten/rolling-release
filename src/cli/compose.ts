@@ -1,3 +1,4 @@
+import { parseUniqueJson } from "../domain/config/unique-json.ts";
 import { readFile } from "node:fs/promises";
 
 import { createCiPort } from "../adapters/ci.ts";
@@ -58,7 +59,7 @@ export function createPlanPorts(
     repository,
     provider: "source",
     git: createReleaseGitPort(root),
-    readEvidence: async () => JSON.parse(await readFile(evidencePath, "utf8")),
+    readEvidence: async () => parseUniqueJson(await readFile(evidencePath, "utf8")),
   };
 }
 
@@ -67,9 +68,10 @@ export function createProposalPorts(
   repository: string,
   evidencePath: string,
   environment: NodeJS.ProcessEnv = process.env,
+  signal?: AbortSignal,
 ): ReleaseProposalPorts {
   return {
     ...createPlanPorts(root, repository, evidencePath),
-    proposal: createProposalPort(root, { environment }),
+    proposal: createProposalPort(root, { environment, signal }),
   };
 }

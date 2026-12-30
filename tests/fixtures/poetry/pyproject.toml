@@ -1,0 +1,9 @@
+[tool.poetry]
+name = "app"
+version = "1.2.3"
+description = "fixture"
+authors = ["Test <x@example.invalid>"]
+[tool.poetry.dependencies]
+python = ">=3.12"
+localpkg = { path = "localpkg", develop = true }
+colorama = "0.4.6"
