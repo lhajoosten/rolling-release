@@ -1,8 +1,9 @@
 import { gitObjectFormat, isFullGitObjectId } from "../domain/git/object-id.ts";
-import type {
-  ReleaseGitCommit,
-  ReleaseGitSnapshot,
-  ReleasePlanGitPort,
+import {
+  ReleaseGitReadError,
+  type ReleaseGitCommit,
+  type ReleaseGitSnapshot,
+  type ReleasePlanGitPort,
 } from "../ports/release-plan.ts";
 import { runGit } from "./git.ts";
 import { parseObjectFormat, parseTagRecords, repositoryFromRemote } from "./release-git-records.ts";
@@ -19,7 +20,9 @@ async function readSnapshot(root: string): Promise<ReleaseGitSnapshot> {
       tags: [],
     };
   const shallow = await runGit(root, ["rev-parse", "--is-shallow-repository"]);
-  if (shallow.ok && shallow.stdout.trim() === "true")
+  if (!shallow.ok || !["true", "false"].includes(shallow.stdout.trim()))
+    throw new ReleaseGitReadError("Cannot determine Git history depth");
+  if (shallow.stdout.trim() === "true")
     return {
       ok: false,
       reason: "shallow-history",
@@ -100,7 +103,9 @@ async function readOriginRepository(root: string): Promise<string | null> {
 async function isAncestor(root: string, ancestor: string, descendant: string): Promise<boolean> {
   if (!isFullGitObjectId(ancestor) || !isFullGitObjectId(descendant)) return false;
   const result = await runGit(root, ["merge-base", "--is-ancestor", ancestor, descendant]);
-  return result.ok;
+  if (result.ok) return true;
+  if (result.exitCode === 1) return false;
+  throw new ReleaseGitReadError("Cannot determine Git ancestry");
 }
 
 async function readRevisionRange(
@@ -170,8 +175,21 @@ async function readTrackedFile(
   path: string,
 ): Promise<string | null> {
   if (!isFullGitObjectId(revision) || !safeTrackedPath(path)) return null;
-  const result = await runGit(root, ["show", `${revision}:${path}`]);
-  return result.ok ? result.stdout : null;
+  const entry = await runGit(root, [
+    "ls-tree",
+    "--full-tree",
+    "--format=%(objectmode)",
+    revision,
+    "--",
+    path,
+  ]);
+  if (!entry.ok) throw new ReleaseGitReadError("Cannot inspect tracked path");
+  if (entry.stdout === "") return null;
+  if (!["100644", "100755"].includes(entry.stdout.trim()))
+    throw new ReleaseGitReadError("Tracked path is not a regular file");
+  const result = await runGit(root, ["show", `${revision}:${path}`], { requireUtf8: true });
+  if (!result.ok) throw new ReleaseGitReadError("Cannot read tracked file");
+  return result.stdout;
 }
 
 export function createReleaseGitPort(root: string): ReleasePlanGitPort {

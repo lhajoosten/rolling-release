@@ -387,16 +387,21 @@ void test("[RR-006] Given an unknown classification, When the human plan runs, T
 void test("[RR-008] Given a different local origin, When plan runs, Then repository binding blocks", async () => {
   const fixture = await planFixture("sha1");
   try {
-    fixture.git("remote", "set-url", "origin", "https://source.tanstack.com/@other/widget");
-    const result = await runPlan(fixture);
-    const plan = JSON.parse(result.output);
+    for (const origin of [
+      "https://source.tanstack.com/@other/widget",
+      "https://elsewhere.invalid/@acme/widget",
+    ]) {
+      fixture.git("remote", "set-url", "origin", origin);
+      const result = await runPlan(fixture);
+      const plan = JSON.parse(result.output);
 
-    assert.equal(result.exitCode, 1);
-    assert.equal(plan.status, "blocked");
-    assert.deepEqual(
-      plan.blockers.map((blocker: { code: string }) => blocker.code),
-      ["REPOSITORY_MISMATCH"],
-    );
+      assert.equal(result.exitCode, 1);
+      assert.equal(plan.status, "blocked");
+      assert.deepEqual(
+        plan.blockers.map((blocker: { code: string }) => blocker.code),
+        ["REPOSITORY_MISMATCH"],
+      );
+    }
   } finally {
     await fixture.cleanup();
   }
@@ -531,6 +536,172 @@ void test("Given the plan CLI without JSON, When it succeeds, Then it prints a c
     assert.match(output.join(""), /Status: PLANNED/u);
     assert.match(output.join(""), /Version: v1\.3\.0/u);
     assert.match(output.join(""), /Digest: sha256:[a-f0-9]{64}/u);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+void test("[RR-004] Given an older published release, When its peeled tag is missing or disagrees, Then planning blocks", async () => {
+  const fixture = await planFixture("sha1");
+  try {
+    const { git, baseline, source, evidencePath, pullRequests } = fixture;
+    const older = git("rev-parse", "v1.2.3^");
+    const published = [
+      { tag: "v1.2.3", targetOid: baseline, draft: false, prerelease: false },
+      { tag: "v1.0.0", targetOid: older, draft: false, prerelease: false },
+    ];
+    const replay = async (targetOid: string) => {
+      await writeEvidence(evidencePath, {
+        schema: 1,
+        repository,
+        provider: "source",
+        releaseBranch: "main",
+        producer: source,
+        source,
+        date,
+        pullRequests,
+        publishedReleases: published.map((record) =>
+          record.tag === "v1.0.0" ? { ...record, targetOid } : record,
+        ),
+      });
+      return runPlan(fixture);
+    };
+    const missing = await replay(older);
+    git("tag", "-a", "v1.0.0", "-m", "history", older);
+    const wrong = await replay(baseline);
+    for (const result of [missing, wrong]) {
+      assert.equal(result.exitCode, 1);
+      assert.equal(JSON.parse(result.output).blockers[0].code, "BASELINE_EVIDENCE_CONFLICT");
+    }
+    const matching = await replay(older);
+    assert.equal(matching.exitCode, 0);
+    assert.equal(JSON.parse(matching.output).version, "1.3.0");
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+void test("[RR-004] Given a tag pointing to a tree, When Git cannot determine ancestry, Then the tag is not ignored", async () => {
+  const fixture = await planFixture("sha1");
+  try {
+    fixture.git("tag", "v1.0.0", "HEAD^{tree}");
+    const result = await runPlan(fixture);
+    assert.equal(result.exitCode, 1);
+    assert.equal(JSON.parse(result.output).blockers[0].code, "GIT_UNAVAILABLE");
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+void test("[RR-008] Given tracked files larger than the Git read limit, When planning, Then neither can silently disappear", async () => {
+  for (const path of [".rolling-release/config.json", "CHANGELOG.md"]) {
+    const fixture = await planFixture("sha1", 0);
+    try {
+      const { git, root, evidencePath } = fixture;
+      await writeFile(join(root, path), " ".repeat(16 * 1024 * 1024) + "{}");
+      git("add", path);
+      git("commit", "-m", "chore: record release evidence");
+      git("tag", "v1.2.4");
+      const source = git("rev-parse", "HEAD");
+      await writeEvidence(evidencePath, {
+        schema: 1,
+        repository,
+        provider: "source",
+        releaseBranch: "main",
+        producer: source,
+        source,
+        date,
+        publishedReleases: [],
+        pullRequests: [],
+      });
+      const result = await runPlan(fixture);
+      assert.equal(result.exitCode, 1, path);
+      assert.equal(JSON.parse(result.output).blockers[0].code, "GIT_UNAVAILABLE");
+    } finally {
+      await fixture.cleanup();
+    }
+  }
+});
+
+void test("[RR-005] Given sibling originals joined by a merge, When replayed in any order, Then both changes appear exactly once", async () => {
+  const fixture = await planFixture("sha256", 0);
+  try {
+    const { git, root, baseline, evidencePath } = fixture;
+    const original = (subject: string, parents: string[]) => {
+      const tree = git("write-tree");
+      const sha = git(
+        "commit-tree",
+        tree,
+        ...parents.flatMap((parent) => ["-p", parent]),
+        "-m",
+        subject,
+      );
+      return {
+        sha,
+        subject,
+        parents,
+        tree,
+        author: "alice",
+        gitAuthor: { name: "Fixture", email: "fixture@example.invalid" },
+        corroboration: { kind: "local-git" },
+      };
+    };
+    await writeFile(join(root, "first"), "breaking change");
+    git("add", "first");
+    const left = original("feat(api)!: remove method", [baseline]);
+    git("read-tree", baseline);
+    await writeFile(join(root, "second"), "patch");
+    git("add", "second");
+    const right = original("fix(cli): handle missing inputs", [baseline]);
+    git("add", "first");
+    const joined = original("Merge sibling topic", [left.sha, right.sha]);
+    for (const landingKind of ["merge", "squash"]) {
+      const source = original(
+        "Land topic",
+        landingKind === "merge" ? [baseline, joined.sha] : [baseline],
+      ).sha;
+      git("update-ref", "refs/heads/main", source);
+      const pull = (originalCommits: (typeof left)[]) => ({
+        number: 41,
+        state: "merged",
+        commitCount: originalCommits.length,
+        base: { repository, ref: "main", sha: baseline },
+        head: { repository, ref: "topic", sha: joined.sha, tree: joined.tree },
+        landingKind,
+        landings: [source],
+        originalCommits,
+        requiredAction: null,
+      });
+      const replay = async (...pullRequests: ReturnType<typeof pull>[]) => {
+        await writeEvidence(evidencePath, {
+          schema: 1,
+          repository,
+          provider: "source",
+          releaseBranch: "main",
+          producer: source,
+          source,
+          date,
+          publishedReleases: [],
+          pullRequests,
+        });
+        return runPlan(fixture);
+      };
+      const first = pull([left, right, joined]);
+      const reordered = pull([joined, right, left]);
+      const result = await replay(first);
+      assert.equal(result.exitCode, 0, result.output);
+      const plan = JSON.parse(result.output);
+      assert.equal(plan.version, "2.0.0");
+      assert.equal(plan.changes.length, 2);
+      assert.match(plan.notes, /remove method/u);
+      assert.match(plan.notes, /handle missing inputs/u);
+      assert.doesNotMatch(plan.notes, /Merge sibling topic/u);
+      assert.deepEqual(await replay(reordered), result);
+      assert.deepEqual(await replay(reordered, first), result);
+      const omitted = await replay(pull([right, joined]));
+      assert.equal(omitted.exitCode, 1);
+      assert.equal(JSON.parse(omitted.output).blockers[0].code, "ASSOCIATION_CONFLICT");
+    }
   } finally {
     await fixture.cleanup();
   }

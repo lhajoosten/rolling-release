@@ -24,7 +24,12 @@ import {
   type ReleasePlanResult,
   type OriginalCommitEvidence,
 } from "../domain/release-plan/model.ts";
-import type { ReleaseGitCommit, ReleaseGitTag, ReleasePlanPorts } from "../ports/release-plan.ts";
+import {
+  ReleaseGitReadError,
+  type ReleaseGitCommit,
+  type ReleaseGitTag,
+  type ReleasePlanPorts,
+} from "../ports/release-plan.ts";
 
 interface Baseline {
   readonly kind: "stable-tag" | "start-sha";
@@ -176,46 +181,6 @@ function stableTags(tags: readonly ReleaseGitTag[], format: GitObjectFormat) {
   });
 }
 
-interface PublishedReconciliation {
-  readonly conflicts: boolean;
-  readonly highest: readonly [bigint, bigint, bigint] | null;
-  readonly targets: Map<string, Set<string>>;
-}
-
-function reconcilePublished(evidence: ReleasePlanEvidence): PublishedReconciliation {
-  const byTag = new Map<string, PublishedReconciliationTargets>();
-  let highest: readonly [bigint, bigint, bigint] | null = null;
-  for (const release of evidence.publishedReleases) {
-    if (release.draft || release.prerelease) continue;
-    const match = stableTagName.exec(release.tag);
-    if (!match?.[1] || !match[2] || !match[3]) continue;
-    const version = `${match[1]}.${match[2]}.${match[3]}`;
-    const parsed = parseStableVersion(version);
-    if (parsed === null) continue;
-    const existing = byTag.get(release.tag);
-    if (existing === undefined)
-      byTag.set(release.tag, { targets: new Set([release.targetOid]), parsed });
-    else {
-      existing.targets.add(release.targetOid);
-      if (compareVersions(existing.parsed, parsed) !== 0) existing.conflicting = true;
-    }
-    if (highest === null || compareVersions(parsed, highest) > 0) highest = parsed;
-  }
-  const targets = new Map<string, Set<string>>();
-  let conflicts = false;
-  for (const [tag, entry] of byTag) {
-    targets.set(tag, entry.targets);
-    if (entry.targets.size > 1 || entry.conflicting) conflicts = true;
-  }
-  return { conflicts, highest, targets };
-}
-
-interface PublishedReconciliationTargets {
-  readonly targets: Set<string>;
-  parsed: readonly [bigint, bigint, bigint];
-  conflicting?: boolean;
-}
-
 async function resolveBaseline(
   ports: ReleasePlanPorts,
   source: string,
@@ -224,13 +189,19 @@ async function resolveBaseline(
   evidence: ReleasePlanEvidence,
   format: GitObjectFormat,
 ): Promise<{ baseline: Baseline | null; blockers: readonly ReleasePlanBlockerCode[] }> {
-  const published = reconcilePublished(evidence);
-  if (published.conflicts) return { baseline: null, blockers: ["BASELINE_EVIDENCE_CONFLICT"] };
-
   const stable = stableTags(tags, format);
-  if (stable.length === 0) {
-    if (published.targets.size > 0)
+  const targets = new Map<string, string>();
+  for (const tag of stable) {
+    if (targets.has(tag.name) && targets.get(tag.name) !== tag.commitSha)
       return { baseline: null, blockers: ["BASELINE_EVIDENCE_CONFLICT"] };
+    targets.set(tag.name, tag.commitSha);
+  }
+  for (const release of evidence.publishedReleases) {
+    if (release.draft || release.prerelease || !stableTagName.test(release.tag)) continue;
+    if (targets.get(release.tag) !== release.targetOid)
+      return { baseline: null, blockers: ["BASELINE_EVIDENCE_CONFLICT"] };
+  }
+  if (stable.length === 0) {
     const startSha = config.startSha;
     if (startSha === undefined) return { baseline: null, blockers: ["BASELINE_MISSING"] };
     if (gitObjectFormat(startSha) !== format)
@@ -266,17 +237,6 @@ async function resolveBaseline(
     if (!reachableCommits.has(tag.commitSha) && compareVersions(tag.parsed, selected.parsed) >= 0)
       return { baseline: null, blockers: ["BASELINE_AMBIGUOUS"] };
   }
-  const publishedTarget = published.targets.get(selected.name);
-  if (publishedTarget !== undefined && !publishedTarget.has(selected.commitSha))
-    return { baseline: null, blockers: ["BASELINE_EVIDENCE_CONFLICT"] };
-  const selectedVersion = parseStableVersion(selected.version);
-  if (
-    published.highest !== null &&
-    selectedVersion !== null &&
-    compareVersions(published.highest, selectedVersion) > 0
-  )
-    return { baseline: null, blockers: ["BASELINE_EVIDENCE_CONFLICT"] };
-
   return {
     baseline: {
       kind: "stable-tag",
@@ -331,8 +291,8 @@ async function verifyOriginalCommits(
   pull: ReleasePlanEvidence["pullRequests"][number],
   format: GitObjectFormat,
 ): Promise<BlockerInput | null> {
-  const last = pull.originalCommits.at(-1);
-  if (last === undefined || last.sha !== pull.head.sha || last.tree !== pull.head.tree)
+  const head = pull.originalCommits.find((commit) => commit.sha === pull.head.sha);
+  if (head === undefined || head.tree !== pull.head.tree)
     return membershipBlocked("ASSOCIATION_CONFLICT");
 
   let localCommitCount = 0;
@@ -368,14 +328,15 @@ async function verifyOriginalCommits(
   const historyBlocker = verifyOriginalHistory(pull);
   if (historyBlocker !== null) return historyBlocker;
 
-  for (let index = 1; index < pull.originalCommits.length; index++) {
-    const previous = pull.originalCommits[index - 1];
-    const current = pull.originalCommits[index];
-    if (previous === undefined || current === undefined || !current.parents.includes(previous.sha))
-      return membershipBlocked("ASSOCIATION_CONFLICT");
-  }
-  if (
-    pull.landingKind !== "rebase" &&
+  if (pull.landingKind === "rebase") {
+    let parent = pull.base.sha;
+    for (const commit of pull.originalCommits) {
+      if (commit.parents.length !== 1 || commit.parents[0] !== parent)
+        return membershipBlocked("ASSOCIATION_CONFLICT");
+      parent = commit.sha;
+    }
+    if (parent !== pull.head.sha) return membershipBlocked("ASSOCIATION_CONFLICT");
+  } else if (
     localCommitCount === pull.originalCommits.length &&
     pull.base.repository === pull.head.repository
   ) {
@@ -441,6 +402,7 @@ async function collectMembership(
   const originalOwners = new Map<string, number>();
   let previousPR: (typeof ordered)[number] | null = null;
   let previousSha = baseline.commitSha;
+  let mainAnchor = baseline.commitSha;
 
   for (const pull of ordered) {
     if (pull.base.repository !== evidence.repository)
@@ -457,6 +419,7 @@ async function collectMembership(
           blockers: [membershipBlocked("ASSOCIATION_CONFLICT")],
         };
     } else {
+      mainAnchor = pull.base.sha;
       if (pull.base.ref !== evidence.releaseBranch)
         return {
           changes: [],
@@ -547,6 +510,23 @@ async function collectMembership(
     if (originalBlocker !== null)
       return { changes: [], requiredActions: [], blockers: [originalBlocker] };
 
+    // Captured originals may not exist locally. Their verified graph ends at
+    // the stack's main base, so only later main history can overlap that graph.
+    const hasCaptured = pull.originalCommits.some(
+      (commit) => commit.corroboration.kind === "captured",
+    );
+    const priorCommits = new Set<string>();
+    if (hasCaptured && mainAnchor !== preLandingSha) {
+      const prior = await ports.git.readCommitRange(mainAnchor, preLandingSha);
+      if (prior === null || !prior.includes(preLandingSha) || mixesObjectFormats(prior, format))
+        return {
+          changes: [],
+          requiredActions: [],
+          blockers: [membershipBlocked("GIT_UNAVAILABLE")],
+        };
+      for (const sha of prior) priorCommits.add(sha);
+    }
+
     const seen = new Set<string>();
     let ordinary = 0;
     for (const commit of pull.originalCommits) {
@@ -558,7 +538,11 @@ async function collectMembership(
         };
       seen.add(commit.sha);
       originalOwners.set(commit.sha, pull.number);
-      if (await ports.git.isAncestor(commit.sha, preLandingSha))
+      const alreadyLanded =
+        commit.corroboration.kind === "captured"
+          ? priorCommits.has(commit.sha)
+          : await ports.git.isAncestor(commit.sha, preLandingSha);
+      if (alreadyLanded)
         return {
           changes: [],
           requiredActions: [],
@@ -715,6 +699,23 @@ export async function planRelease(ports: ReleasePlanPorts): Promise<ReleasePlanR
   } catch {
     return blockedFacts(ports, "EVIDENCE_INVALID");
   }
+  try {
+    return await planFromEvidence(ports, evidence);
+  } catch (error) {
+    if (!(error instanceof ReleaseGitReadError)) throw error;
+    return blockedFacts(ports, "GIT_UNAVAILABLE", {
+      producer: evidence.producer,
+      source: evidence.source,
+      date: evidence.date,
+      evidence,
+    });
+  }
+}
+
+async function planFromEvidence(
+  ports: ReleasePlanPorts,
+  evidence: ReleasePlanEvidence,
+): Promise<ReleasePlanResult> {
   if (evidence.repository !== ports.repository || evidence.provider !== ports.provider)
     return blockedFacts(ports, "REPOSITORY_MISMATCH", {
       producer: evidence.producer,
@@ -761,7 +762,8 @@ export async function planRelease(ports: ReleasePlanPorts): Promise<ReleasePlanR
   try {
     const rawConfig = await ports.git.readTrackedFile(evidence.source, configPath);
     config = parseReleaseConfig(rawConfig);
-  } catch {
+  } catch (error) {
+    if (error instanceof ReleaseGitReadError) throw error;
     return blockedFacts(ports, "CONFIG_INVALID", {
       producer: evidence.producer,
       source: evidence.source,
@@ -774,7 +776,8 @@ export async function planRelease(ports: ReleasePlanPorts): Promise<ReleasePlanR
   let historicalChangelog: string | null = null;
   try {
     historicalChangelog = await ports.git.readTrackedFile(evidence.source, changelogPath);
-  } catch {
+  } catch (error) {
+    if (error instanceof ReleaseGitReadError) throw error;
     return blockedFacts(ports, "EVIDENCE_INVALID", {
       producer: evidence.producer,
       source: evidence.source,

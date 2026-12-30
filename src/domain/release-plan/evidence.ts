@@ -187,6 +187,15 @@ function pullRequest(value: unknown, index: number): NativePullRequestEvidence {
   if (commitCount !== data.originalCommits.length)
     invalid(`${path}.commitCount must equal the originalCommits length`);
 
+  const originalCommits = data.originalCommits.map((item, commitIndex) =>
+    originalCommit(item, `${path}.originalCommits[${String(commitIndex)}]`),
+  );
+  // Rebase positions bind originals to landings. Other strategies describe a graph.
+  if (landingKind !== "rebase")
+    originalCommits.sort((left, right) =>
+      left.sha === right.sha ? 0 : left.sha < right.sha ? -1 : 1,
+    );
+
   return {
     number: integer(data.number, `${path}.number`),
     state: "merged",
@@ -204,9 +213,7 @@ function pullRequest(value: unknown, index: number): NativePullRequestEvidence {
     },
     landingKind,
     landings: shaArray(data.landings, `${path}.landings`),
-    originalCommits: data.originalCommits.map((item, commitIndex) =>
-      originalCommit(item, `${path}.originalCommits[${String(commitIndex)}]`),
-    ),
+    originalCommits,
     requiredAction,
   };
 }

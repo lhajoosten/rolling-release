@@ -226,3 +226,24 @@ void test("[RR-005] Given merged history, When ranges and commits are read, Then
     assert.equal(await port.readTrackedFile("not-a-sha", "CHANGELOG.md"), null);
   });
 });
+
+void test("[RR-008] Given unreadable tracked bytes or a directory, When inspected, Then neither is an absent file", async () => {
+  await withGitRepo(async (root, git) => {
+    initRepo(git);
+    await mkdir(join(root, "docs"));
+    await writeFile(join(root, "docs", "CHANGELOG.md"), Buffer.from([0x61, 0xff]));
+    git("add", "docs");
+    git("commit", "-m", "chore: record changelog");
+    const sha = git("rev-parse", "HEAD");
+    const port = createReleaseGitPort(root);
+    await assert.rejects(
+      port.readTrackedFile(sha, "docs/CHANGELOG.md"),
+      /Cannot read tracked file/u,
+    );
+    await assert.rejects(port.readTrackedFile(sha, "docs"), /regular file/u);
+    await assert.rejects(
+      port.readTrackedFile("d".repeat(40), "missing.txt"),
+      /inspect tracked path/u,
+    );
+  });
+});

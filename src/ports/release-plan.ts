@@ -35,6 +35,9 @@ export type ReleaseGitSnapshot =
       readonly tags: readonly [];
     };
 
+/** A failed Git read is distinct from a negative ancestry test or an absent path. */
+export class ReleaseGitReadError extends Error {}
+
 export interface ReleasePlanGitPort {
   readSnapshot(): Promise<ReleaseGitSnapshot>;
   readOriginRepository(): Promise<string | null>;

@@ -42,8 +42,11 @@ export function parseTagRecords(stdout: string, format: GitObjectFormat): Releas
 
 export function repositoryFromRemote(value: string): string | null {
   const normalized = value.trim().replace(/\.git$/u, "");
-  const scp = /^git@[^:]+:([^/]+\/[^/]+)$/u.exec(normalized);
+  const scp = /^git@source\.tanstack\.com:@?([^/]+\/[^/]+)$/u.exec(normalized);
   if (scp?.[1]) return scp[1];
-  const url = /^[a-z][a-z0-9+.-]*:\/\/[^/]+\/(@)?([^/]+\/[^/]+)$/u.exec(normalized);
-  return url?.[2] ?? null;
+  const url =
+    /^(?:https|ssh):\/\/(?:[^@/]+@)?source\.tanstack\.com(?::\d+)?\/@?([^/]+\/[^/]+)$/u.exec(
+      normalized,
+    );
+  return url?.[1] ?? null;
 }

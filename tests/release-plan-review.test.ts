@@ -1011,3 +1011,36 @@ void test("[RR-008] Given producer identity, When planned, Then it is bound into
   assert.equal(second.producer, "d".repeat(64));
   assert.notEqual(first.digest, second.digest);
 });
+
+void test("[RR-005] Given captured work on an older base, When prior history overlaps or cannot be read, Then planning blocks", async () => {
+  const older = "d".repeat(64);
+  const captured = capturedOriginal("feat(api)!: remove method", [older]);
+  const pull = squashPull([captured.commit], {
+    base: { repository, ref: "main", sha: older },
+    head: { repository, ref: "feature", sha: captured.sha, tree },
+  });
+  for (const prior of [[captured.sha, baseline], null, [], [baseline]]) {
+    const result = await planRelease(
+      ports({
+        git: taggedGit({
+          async isAncestor(left, right) {
+            return left === baseline || (left === older && right === baseline);
+          },
+          async readCommitRange(from, to) {
+            assert.equal(from, older);
+            assert.equal(to, baseline);
+            return prior;
+          },
+        }),
+        async readEvidence() {
+          return evidence([pull]);
+        },
+      }),
+    );
+    if (prior === null || prior.length === 0)
+      assert.equal(result.blockers[0]?.code, "GIT_UNAVAILABLE");
+    else if (prior.includes(captured.sha))
+      assert.equal(result.blockers[0]?.code, "ASSOCIATION_CONFLICT");
+    else assert.equal(result.status, "planned");
+  }
+});
