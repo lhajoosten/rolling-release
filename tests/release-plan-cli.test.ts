@@ -124,11 +124,16 @@ async function writeEvidence(path: string, value: unknown): Promise<void> {
   await writeFile(path, `${JSON.stringify(value, null, 2)}\n`, "utf8");
 }
 
-async function runPlan(fixture: PlanFixture, evidencePath = fixture.evidencePath) {
+async function runPlan(
+  fixture: { readonly root: string; readonly evidencePath?: string },
+  evidencePath?: string,
+) {
+  const target = evidencePath ?? fixture.evidencePath;
+  if (target === undefined) throw new Error("Plan evidence path is required");
   const output: string[] = [];
   const errors: string[] = [];
   const exitCode = await runCli(
-    ["plan", "--json", "--repository", repository, "--evidence", evidencePath],
+    ["plan", "--json", "--repository", repository, "--evidence", target],
     {
       cwd: fixture.root,
       env: {},
@@ -219,6 +224,93 @@ void test("[RR-005] Given a genuine base outside landing ancestry, When plan run
   } finally {
     await fixture.cleanup();
   }
+});
+
+void test("[RR-005] Given an older claimed base that includes released history, When plan runs, Then it blocks", async () => {
+  const fixture = await gitFixture();
+  const { git, root } = fixture;
+  init(git, "sha1");
+  git("remote", "add", "origin", `https://source.tanstack.com/@${repository}`);
+  await mkdir(join(root, ".rolling-release"), { recursive: true });
+  await writeFile(join(root, ".rolling-release", "config.json"), "{}\n", "utf8");
+  git("add", ".rolling-release/config.json");
+  git("commit", "-m", "chore: configure releases");
+  const oldBase = git("rev-parse", "HEAD");
+  git("commit", "--allow-empty", "-m", "feat(api)!: remove old API");
+  const released = git("rev-parse", "HEAD");
+  git("tag", "v2.0.0", released);
+  git("commit", "--allow-empty", "-m", "fix(export): retain settings");
+  const landing = git("rev-parse", "HEAD");
+  const tree = git("rev-parse", "HEAD^{tree}");
+  const head = execFileSync(
+    "git",
+    ["commit-tree", tree, "-p", released, "-m", "fix(export): retain settings"],
+    {
+      cwd: root,
+      encoding: "utf8",
+      env: {
+        ...gitEnvironment(),
+        GIT_AUTHOR_DATE: "2026-12-29T10:00:00+00:00",
+        GIT_COMMITTER_DATE: "2026-12-29T10:00:00+00:00",
+      },
+    },
+  ).trim();
+
+  const evidence = {
+    schema: 1,
+    repository,
+    provider: "source",
+    releaseBranch: "main",
+    producer: landing,
+    source: landing,
+    date,
+    publishedReleases: [{ tag: "v2.0.0", targetOid: released, draft: false, prerelease: false }],
+    pullRequests: [
+      {
+        number: 42,
+        state: "merged",
+        commitCount: 2,
+        base: { repository, ref: "main", sha: oldBase },
+        head: { repository, ref: "feature-export", sha: head, tree },
+        landingKind: "squash",
+        landings: [landing],
+        originalCommits: [
+          {
+            sha: released,
+            subject: "feat(api)!: remove old API",
+            author: "alice",
+            gitAuthor: { name: "Fixture", email: "fixture@example.invalid" },
+            parents: [oldBase],
+            tree,
+            corroboration: { kind: "local-git" },
+          },
+          {
+            sha: head,
+            subject: "fix(export): retain settings",
+            author: "alice",
+            gitAuthor: { name: "Fixture", email: "fixture@example.invalid" },
+            parents: [released],
+            tree,
+            corroboration: { kind: "local-git" },
+          },
+        ],
+        requiredAction: null,
+      },
+    ],
+  };
+  const path = join(root, "old-base-evidence.json");
+  await writeEvidence(path, evidence);
+
+  const result = await runPlan(fixture, path);
+  const plan = JSON.parse(result.output);
+
+  assert.equal(plan.status, "blocked", `${result.errors}\n${result.output}`);
+  assert.deepEqual(
+    plan.blockers.map((blocker: { code: string }) => blocker.code),
+    ["ASSOCIATION_CONFLICT"],
+  );
+  await rm(path, { force: true });
+  await fixture.cleanup();
 });
 
 void test("[RR-006] Given uncommitted configuration, When plan runs, Then the source revision governs", async () => {

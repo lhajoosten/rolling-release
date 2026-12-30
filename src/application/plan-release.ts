@@ -485,6 +485,10 @@ async function collectMembership(
         blockers: [membershipBlocked("ASSOCIATION_CONFLICT")],
       };
 
+    // The claimed base only needs to be an ancestor of the previous landing, so it
+    // can predate released history. Original commits already reachable from that
+    // pre-landing history are released work and cannot be re-attributed to this PR.
+    const preLandingSha = previousSha;
     for (const [index, landing] of pull.landings.entries()) {
       const rangeIndex = range.indexOf(landing);
       if (rangeIndex === -1)
@@ -554,6 +558,12 @@ async function collectMembership(
         };
       seen.add(commit.sha);
       originalOwners.set(commit.sha, pull.number);
+      if (await ports.git.isAncestor(commit.sha, preLandingSha))
+        return {
+          changes: [],
+          requiredActions: [],
+          blockers: [membershipBlocked("ASSOCIATION_CONFLICT")],
+        };
       if (commit.parents.length > 1) continue;
       if (isReleaseWrapper(commit.subject))
         return {

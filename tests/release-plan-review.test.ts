@@ -509,6 +509,156 @@ void test("[RR-005] Given a base outside landing ancestry, When planned, Then ev
   }
 });
 
+void test("[RR-005] Given an older claimed base covering released history, When planned, Then every evidence mode blocks", async () => {
+  const oldBase = "d".repeat(64);
+  const intermediateLanding = "7".repeat(64);
+  const releasedSubject = "feat(api)!: remove old API";
+  const fixSubject = "fix(export): retain settings";
+  const fork = "other/fork";
+  const forkedFix = capturedOriginal(fixSubject, [baseline], fork);
+  // The released breaking commit carries the baseline tag and the claimed base is an
+  // older ancestor, so the claimed footprint would re-include already-released work.
+  const releasedAncestry = (left: string, right: string) =>
+    left === right || left === baseline || (left === oldBase && right === baseline);
+  const cases: readonly {
+    readonly label: string;
+    readonly git: ReleasePlanGitPort;
+    readonly pull: unknown;
+  }[] = [
+    {
+      label: "local",
+      git: taggedGit({
+        async isAncestor(left, right) {
+          return releasedAncestry(left, right);
+        },
+        async readCommitRange() {
+          return [baseline, head];
+        },
+        async readCommit(sha) {
+          if (sha === baseline) return gitCommit(baseline, [oldBase], releasedSubject);
+          if (sha === head) return gitCommit(head, [baseline], fixSubject);
+          if (sha === source) return gitCommit(source, [baseline], fixSubject);
+          return null;
+        },
+      }),
+      pull: squashPull(
+        [original(baseline, releasedSubject, [oldBase]), original(head, fixSubject, [baseline])],
+        { base: { repository, ref: "main", sha: oldBase } },
+      ),
+    },
+    {
+      label: "captured",
+      git: taggedGit({
+        async isAncestor(left, right) {
+          return releasedAncestry(left, right);
+        },
+        async readCommit(sha) {
+          if (sha === baseline) return gitCommit(baseline, [oldBase], releasedSubject);
+          if (sha === source) return gitCommit(source, [baseline], fixSubject);
+          return null;
+        },
+      }),
+      pull: squashPull(
+        [
+          original(baseline, releasedSubject, [oldBase]),
+          capturedOriginal(fixSubject, [baseline]).commit,
+        ],
+        { base: { repository, ref: "main", sha: oldBase } },
+      ),
+    },
+    {
+      label: "forked",
+      git: taggedGit({
+        async isAncestor(left, right) {
+          return releasedAncestry(left, right);
+        },
+        async readCommit(sha) {
+          if (sha === baseline) return gitCommit(baseline, [oldBase], releasedSubject);
+          if (sha === source) return gitCommit(source, [baseline], fixSubject);
+          return null;
+        },
+      }),
+      pull: squashPull([original(baseline, releasedSubject, [oldBase]), forkedFix.commit], {
+        base: { repository, ref: "main", sha: oldBase },
+        head: { repository: fork, ref: "feature", sha: forkedFix.sha, tree },
+      }),
+    },
+    {
+      label: "rebase",
+      git: taggedGit({
+        async isAncestor(left, right) {
+          return releasedAncestry(left, right);
+        },
+        async readFirstParentRange() {
+          return [intermediateLanding, source];
+        },
+        async readCommit(sha) {
+          if (sha === baseline) return gitCommit(baseline, [oldBase], releasedSubject);
+          if (sha === intermediateLanding)
+            return gitCommit(intermediateLanding, [baseline], releasedSubject);
+          if (sha === source) return gitCommit(source, [intermediateLanding], fixSubject);
+          if (sha === head) return gitCommit(head, [baseline], fixSubject);
+          return null;
+        },
+      }),
+      pull: squashPull(
+        [original(baseline, releasedSubject, [oldBase]), original(head, fixSubject, [baseline])],
+        {
+          base: { repository, ref: "main", sha: oldBase },
+          landingKind: "rebase",
+          landings: [intermediateLanding, source],
+        },
+      ),
+    },
+  ];
+
+  for (const testCase of cases) {
+    const result = await planRelease(
+      ports({
+        git: testCase.git,
+        async readEvidence() {
+          return {
+            ...evidence([testCase.pull]),
+            publishedReleases: [
+              { tag: "v1.10.0", targetOid: baseline, draft: false, prerelease: false },
+            ],
+          };
+        },
+      }),
+    );
+    assert.equal(result.status, "blocked", `${testCase.label}: ${JSON.stringify(result, null, 2)}`);
+  }
+});
+
+void test("[RR-005] Given the correct claimed base after released history, When planned, Then the patch release is planned", async () => {
+  const result = await planRelease(
+    ports({
+      git: taggedGit({
+        async readCommitRange() {
+          return [head];
+        },
+        async readCommit(sha) {
+          if (sha === baseline) return gitCommit(baseline, [], "chore: baseline");
+          if (sha === head) return gitCommit(head, [baseline], "fix(export): retain settings");
+          if (sha === source) return gitCommit(source, [baseline], "fix(export): retain settings");
+          return null;
+        },
+      }),
+      async readEvidence() {
+        return {
+          ...evidence([squashPull([original(head, "fix(export): retain settings", [baseline])])]),
+          publishedReleases: [
+            { tag: "v1.10.0", targetOid: baseline, draft: false, prerelease: false },
+          ],
+        };
+      },
+    }),
+  );
+
+  assert.equal(result.status, "planned", JSON.stringify(result, null, 2));
+  if (result.status === "planned") assert.equal(result.version, "1.10.1");
+});
+
 void test("[RR-005] Given inconsistent rebase mappings, When planned, Then cardinality and intermediate trees block", async () => {
   const secondOriginal = "2".repeat(64);
   const secondTree = "3".repeat(64);
