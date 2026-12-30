@@ -45,3 +45,12 @@ The current request defines authorized scope. Implement roadmap items and introd
 - Never read, print, or commit secrets from `.env` files, credential stores, or private configuration. Use synthetic fixtures and example configuration.
 - Keep GitHub Actions permissions minimal, pin external actions to immutable SHAs, and do not use privileged PR events to execute untrusted code.
 - Keep provider integrations explicit about credentials, network use, costs, and data sent to third parties.
+
+## Quality
+
+- use native toolings via `pnpm` such as linting, formatting, test and check commands
+- resolve all lint issues
+- always to `pnpm format` after an edit
+- TDD/BDD by default with red-green-refactor methodology
+- Test scenario's drive desired outcomes which derive the necessary business logic to make the test succeed on expected outcome
+- keep branch coverage as close to 95%+ as possible during development, so we dont blind side bugs
