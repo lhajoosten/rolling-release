@@ -128,7 +128,7 @@ function gitPort(overrides: Partial<ReleasePlanGitPort> = {}): ReleasePlanGitPor
       return repository;
     },
     async isAncestor(left, right) {
-      return left === baseline && right === source;
+      return left === right || left === baseline;
     },
     async readFirstParentRange() {
       return [source];
@@ -153,6 +153,21 @@ function gitPort(overrides: Partial<ReleasePlanGitPort> = {}): ReleasePlanGitPor
     ...overrides,
   };
 }
+
+const taggedGit = (overrides: Partial<ReleasePlanGitPort> = {}) =>
+  gitPort({
+    async readSnapshot() {
+      return {
+        ok: true,
+        reason: null,
+        objectFormat: "sha256",
+        branch: "main",
+        headSha: source,
+        tags: [{ name: "v1.10.0", objectSha: baseline, commitSha: baseline, peeled: false }],
+      };
+    },
+    ...overrides,
+  });
 
 function ports(overrides: Partial<ReleasePlanPorts> = {}): ReleasePlanPorts {
   return {
@@ -418,6 +433,82 @@ void test("[RR-005] Given a complete forked captured history, When planned, Then
   if (result.status === "planned") assert.equal(result.version, "2.0.0");
 });
 
+void test("[RR-005] Given a base outside landing ancestry, When planned, Then every evidence mode blocks", async () => {
+  const wrongBase = "d".repeat(64);
+  const fixSha = "9".repeat(64);
+  const fork = "other/fork";
+  const subject = "fix(export): retain settings";
+  const localFix = original(fixSha, subject, [wrongBase]);
+  const capturedFix = capturedOriginal(subject, [wrongBase]);
+  const forkedFix = capturedOriginal(subject, [wrongBase], fork);
+  const cases: readonly {
+    readonly label: string;
+    readonly git: ReleasePlanGitPort;
+    readonly pull: unknown;
+  }[] = [
+    {
+      label: "local",
+      git: taggedGit({
+        async readCommit(sha) {
+          if (sha === baseline) return gitCommit(baseline, [], "chore: baseline");
+          if (sha === source) return gitCommit(source, [baseline], subject);
+          if (sha === fixSha) return gitCommit(fixSha, [wrongBase], subject);
+          return null;
+        },
+        async readCommitRange() {
+          return [fixSha];
+        },
+      }),
+      pull: squashPull([localFix], {
+        base: { repository, ref: "main", sha: wrongBase },
+        head: { repository, ref: "feature", sha: fixSha, tree },
+      }),
+    },
+    {
+      label: "captured",
+      git: taggedGit(),
+      pull: squashPull([capturedFix.commit], {
+        base: { repository, ref: "main", sha: wrongBase },
+        head: { repository, ref: "feature", sha: capturedFix.sha, tree },
+      }),
+    },
+    {
+      label: "forked",
+      git: taggedGit(),
+      pull: squashPull([forkedFix.commit], {
+        base: { repository, ref: "main", sha: wrongBase },
+        head: { repository: fork, ref: "feature", sha: forkedFix.sha, tree },
+      }),
+    },
+    {
+      label: "rebase",
+      git: taggedGit(),
+      pull: squashPull([forkedFix.commit], {
+        base: { repository, ref: "main", sha: wrongBase },
+        head: { repository: fork, ref: "feature", sha: forkedFix.sha, tree },
+        landingKind: "rebase",
+      }),
+    },
+  ];
+
+  for (const testCase of cases) {
+    const result = await planRelease(
+      ports({
+        git: testCase.git,
+        async readEvidence() {
+          return {
+            ...evidence([testCase.pull]),
+            publishedReleases: [
+              { tag: "v1.10.0", targetOid: baseline, draft: false, prerelease: false },
+            ],
+          };
+        },
+      }),
+    );
+    assert.equal(result.status, "blocked", `${testCase.label}: ${JSON.stringify(result, null, 2)}`);
+  }
+});
+
 void test("[RR-005] Given inconsistent rebase mappings, When planned, Then cardinality and intermediate trees block", async () => {
   const secondOriginal = "2".repeat(64);
   const secondTree = "3".repeat(64);
@@ -631,7 +722,7 @@ void test("[RR-008] Given canonical evidence order, When replayed, Then publishe
     { tag: "v1.2.3", targetOid: baseline, draft: false, prerelease: false },
     { tag: "v1.2.3", targetOid: baseline, draft: false, prerelease: true },
   ];
-  const taggedGit = gitPort({
+  const canonicalGit = gitPort({
     async readSnapshot() {
       return {
         ok: true,
@@ -645,7 +736,7 @@ void test("[RR-008] Given canonical evidence order, When replayed, Then publishe
   });
   const first = await planRelease(
     ports({
-      git: taggedGit,
+      git: canonicalGit,
       async readEvidence() {
         return {
           ...evidence([
@@ -661,7 +752,7 @@ void test("[RR-008] Given canonical evidence order, When replayed, Then publishe
   );
   const second = await planRelease(
     ports({
-      git: taggedGit,
+      git: canonicalGit,
       async readEvidence() {
         return {
           ...evidence([

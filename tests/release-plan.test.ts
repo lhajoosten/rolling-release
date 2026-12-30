@@ -88,7 +88,7 @@ function gitPort(overrides: Partial<ReleasePlanGitPort> = {}): ReleasePlanGitPor
       return repository;
     },
     async isAncestor(left, right) {
-      return left === baseline && right === source;
+      return left === right || left === baseline;
     },
     async readFirstParentRange() {
       return [landing];

@@ -177,6 +177,50 @@ void test("Given a custom squash subject, When plan runs, Then only the original
   }
 });
 
+void test("[RR-005] Given a genuine base outside landing ancestry, When plan runs, Then it blocks", async () => {
+  const fixture = await planFixture("sha1");
+  try {
+    const tree = fixture.git("rev-parse", "HEAD^{tree}");
+    const wrongBase = fixture.git(
+      "commit-tree",
+      tree,
+      "-p",
+      fixture.baseline,
+      "-m",
+      "chore: unrelated",
+    );
+    const head = fixture.git(
+      "commit-tree",
+      tree,
+      "-p",
+      wrongBase,
+      "-m",
+      "fix(export): retain settings",
+    );
+    const evidence = JSON.parse(await readFile(fixture.evidencePath, "utf8"));
+    const pull = evidence.pullRequests[0];
+    pull.base.sha = wrongBase;
+    pull.head.sha = head;
+    pull.originalCommits[0].sha = head;
+    pull.originalCommits[0].subject = "fix(export): retain settings";
+    pull.originalCommits[0].parents = [wrongBase];
+    const path = `${fixture.evidencePath}.wrong-base`;
+    await writeEvidence(path, evidence);
+
+    const result = await runPlan(fixture, path);
+    const plan = JSON.parse(result.output);
+
+    assert.equal(plan.status, "blocked", `${result.errors}\n${result.output}`);
+    assert.deepEqual(
+      plan.blockers.map((blocker: { code: string }) => blocker.code),
+      ["ASSOCIATION_CONFLICT"],
+    );
+    await rm(path, { force: true });
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
 void test("[RR-006] Given uncommitted configuration, When plan runs, Then the source revision governs", async () => {
   const fixture = await planFixture("sha1");
   try {

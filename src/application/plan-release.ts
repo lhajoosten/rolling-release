@@ -449,26 +449,27 @@ async function collectMembership(
         requiredActions: [],
         blockers: [membershipBlocked("ASSOCIATION_CONFLICT")],
       };
-    if (pull.landingKind === "stacked-squash") {
-      if (previousPR === null) {
-        if (pull.base.ref !== evidence.releaseBranch)
-          return {
-            changes: [],
-            requiredActions: [],
-            blockers: [membershipBlocked("ASSOCIATION_CONFLICT")],
-          };
-      } else if (previousPR.head.ref !== pull.base.ref || previousPR.head.sha !== pull.base.sha)
+    if (pull.landingKind === "stacked-squash" && previousPR !== null) {
+      if (previousPR.head.ref !== pull.base.ref || previousPR.head.sha !== pull.base.sha)
         return {
           changes: [],
           requiredActions: [],
           blockers: [membershipBlocked("ASSOCIATION_CONFLICT")],
         };
-    } else if (pull.base.ref !== evidence.releaseBranch)
-      return {
-        changes: [],
-        requiredActions: [],
-        blockers: [membershipBlocked("ASSOCIATION_CONFLICT")],
-      };
+    } else {
+      if (pull.base.ref !== evidence.releaseBranch)
+        return {
+          changes: [],
+          requiredActions: [],
+          blockers: [membershipBlocked("ASSOCIATION_CONFLICT")],
+        };
+      if (!(await ports.git.isAncestor(pull.base.sha, previousSha)))
+        return {
+          changes: [],
+          requiredActions: [],
+          blockers: [membershipBlocked("ASSOCIATION_CONFLICT")],
+        };
+    }
 
     if (pull.landingKind === "rebase") {
       if (pull.landings.length !== pull.originalCommits.length)
