@@ -1,4 +1,3 @@
-import { VersionFilesError } from "../versions/version-adapters.ts";
 import { parseVersionDirectories } from "../versions/version-paths.ts";
 import { planCargoEcosystem } from "./cargo-ecosystem.ts";
 import { VersionScopeError } from "./errors.ts";
@@ -124,8 +123,6 @@ export function planVersionUpdates(input: VersionFileInput): VersionFilePlan {
           ...(error.path === undefined ? {} : { path: error.path }),
         },
       };
-    if (error instanceof VersionFilesError)
-      return { ok: false, failure: { kind: "layout-unsupported", detail: error.message } };
     throw error;
   }
 }

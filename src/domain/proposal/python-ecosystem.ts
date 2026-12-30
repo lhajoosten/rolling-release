@@ -10,7 +10,6 @@ import {
   lockPackages,
   record,
   updatePyprojectVersion,
-  VersionFilesError,
 } from "../versions/version-adapters.ts";
 import { updateUvLockVersion } from "../versions/uv-version.ts";
 import {
@@ -101,14 +100,10 @@ function staticPythonVersion(source: string, path: string, currentVersion: strin
 function rewritePyproject(
   source: string,
   plan: { currentVersion: string | null; nextVersion: string },
-  path: string,
 ): string {
-  try {
-    return updatePyprojectVersion(source, plan).content;
-  } catch (error) {
-    if (error instanceof VersionFilesError) throw unsupported(error.message, path);
-    throw error;
-  }
+  // staticPythonVersion has already validated the TOML, the static version fields
+  // and the captured version, so the frozen transform cannot reject this manifest.
+  return updatePyprojectVersion(source, plan).content;
 }
 
 /**
@@ -116,25 +111,19 @@ function rewritePyproject(
  * are stable V1 contract text; anything else describes an unsupported layout.
  */
 function mapUvLockError(error: unknown, path: string): VersionScopeError {
-  if (error instanceof VersionFilesError) {
-    const message = error.message;
-    if (
-      message.includes("disagrees with pyproject.toml") ||
-      message.includes("matching root project entry")
-    )
-      return divergent(message, path);
-    return unsupported(message, path);
-  }
-  if (error instanceof VersionScopeError) return error;
-  throw error;
+  const message = error instanceof Error ? error.message : String(error);
+  if (
+    message.includes("disagrees with pyproject.toml") ||
+    message.includes("matching root project entry")
+  )
+    return divergent(message, path);
+  return unsupported(message, path);
 }
 
 function mapRequirementsError(error: unknown, path: string): VersionScopeError {
-  if (error instanceof VersionScopeError) return error;
-  if (error instanceof Error && /Ambiguous uv workspace sources/u.test(error.message))
-    return ambiguous(error.message, path);
-  if (error instanceof VersionFilesError) return unsupported(error.message, path);
-  throw error;
+  // updateUvRequirements rejects only ambiguous workspace-source evidence.
+  const message = error instanceof Error ? error.message : String(error);
+  return ambiguous(message, path);
 }
 
 interface PlanContext {
@@ -153,7 +142,7 @@ function planSingleProject(
   const captured = staticPythonVersion(manifestSource, manifestPath, input.currentVersion);
   const plan = { currentVersion: input.currentVersion, nextVersion: input.nextVersion };
   const files: VersionFileChange[] = [];
-  const updated = rewritePyproject(manifestSource, plan, manifestPath);
+  const updated = rewritePyproject(manifestSource, plan);
   if (updated !== manifestSource) files.push({ path: manifestPath, content: updated });
   if (uvLock !== null) {
     const lockPath = repoPath("uv.lock");
@@ -179,10 +168,12 @@ function uvWorkspaceMembers(
   rootData: JsonObject,
   patterns: readonly string[],
   paths: Set<string>,
+  originals: Map<string, string>,
   output: Map<string, string>,
   members: Map<string, { path: string; version: string }>,
 ): void {
   const { input, repoPath, get } = context;
+  originals.set("pyproject.toml", manifestSource);
   for (const pattern of patterns) {
     if (pattern === ".") continue;
     const matched = expandWorkspaceManifests(pattern, input.root, input.paths, "pyproject.toml");
@@ -213,18 +204,15 @@ function uvWorkspaceMembers(
     if (members.has(name))
       throw unsupported(`Duplicate uv workspace name: ${name}.`, repoPath(relative));
     const version = staticPythonVersion(text, repoPath(relative), input.currentVersion);
-    const updated = rewritePyproject(
-      text,
-      {
-        currentVersion: input.currentVersion,
-        nextVersion: input.nextVersion,
-      },
-      repoPath(relative),
-    );
+    const updated = rewritePyproject(text, {
+      currentVersion: input.currentVersion,
+      nextVersion: input.nextVersion,
+    });
     members.set(name, {
       path: relative === "pyproject.toml" ? "." : relative.slice(0, -"/pyproject.toml".length),
       version,
     });
+    originals.set(relative, text);
     if (updated !== text) output.set(relative, updated);
   }
 }
@@ -288,7 +276,7 @@ function planUvWorkspace(
   uvWorkspace: JsonObject,
   uvLock: string | null,
 ): EcosystemPlan {
-  const { input, repoPath, get } = context;
+  const { input, repoPath } = context;
   const manifestPath = repoPath("pyproject.toml");
   if (
     !Array.isArray(uvWorkspace.members) ||
@@ -300,22 +288,28 @@ function planUvWorkspace(
   const patterns = assertSafeWorkspacePatterns(uvWorkspace.members, "uv workspace member patterns");
 
   const paths = new Set<string>();
+  const originals = new Map<string, string>();
   const output = new Map<string, string>();
   const members = new Map<string, { path: string; version: string }>();
-  uvWorkspaceMembers(context, manifestSource, rootData, patterns, paths, output, members);
+  uvWorkspaceMembers(
+    context,
+    manifestSource,
+    rootData,
+    patterns,
+    paths,
+    originals,
+    output,
+    members,
+  );
 
   const previousVersion = input.currentVersion ?? members.values().next().value?.version;
   if (previousVersion === undefined)
     throw unsupported("Workspace has no captured version.", manifestPath);
 
   const rootSources = uvSources(manifestSource);
-  for (const relative of [...new Set([...paths, "pyproject.toml"])].toSorted()) {
-    const original = relative === "pyproject.toml" ? manifestSource : get(relative);
-    if (original === null)
-      throw unsupported(
-        `Tracked member manifest is missing: ${repoPath(relative)}.`,
-        repoPath(relative),
-      );
+  for (const [relative, original] of [...originals].toSorted(([left], [right]) =>
+    left < right ? -1 : left > right ? 1 : 0,
+  )) {
     const versioned = output.get(relative) ?? original;
     let updated: string;
     try {
@@ -497,14 +491,10 @@ function planPoetry(
   const captured = staticPythonVersion(manifestSource, manifestPath, input.currentVersion);
   const files: VersionFileChange[] = [];
 
-  const rootUpdate = rewritePyproject(
-    manifestSource,
-    {
-      currentVersion: input.currentVersion,
-      nextVersion: input.nextVersion,
-    },
-    manifestPath,
-  );
+  const rootUpdate = rewritePyproject(manifestSource, {
+    currentVersion: input.currentVersion,
+    nextVersion: input.nextVersion,
+  });
   const updatedManifest = updateProjectRequirements(
     rootUpdate,
     new Set(local.map(([name]) => normalizeName(name))),
@@ -526,14 +516,10 @@ function planPoetry(
       );
     validatePoetryMember(text, name, members, repoPath(memberPath));
     const version = staticPythonVersion(text, repoPath(memberPath), input.currentVersion);
-    const updated = rewritePyproject(
-      text,
-      {
-        currentVersion: input.currentVersion,
-        nextVersion: input.nextVersion,
-      },
-      repoPath(memberPath),
-    );
+    const updated = rewritePyproject(text, {
+      currentVersion: input.currentVersion,
+      nextVersion: input.nextVersion,
+    });
     members.set(normalizeName(name), {
       path: relative.slice(input.root === "" ? 0 : input.root.length + 1),
       version,

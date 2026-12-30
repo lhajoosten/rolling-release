@@ -1,7 +1,7 @@
 import { isScalar, parse as parseYaml, parseAllDocuments } from "yaml";
 
 import { updateNpmLockVersion } from "../versions/npm-version.ts";
-import { updatePackageVersion, VersionFilesError, record } from "../versions/version-adapters.ts";
+import { updatePackageVersion, record } from "../versions/version-adapters.ts";
 import { VersionScopeError } from "./errors.ts";
 import { replaceJsonValue } from "./json-source.ts";
 import { assertSafeWorkspacePatterns, expandWorkspaceManifests } from "./workspace-patterns.ts";
@@ -115,16 +115,12 @@ function updatedManifests(
   for (const member of [...workspace.members.values()].toSorted((left, right) =>
     left.path < right.path ? -1 : left.path > right.path ? 1 : 0,
   )) {
-    let updated: string;
-    try {
-      updated = updatePackageVersion(member.source, {
-        currentVersion: versions.previous,
-        nextVersion: versions.next,
-      }).content;
-    } catch (error) {
-      if (error instanceof VersionFilesError) throw divergent(error.message, repoPath(member.path));
-      throw error;
-    }
+    // Member versions are pre-validated while the workspace is assembled, so the
+    // frozen transform below cannot reject them and never throws here.
+    let updated = updatePackageVersion(member.source, {
+      currentVersion: versions.previous,
+      nextVersion: versions.next,
+    }).content;
     for (const field of dependencyFields) {
       const deps = member.data[field];
       if (deps === undefined) continue;
@@ -326,13 +322,7 @@ function assertDualPnpmLayout(config: JsonObject, project: JsonObject, path: str
 }
 
 function updatePnpmLock(source: string, workspace: Workspace, path: string): string {
-  let documents;
-
-  try {
-    documents = parseAllDocuments(source);
-  } catch {
-    throw unsupported("Invalid pnpm lockfile documents.", path);
-  }
+  const documents = parseAllDocuments(source);
 
   if (documents.length < 1 || documents.length > 2 || documents.some((doc) => doc.errors.length))
     throw unsupported("Invalid pnpm lockfile documents.", path);
@@ -487,6 +477,14 @@ function planWorkspace(
     if (typeof name !== "string" || name === "" || names.has(name))
       throw unsupported(
         `Missing or duplicate package name in ${repoPath(relative)}.`,
+        repoPath(relative),
+      );
+    const memberVersion = data.version;
+    if (typeof memberVersion !== "string")
+      throw unsupported(`${repoPath(relative)} requires a string version.`, repoPath(relative));
+    if (memberVersion !== versions.previous)
+      throw divergent(
+        `${repoPath(relative)} version ${memberVersion} does not match the captured current version ${versions.previous}.`,
         repoPath(relative),
       );
     names.add(name);

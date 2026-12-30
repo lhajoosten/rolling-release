@@ -1,7 +1,7 @@
 import { getStaticTOMLValue, parseTOML } from "toml-eslint-parser";
 
 import { updateCargoVersions } from "../versions/cargo-version.ts";
-import { VersionFilesError, record } from "../versions/version-adapters.ts";
+import { record } from "../versions/version-adapters.ts";
 import { isCargoManifest, maxCargoMembers } from "../versions/version-paths.ts";
 import type { CargoPath } from "../versions/version-paths.ts";
 import { VersionScopeError } from "./errors.ts";
@@ -28,18 +28,14 @@ function ambiguous(detail: string, path: string): VersionScopeError {
  * describes an unsupported layout.
  */
 function mapCargoError(error: unknown, repoPath: (relative: string) => string): VersionScopeError {
-  if (error instanceof VersionScopeError) return error;
-  if (error instanceof VersionFilesError) {
-    const message = error.message;
-    if (message.includes("must match the captured current version"))
-      return divergent(message, repoPath("Cargo.toml"));
-    if (message.includes("Cargo.lock needs") || message.includes("missing managed local packages"))
-      return divergent(message, repoPath("Cargo.lock"));
-    if (message.includes("already resolves an external"))
-      return ambiguous(message, repoPath("Cargo.lock"));
-    return unsupported(message, repoPath("Cargo.toml"));
-  }
-  throw error;
+  const message = error instanceof Error ? error.message : String(error);
+  if (message.includes("must match the captured current version"))
+    return divergent(message, repoPath("Cargo.toml"));
+  if (message.includes("Cargo.lock needs") || message.includes("missing managed local packages"))
+    return divergent(message, repoPath("Cargo.lock"));
+  if (message.includes("already resolves an external"))
+    return ambiguous(message, repoPath("Cargo.lock"));
+  return unsupported(message, repoPath("Cargo.toml"));
 }
 
 function cargoMembers(
