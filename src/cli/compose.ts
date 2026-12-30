@@ -6,7 +6,7 @@ import { createGitPort } from "../adapters/git.ts";
 import { createReleaseGitPort } from "../adapters/release-git.ts";
 import { createRegistryPort } from "../adapters/registry.ts";
 import { createSourceForgePort } from "../adapters/source/forge.ts";
-import { createReleasePlanWorkspacePort, createWorkspacePort } from "../adapters/workspace.ts";
+import { createWorkspacePort } from "../adapters/workspace.ts";
 import type { DoctorPorts } from "../ports/doctor.ts";
 import type { ReleasePlanPorts } from "../ports/release-plan.ts";
 
@@ -52,13 +52,10 @@ export function createPlanPorts(
   repository: string,
   evidencePath: string,
 ): ReleasePlanPorts {
-  const workspace = createReleasePlanWorkspacePort(root);
   return {
     repository,
     provider: "source",
     git: createReleaseGitPort(root),
     readEvidence: async () => JSON.parse(await readFile(evidencePath, "utf8")),
-    readConfig: workspace.readConfig,
-    readChangelog: workspace.readChangelog,
   };
 }

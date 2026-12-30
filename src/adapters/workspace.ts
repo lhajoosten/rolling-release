@@ -150,10 +150,3 @@ export function createWorkspacePort(root: string): WorkspacePort {
     },
   };
 }
-
-export function createReleasePlanWorkspacePort(root: string) {
-  return {
-    readConfig: () => readWorkspaceFile(root, [".rolling-release", "config.json"]),
-    readChangelog: () => readWorkspaceFile(root, ["CHANGELOG.md"]),
-  };
-}

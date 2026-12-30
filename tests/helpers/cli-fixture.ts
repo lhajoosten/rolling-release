@@ -10,14 +10,27 @@ export const repository = "acme/widget";
 export const providerRepository = "lhajoosten/rolling-release";
 const lockTree = "d".repeat(40);
 
+function gitEnvironment(): NodeJS.ProcessEnv {
+  const environment = { ...process.env };
+  for (const key of Object.keys(environment))
+    if (key.startsWith("GIT_AUTHOR_") || key.startsWith("GIT_COMMITTER_")) delete environment[key];
+  return environment;
+}
+
 export async function fixtureRepository() {
   const root = await mkdtemp(join(tmpdir(), "rolling-release-cli-"));
   const git = (...args: string[]) =>
-    execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: "pipe" }).trim();
+    execFileSync("git", args, {
+      cwd: root,
+      encoding: "utf8",
+      stdio: "pipe",
+      env: gitEnvironment(),
+    }).trim();
 
   git("init", "-b", "main");
   git("config", "user.name", "Fixture");
   git("config", "user.email", "fixture@example.invalid");
+  git("remote", "add", "origin", `https://source.tanstack.com/@${repository}`);
 
   await mkdir(join(root, ".rolling-release"), { recursive: true });
   await mkdir(join(root, ".source", "workflows"), { recursive: true });

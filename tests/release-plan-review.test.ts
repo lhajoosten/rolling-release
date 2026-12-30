@@ -1,0 +1,634 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import test from "node:test";
+
+import { planRelease } from "../src/application/plan-release.ts";
+import type {
+  ReleaseGitCommit,
+  ReleasePlanGitPort,
+  ReleasePlanPorts,
+} from "../src/ports/release-plan.ts";
+
+const repository = "acme/widget";
+const producer = "a".repeat(64);
+const source = "c".repeat(64);
+const baseline = "b".repeat(64);
+const head = "e".repeat(64);
+const firstOriginal = "1".repeat(64);
+const tree = "f".repeat(64);
+const date = "2026-12-30";
+
+function gitCommit(
+  sha: string,
+  parents: readonly string[],
+  subject = "chore: seed",
+  overrides: Partial<ReleaseGitCommit> = {},
+): ReleaseGitCommit {
+  return {
+    sha,
+    tree,
+    parents,
+    subject,
+    authorName: "Alice Example",
+    authorEmail: "alice@example.invalid",
+    ...overrides,
+  };
+}
+
+function original(
+  sha: string,
+  subject: string,
+  parents: readonly string[] = [baseline],
+  overrides: Record<string, unknown> = {},
+) {
+  return {
+    sha,
+    subject,
+    author: "alice",
+    gitAuthor: { name: "Alice Example", email: "alice@example.invalid" },
+    parents,
+    tree,
+    corroboration: { kind: "local-git" },
+    ...overrides,
+  };
+}
+
+function evidence(pullRequests: readonly unknown[] = []) {
+  return {
+    schema: 1,
+    repository,
+    provider: "source",
+    releaseBranch: "main",
+    producer,
+    source,
+    date,
+    publishedReleases: [],
+    pullRequests,
+  };
+}
+
+function squashPull(originalCommits: readonly unknown[], overrides: Record<string, unknown> = {}) {
+  return {
+    number: 41,
+    state: "merged",
+    commitCount: originalCommits.length,
+    base: { repository, ref: "main", sha: baseline },
+    head: { repository, ref: "feature", sha: head, tree },
+    landingKind: "squash",
+    landings: [source],
+    originalCommits,
+    requiredAction: null,
+    ...overrides,
+  };
+}
+
+function gitPort(overrides: Partial<ReleasePlanGitPort> = {}): ReleasePlanGitPort {
+  return {
+    async readSnapshot() {
+      return {
+        ok: true,
+        reason: null,
+        objectFormat: "sha256",
+        branch: "main",
+        headSha: source,
+        tags: [],
+      };
+    },
+    async readOriginRepository() {
+      return repository;
+    },
+    async isAncestor(left, right) {
+      return left === baseline && right === source;
+    },
+    async readFirstParentRange() {
+      return [source];
+    },
+    async readCommitRange() {
+      return [firstOriginal, head];
+    },
+    async readCommit(sha) {
+      if (sha === baseline) return gitCommit(baseline, [], "chore: baseline");
+      if (sha === source) return gitCommit(source, [baseline], "feat(export): add CSV export");
+      if (sha === firstOriginal)
+        return gitCommit(firstOriginal, [baseline], "feat(export): add first");
+      if (sha === head) return gitCommit(head, [firstOriginal], "feat(export): add CSV export");
+      return null;
+    },
+    async readTrackedFile(revision, path) {
+      assert.equal(revision, source);
+      return path === ".rolling-release/config.json"
+        ? JSON.stringify({ startSha: baseline })
+        : null;
+    },
+    ...overrides,
+  };
+}
+
+function ports(overrides: Partial<ReleasePlanPorts> = {}): ReleasePlanPorts {
+  return {
+    repository,
+    provider: "source",
+    git: gitPort(),
+    async readEvidence() {
+      return evidence([
+        squashPull([
+          original(firstOriginal, "feat(export): add first"),
+          original(head, "feat(export): add CSV export", [firstOriginal]),
+        ]),
+      ]);
+    },
+    ...overrides,
+  };
+}
+
+void test("[RR-005] Given an incomplete original footprint, When planned, Then it blocks instead of omitting verified work", async () => {
+  const result = await planRelease(
+    ports({
+      async readEvidence() {
+        return evidence([squashPull([original(head, "feat(export): add CSV export", [baseline])])]);
+      },
+      git: gitPort({
+        async readCommitRange() {
+          return [firstOriginal, head];
+        },
+        async readCommit(sha) {
+          if (sha === firstOriginal)
+            return gitCommit(firstOriginal, [baseline], "feat(export): add first");
+          if (sha === head) return gitCommit(head, [firstOriginal], "feat(export): add CSV export");
+          if (sha === source) return gitCommit(source, [baseline], "feat(export): add CSV export");
+          return null;
+        },
+      }),
+    }),
+  );
+
+  assert.equal(result.status, "blocked");
+});
+
+void test("[RR-005] Given contradictory original objects, When planned, Then Git corroboration blocks", async () => {
+  const corroboratingGit = gitPort({
+    async readCommit(sha) {
+      if (sha === firstOriginal)
+        return gitCommit(firstOriginal, [baseline], "feat(export): add first");
+      if (sha === head) return gitCommit(head, [firstOriginal], "feat(export): add CSV export");
+      if (sha === source) return gitCommit(source, [baseline], "feat(export): add CSV export");
+      return null;
+    },
+  });
+
+  const originals = [
+    original(firstOriginal, "feat(export): add first"),
+    original(firstOriginal, "feat(export): add first"),
+    original(head, "feat(export): add CSV export", [firstOriginal]),
+  ];
+
+  const falseTree = await planRelease(
+    ports({
+      git: corroboratingGit,
+      async readEvidence() {
+        return evidence([squashPull([originals[0]!, { ...originals[1]!, tree: "d".repeat(64) }])]);
+      },
+    }),
+  );
+  assert.equal(falseTree.status, "blocked");
+
+  const falseSubject = await planRelease(
+    ports({
+      git: corroboratingGit,
+      async readEvidence() {
+        return evidence([
+          squashPull([
+            originals[0]!,
+            original(head, "fix(export): pretend it was a fix", [firstOriginal]),
+          ]),
+        ]);
+      },
+    }),
+  );
+  assert.equal(falseSubject.status, "blocked");
+
+  const fabricatedParent = await planRelease(
+    ports({
+      git: corroboratingGit,
+      async readEvidence() {
+        return evidence([
+          squashPull([
+            original(firstOriginal, "feat(export): add first", [baseline, "d".repeat(64)]),
+            original(head, "feat(export): add CSV export", [firstOriginal]),
+          ]),
+        ]);
+      },
+    }),
+  );
+  assert.equal(fabricatedParent.status, "blocked");
+});
+
+void test("[RR-005] Given a captured original object, When its fields are false, Then hashing blocks", async () => {
+  const raw = [
+    `tree ${tree}`,
+    `parent ${baseline}`,
+    "author Alice Example <alice@example.invalid> 1798584517 +0000",
+    "committer Alice Example <alice@example.invalid> 1798584517 +0000",
+    "",
+    "feat(export): add CSV export",
+  ].join("\n");
+  const sha = createHash("sha256")
+    .update(`commit ${String(Buffer.byteLength(raw))}\u0000`)
+    .update(raw)
+    .digest("hex");
+  const result = await planRelease(
+    ports({
+      async readEvidence() {
+        return evidence([
+          squashPull([
+            original(sha, "fix(export): pretend it was a fix", [baseline], {
+              corroboration: {
+                kind: "captured",
+                capturedAt: "2026-12-30T12:00:00Z",
+                repository,
+                commitObject: Buffer.from(raw).toString("hex"),
+              },
+            }),
+          ]),
+        ]);
+      },
+      git: gitPort({
+        async readCommit(commitSha) {
+          return commitSha === source
+            ? gitCommit(source, [baseline], "feat(export): add CSV export")
+            : null;
+        },
+        async readCommitRange() {
+          return [source];
+        },
+      }),
+    }),
+  );
+
+  assert.equal(result.status, "blocked");
+});
+
+void test("[RR-005] Given a valid captured original object, When planned, Then it is accepted without a local object", async () => {
+  const raw = [
+    `tree ${tree}`,
+    `parent ${baseline}`,
+    "author Alice Example <alice@example.invalid> 1798584517 +0000",
+    "committer Alice Example <alice@example.invalid> 1798584517 +0000",
+    "",
+    "feat(export): add CSV export",
+  ].join("\n");
+  const sha = createHash("sha256")
+    .update(`commit ${String(Buffer.byteLength(raw))}\u0000`)
+    .update(raw)
+    .digest("hex");
+  const result = await planRelease(
+    ports({
+      git: gitPort({
+        async readCommit(commitSha) {
+          if (commitSha === baseline) return gitCommit(baseline, [], "chore: baseline");
+          return commitSha === source
+            ? gitCommit(source, [baseline], "feat(export): add CSV export")
+            : null;
+        },
+      }),
+      async readEvidence() {
+        return evidence([
+          squashPull(
+            [
+              original(sha, "feat(export): add CSV export", [baseline], {
+                gitAuthor: { name: "Alice Example", email: "alice@example.invalid" },
+                corroboration: {
+                  kind: "captured",
+                  capturedAt: "2026-12-30T12:00:00Z",
+                  repository,
+                  commitObject: Buffer.from(raw).toString("hex"),
+                },
+              }),
+            ],
+            { head: { repository, ref: "feature", sha, tree } },
+          ),
+        ]);
+      },
+    }),
+  );
+
+  assert.equal(result.status, "planned", JSON.stringify(result, null, 2));
+});
+
+void test("[RR-005] Given inconsistent rebase mappings, When planned, Then cardinality and intermediate trees block", async () => {
+  const secondOriginal = "2".repeat(64);
+  const secondTree = "3".repeat(64);
+  const baseGit = gitPort({
+    async readFirstParentRange() {
+      return [firstOriginal, source];
+    },
+    async readCommitRange() {
+      return [secondOriginal, head];
+    },
+    async readCommit(sha) {
+      if (sha === firstOriginal) return gitCommit(firstOriginal, [baseline], "feat: first");
+      if (sha === source)
+        return gitCommit(source, [firstOriginal], "feat: second", { tree: secondTree });
+      if (sha === secondOriginal) return gitCommit(secondOriginal, [baseline], "feat: first");
+      if (sha === head)
+        return gitCommit(head, [secondOriginal], "feat: second", { tree: secondTree });
+      return null;
+    },
+  });
+  const mapped = squashPull(
+    [
+      original(secondOriginal, "feat: first"),
+      original(head, "feat: second", [secondOriginal], { tree: secondTree }),
+    ],
+    { landingKind: "rebase", landings: [firstOriginal, source] },
+  );
+
+  const missingOriginal = await planRelease(
+    ports({
+      git: baseGit,
+      async readEvidence() {
+        return evidence([
+          squashPull([original(head, "feat: second", [baseline], { tree: secondTree })], {
+            landingKind: "rebase",
+            landings: [firstOriginal, source],
+          }),
+        ]);
+      },
+    }),
+  );
+  assert.equal(missingOriginal.status, "blocked");
+
+  const mislabelledSquash = await planRelease(
+    ports({
+      git: baseGit,
+      async readEvidence() {
+        return evidence([mapped]);
+      },
+    }),
+  );
+  assert.equal(mislabelledSquash.status, "blocked");
+
+  const unrelatedTree = await planRelease(
+    ports({
+      git: gitPort({
+        async readFirstParentRange() {
+          return [firstOriginal, source];
+        },
+        async readCommit(sha) {
+          if (sha === firstOriginal)
+            return gitCommit(firstOriginal, [baseline], "feat: first", { tree: "d".repeat(64) });
+          if (sha === source)
+            return gitCommit(source, [firstOriginal], "feat: second", { tree: secondTree });
+          if (sha === secondOriginal) return gitCommit(secondOriginal, [baseline], "feat: first");
+          if (sha === head)
+            return gitCommit(head, [secondOriginal], "feat: second", { tree: secondTree });
+          return null;
+        },
+      }),
+      async readEvidence() {
+        return evidence([mapped]);
+      },
+    }),
+  );
+  assert.equal(unrelatedTree.status, "blocked");
+});
+
+void test("[RR-004] Given published releases without local tags, When planning, Then bootstrap cannot restart history", async () => {
+  const result = await planRelease(
+    ports({
+      async readEvidence() {
+        return {
+          ...evidence([
+            squashPull([
+              original(firstOriginal, "feat(export): add first"),
+              original(head, "feat(export): add CSV export", [firstOriginal]),
+            ]),
+          ]),
+          publishedReleases: [
+            { tag: "v1.10.0", targetOid: baseline, draft: false, prerelease: false },
+          ],
+        };
+      },
+    }),
+  );
+
+  assert.equal(result.status, "blocked");
+});
+
+void test("[RR-004] Given inverted reachable tag history, When planned, Then ordering blocks", async () => {
+  const lower = "1".repeat(64);
+  const higher = "2".repeat(64);
+  const result = await planRelease(
+    ports({
+      git: gitPort({
+        async readSnapshot() {
+          return {
+            ok: true,
+            reason: null,
+            objectFormat: "sha256",
+            branch: "main",
+            headSha: source,
+            tags: [
+              { name: "v1.2.3", objectSha: lower, commitSha: lower, peeled: false },
+              { name: "v1.10.0", objectSha: higher, commitSha: higher, peeled: false },
+            ],
+          };
+        },
+        async isAncestor(left, right) {
+          if (left === higher && right === source) return true;
+          if (left === lower && right === source) return true;
+          return left === baseline && right === source;
+        },
+        async readFirstParentRange() {
+          return [higher, source];
+        },
+        async readCommit(sha) {
+          if (sha === higher) return gitCommit(higher, [baseline], "chore: higher");
+          if (sha === source) return gitCommit(source, [higher], "feat: later");
+          return null;
+        },
+      }),
+    }),
+  );
+
+  assert.equal(result.status, "blocked");
+});
+
+void test("[RR-006] Given source-revision configuration, When planned, Then uncommitted workspace settings cannot authorize a major", async () => {
+  const result = await planRelease(
+    ports({
+      git: gitPort({
+        async readTrackedFile(revision, path) {
+          assert.equal(revision, source);
+          return path === ".rolling-release/config.json"
+            ? JSON.stringify({ startSha: baseline })
+            : null;
+        },
+        async readCommit(sha) {
+          if (sha === baseline) return gitCommit(baseline, [], "chore: baseline");
+          if (sha === source) return gitCommit(source, [baseline], "docs: explain exports");
+          if (sha === firstOriginal)
+            return gitCommit(firstOriginal, [baseline], "docs: explain exports");
+          if (sha === head) return gitCommit(head, [firstOriginal], "docs: explain CSV export");
+          return null;
+        },
+      }),
+      async readEvidence() {
+        return evidence([
+          squashPull([
+            original(firstOriginal, "docs: explain exports"),
+            original(head, "docs: explain CSV export", [firstOriginal]),
+          ]),
+        ]);
+      },
+    }),
+  );
+
+  assert.equal(result.status, "pending", JSON.stringify(result, null, 2));
+});
+
+void test("[RR-008] Given canonical evidence order, When replayed, Then published records do not change the digest", async () => {
+  const records = [
+    { tag: "v1.2.3", targetOid: baseline, draft: false, prerelease: false },
+    { tag: "v1.2.3", targetOid: baseline, draft: false, prerelease: false },
+    { tag: "v1.2.3", targetOid: baseline, draft: false, prerelease: true },
+  ];
+  const taggedGit = gitPort({
+    async readSnapshot() {
+      return {
+        ok: true,
+        reason: null,
+        objectFormat: "sha256",
+        branch: "main",
+        headSha: source,
+        tags: [{ name: "v1.2.3", objectSha: baseline, commitSha: baseline, peeled: false }],
+      };
+    },
+  });
+  const first = await planRelease(
+    ports({
+      git: taggedGit,
+      async readEvidence() {
+        return {
+          ...evidence([
+            squashPull([
+              original(firstOriginal, "feat(export): add first"),
+              original(head, "feat(export): add CSV export", [firstOriginal]),
+            ]),
+          ]),
+          publishedReleases: records,
+        };
+      },
+    }),
+  );
+  const second = await planRelease(
+    ports({
+      git: taggedGit,
+      async readEvidence() {
+        return {
+          ...evidence([
+            squashPull([
+              original(firstOriginal, "feat(export): add first"),
+              original(head, "feat(export): add CSV export", [firstOriginal]),
+            ]),
+          ]),
+          publishedReleases: [...records].toReversed(),
+        };
+      },
+    }),
+  );
+
+  assert.equal(first.status, "planned", JSON.stringify(first, null, 2));
+  assert.equal(second.status, "planned", JSON.stringify(second, null, 2));
+  if (first.status === "planned" && second.status === "planned")
+    assert.equal(first.digest, second.digest);
+});
+
+void test("[RR-007] Given fixed presentation, When rendered, Then date separator and descriptive summary are exact", async () => {
+  const result = await planRelease(
+    ports({
+      git: gitPort({
+        async readCommit(sha) {
+          if (sha === baseline) return gitCommit(baseline, [], "chore: baseline");
+          if (sha === source) return gitCommit(source, [baseline], "feat(export): add CSV export");
+          if (sha === firstOriginal)
+            return gitCommit(firstOriginal, [baseline], "feat(export): add CSV export");
+          if (sha === head) return gitCommit(head, [firstOriginal], "fix(export): retain settings");
+          return null;
+        },
+      }),
+      async readEvidence() {
+        return evidence([
+          squashPull([
+            original(firstOriginal, "feat(export): add CSV export"),
+            original(head, "fix(export): retain settings", [firstOriginal]),
+          ]),
+        ]);
+      },
+    }),
+  );
+
+  assert.equal(result.status, "planned");
+  if (result.status !== "planned") return;
+  assert.match(result.notes, /^\[v0\.1\.0\] - \[2026-12-30\]\n\n---\n\n## Summary\n/u);
+  assert.match(
+    result.notes,
+    /Approved changes: feat\(export\): add CSV export; fix\(export\): retain settings\./u,
+  );
+  assert.match(result.notes, /feat\(export\): add CSV export/u);
+  assert.match(result.notes, /fix\(export\): retain settings/u);
+  assert.doesNotMatch(result.notes, /This release contains/u);
+});
+
+void test("[RR-006] Given unknown classification, When blocked, Then diagnostics identify the commit and normalization", async () => {
+  const result = await planRelease(
+    ports({
+      git: gitPort({
+        async readCommitRange() {
+          return [head];
+        },
+        async readCommit(sha) {
+          if (sha === baseline) return gitCommit(baseline, [], "chore: baseline");
+          if (sha === source) return gitCommit(source, [baseline], "improve(export): make better");
+          if (sha === head) return gitCommit(head, [baseline], "improve(export): make better");
+          return null;
+        },
+      }),
+      async readEvidence() {
+        return evidence([squashPull([original(head, "improve(export): make better", [baseline])])]);
+      },
+    }),
+  );
+
+  assert.equal(result.status, "blocked");
+  if (result.status !== "blocked") return;
+  const blocker = result.blockers.find((item) => item.code === "CLASSIFICATION_UNKNOWN");
+  assert.ok(blocker);
+  assert.equal(blocker.details?.commitSha, head);
+  assert.equal(blocker.details?.subject, "improve(export): make better");
+  assert.equal(blocker.details?.normalizationRequired, true);
+});
+
+void test("[RR-008] Given producer identity, When planned, Then it is bound into the result and digest", async () => {
+  const first = await planRelease(ports());
+  const second = await planRelease(
+    ports({
+      async readEvidence() {
+        const value = evidence([
+          squashPull([
+            original(firstOriginal, "feat(export): add first"),
+            original(head, "feat(export): add CSV export", [firstOriginal]),
+          ]),
+        ]);
+        return { ...value, producer: "d".repeat(64) };
+      },
+    }),
+  );
+
+  assert.equal(first.status, "planned");
+  assert.equal(second.status, "planned");
+  if (first.status !== "planned" || second.status !== "planned") return;
+  assert.equal(first.producer, producer);
+  assert.equal(second.producer, "d".repeat(64));
+  assert.notEqual(first.digest, second.digest);
+});

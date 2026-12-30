@@ -143,6 +143,7 @@ void test("Given the built package, When plan runs, Then it is deterministic and
           repository,
           provider: "source",
           releaseBranch: "main",
+          producer: source,
           source,
           date: "2026-12-30",
           publishedReleases: [
@@ -152,6 +153,7 @@ void test("Given the built package, When plan runs, Then it is deterministic and
             {
               number: 41,
               state: "merged",
+              commitCount: 1,
               base: { repository, ref: "main", sha: baseline },
               head: { repository, ref: "feature-export", sha: source, tree },
               landingKind: "squash",
@@ -161,8 +163,13 @@ void test("Given the built package, When plan runs, Then it is deterministic and
                   sha: source,
                   subject: "feat(export): add CSV export",
                   author: "alice",
+                  gitAuthor: {
+                    name: "Fixture",
+                    email: "fixture@example.invalid",
+                  },
                   parents: [baseline],
                   tree,
+                  corroboration: { kind: "local-git" },
                 },
               ],
               requiredAction: null,

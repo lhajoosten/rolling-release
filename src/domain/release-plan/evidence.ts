@@ -2,6 +2,7 @@ import { isFullGitObjectId } from "../git/object-id.ts";
 import { canonicalJson } from "./planner.ts";
 import type {
   NativePullRequestEvidence,
+  OriginalCommitCorroboration,
   OriginalCommitEvidence,
   PublishedReleaseEvidence,
   ReleaseLandingKind,
@@ -17,6 +18,9 @@ export class ReleasePlanEvidenceError extends Error {
 
 const repositoryPattern = /^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.-]*$/u;
 const landingKinds = new Set<string>(["squash", "merge", "stacked-squash", "rebase"]);
+const commitObjectPattern = /^(?:[a-f0-9]{2})+$/u;
+const maxCommitObjectBytes = 1024 * 1024;
+const utcTimestampPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/u;
 
 function isLandingKind(value: unknown): value is ReleaseLandingKind {
   return typeof value === "string" && landingKinds.has(value);
@@ -80,6 +84,13 @@ function shaArray(value: unknown, path: string): readonly string[] {
   return result;
 }
 
+function utcTimestamp(value: unknown, path: string): string {
+  const result = text(value, path);
+  if (!utcTimestampPattern.test(result) || !Number.isFinite(Date.parse(result)))
+    invalid(`${path} must be an exact UTC timestamp`);
+  return result;
+}
+
 function date(value: unknown): string {
   const result = text(value, "date");
   const match = /^(\d{4})-(\d{2})-(\d{2})$/u.exec(result);
@@ -105,14 +116,49 @@ function publishedRelease(value: unknown, index: number): PublishedReleaseEviden
   };
 }
 
+function corroboration(value: unknown, path: string): OriginalCommitCorroboration {
+  const data = record(value, path);
+  if (data.kind === "local-git") {
+    exact(value, path, ["kind"]);
+    return { kind: "local-git" };
+  }
+  if (data.kind === "captured") {
+    const captured = exact(value, path, ["kind", "capturedAt", "repository", "commitObject"]);
+    const commitObject = text(captured.commitObject, `${path}.commitObject`);
+    if (!commitObjectPattern.test(commitObject) || commitObject.length > maxCommitObjectBytes * 2)
+      invalid(`${path}.commitObject must be a bounded lowercase hex Git object`);
+    return {
+      kind: "captured",
+      capturedAt: utcTimestamp(captured.capturedAt, `${path}.capturedAt`),
+      repository: repository(captured.repository, `${path}.repository`),
+      commitObject,
+    };
+  }
+  return invalid(`${path}.kind must be local-git or captured`);
+}
+
 function originalCommit(value: unknown, path: string): OriginalCommitEvidence {
-  const data = exact(value, path, ["sha", "subject", "author", "parents", "tree"]);
+  const data = exact(value, path, [
+    "sha",
+    "subject",
+    "author",
+    "gitAuthor",
+    "parents",
+    "tree",
+    "corroboration",
+  ]);
+  const gitAuthor = exact(data.gitAuthor, `${path}.gitAuthor`, ["name", "email"]);
   return {
     sha: oid(data.sha, `${path}.sha`),
     subject: text(data.subject, `${path}.subject`),
     author: text(data.author, `${path}.author`),
+    gitAuthor: {
+      name: text(gitAuthor.name, `${path}.gitAuthor.name`),
+      email: text(gitAuthor.email, `${path}.gitAuthor.email`),
+    },
     parents: shaArray(data.parents, `${path}.parents`),
     tree: oid(data.tree, `${path}.tree`),
+    corroboration: corroboration(data.corroboration, `${path}.corroboration`),
   };
 }
 
@@ -121,6 +167,7 @@ function pullRequest(value: unknown, index: number): NativePullRequestEvidence {
   const data = exact(value, path, [
     "number",
     "state",
+    "commitCount",
     "base",
     "head",
     "landingKind",
@@ -136,10 +183,14 @@ function pullRequest(value: unknown, index: number): NativePullRequestEvidence {
   const requiredAction = optionalText(data.requiredAction, `${path}.requiredAction`);
   if (!Array.isArray(data.originalCommits) || data.originalCommits.length === 0)
     invalid(`${path}.originalCommits must be a non-empty array`);
+  const commitCount = integer(data.commitCount, `${path}.commitCount`);
+  if (commitCount !== data.originalCommits.length)
+    invalid(`${path}.commitCount must equal the originalCommits length`);
 
   return {
     number: integer(data.number, `${path}.number`),
     state: "merged",
+    commitCount,
     base: {
       repository: repository(base.repository, `${path}.base.repository`),
       ref: text(base.ref, `${path}.base.ref`),
@@ -166,6 +217,7 @@ export function parseReleasePlanEvidence(value: unknown): ReleasePlanEvidence {
     "repository",
     "provider",
     "releaseBranch",
+    "producer",
     "source",
     "date",
     "publishedReleases",
@@ -198,6 +250,7 @@ export function parseReleasePlanEvidence(value: unknown): ReleasePlanEvidence {
     repository: repository(data.repository, "repository"),
     provider: "source",
     releaseBranch: "main",
+    producer: oid(data.producer, "producer"),
     source: oid(data.source, "source"),
     date: date(data.date),
     publishedReleases: data.publishedReleases.map(publishedRelease),

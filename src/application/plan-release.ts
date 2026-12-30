@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 
 import { parseReleaseConfig } from "../domain/config/release-config.ts";
+import { parseGitCommitObject, type ParsedGitCommitObject } from "../domain/git/commit-object.ts";
 import { gitObjectFormat, type GitObjectFormat } from "../domain/git/object-id.ts";
 import { parseReleasePlanEvidence } from "../domain/release-plan/evidence.ts";
 import {
@@ -17,9 +18,11 @@ import {
   makeReleasePlanBlocker,
   type ReleasePlanBlocker,
   type ReleasePlanBlockerCode,
+  type ReleasePlanBlockerDetails,
   type ReleasePlanChange,
   type ReleasePlanEvidence,
   type ReleasePlanResult,
+  type OriginalCommitEvidence,
 } from "../domain/release-plan/model.ts";
 import type { ReleaseGitCommit, ReleaseGitTag, ReleasePlanPorts } from "../ports/release-plan.ts";
 
@@ -33,6 +36,7 @@ interface Baseline {
 interface PlanFacts {
   readonly repository: string;
   readonly provider: "source";
+  readonly producer: string;
   readonly source: string;
   readonly date: string;
   readonly objectFormat: GitObjectFormat | null;
@@ -72,36 +76,67 @@ type PlanOutcome =
       readonly blockers: readonly ReleasePlanBlocker[];
     };
 
-const stableTagName = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u;
+interface BlockerInput {
+  readonly code: ReleasePlanBlockerCode;
+  readonly details?: ReleasePlanBlockerDetails;
+}
 
-function blockersFor(codes: readonly ReleasePlanBlockerCode[]): ReleasePlanBlocker[] {
-  return [...new Set(codes)]
-    .map(makeReleasePlanBlocker)
-    .toSorted((left, right) => (left.code < right.code ? -1 : left.code > right.code ? 1 : 0));
+type BlockerInputValue = ReleasePlanBlockerCode | BlockerInput;
+
+const stableTagName = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u;
+const configPath = ".rolling-release/config.json";
+const changelogPath = "CHANGELOG.md";
+
+function blockerInput(value: BlockerInputValue): BlockerInput {
+  return typeof value === "string" ? { code: value } : value;
+}
+
+function blockersFor(values: readonly BlockerInputValue[]): ReleasePlanBlocker[] {
+  const unique = new Map<string, ReleasePlanBlocker>();
+  for (const value of values) {
+    const input = blockerInput(value);
+    const blocker = makeReleasePlanBlocker(input.code, input.details);
+    unique.set(canonicalJson(blocker), blocker);
+  }
+  return [...unique.values()].toSorted((left, right) => {
+    if (left.code !== right.code) return left.code < right.code ? -1 : 1;
+    if (left.message !== right.message) return left.message < right.message ? -1 : 1;
+    return canonicalJson(left.details ?? {}) < canonicalJson(right.details ?? {}) ? -1 : 1;
+  });
+}
+
+function verifyCapturedCommitObject(
+  commit: OriginalCommitEvidence,
+  format: GitObjectFormat,
+): ParsedGitCommitObject | null {
+  if (commit.corroboration.kind !== "captured") return null;
+  const raw = Buffer.from(commit.corroboration.commitObject, "hex");
+  if (raw.toString("hex") !== commit.corroboration.commitObject) return null;
+  const hash = createHash(format === "sha1" ? "sha1" : "sha256");
+  hash.update(`commit ${String(raw.length)}\u0000`);
+  hash.update(raw);
+  if (hash.digest("hex") !== commit.sha) return null;
+  return parseGitCommitObject(raw.toString("utf8"));
 }
 
 function normalizeEvidence(evidence: ReleasePlanEvidence | null): unknown {
   if (evidence === null) return null;
+  const published = new Map<string, ReleasePlanEvidence["publishedReleases"][number]>();
+  for (const release of evidence.publishedReleases) published.set(canonicalJson(release), release);
   return {
     ...evidence,
-    publishedReleases: [...evidence.publishedReleases].toSorted((left, right) => {
+    publishedReleases: [...published.values()].toSorted((left, right) => {
       if (left.tag !== right.tag) return left.tag < right.tag ? -1 : 1;
       if (left.targetOid !== right.targetOid) return left.targetOid < right.targetOid ? -1 : 1;
-      return Number(left.draft) - Number(right.draft);
+      if (left.draft !== right.draft) return left.draft ? -1 : 1;
+      return left.prerelease === right.prerelease ? 0 : left.prerelease ? -1 : 1;
     }),
-    pullRequests: [...evidence.pullRequests]
-      .toSorted((left, right) => left.number - right.number)
-      .map((pull) => ({
-        ...pull,
-        originalCommits: [...pull.originalCommits].toSorted((left, right) =>
-          left.sha < right.sha ? -1 : left.sha > right.sha ? 1 : 0,
-        ),
-      })),
+    pullRequests: [...evidence.pullRequests].toSorted((left, right) => left.number - right.number),
   };
 }
 
 function evidenceOids(evidence: ReleasePlanEvidence): string[] {
-  const oids: string[] = [evidence.source];
+  const oids: string[] = [evidence.producer, evidence.source];
   for (const release of evidence.publishedReleases) oids.push(release.targetOid);
   for (const pull of evidence.pullRequests) {
     oids.push(pull.base.sha, pull.head.sha, pull.head.tree, ...pull.landings);
@@ -141,6 +176,46 @@ function stableTags(tags: readonly ReleaseGitTag[], format: GitObjectFormat) {
   });
 }
 
+interface PublishedReconciliation {
+  readonly conflicts: boolean;
+  readonly highest: readonly [bigint, bigint, bigint] | null;
+  readonly targets: Map<string, Set<string>>;
+}
+
+function reconcilePublished(evidence: ReleasePlanEvidence): PublishedReconciliation {
+  const byTag = new Map<string, PublishedReconciliationTargets>();
+  let highest: readonly [bigint, bigint, bigint] | null = null;
+  for (const release of evidence.publishedReleases) {
+    if (release.draft || release.prerelease) continue;
+    const match = stableTagName.exec(release.tag);
+    if (!match?.[1] || !match[2] || !match[3]) continue;
+    const version = `${match[1]}.${match[2]}.${match[3]}`;
+    const parsed = parseStableVersion(version);
+    if (parsed === null) continue;
+    const existing = byTag.get(release.tag);
+    if (existing === undefined)
+      byTag.set(release.tag, { targets: new Set([release.targetOid]), parsed });
+    else {
+      existing.targets.add(release.targetOid);
+      if (compareVersions(existing.parsed, parsed) !== 0) existing.conflicting = true;
+    }
+    if (highest === null || compareVersions(parsed, highest) > 0) highest = parsed;
+  }
+  const targets = new Map<string, Set<string>>();
+  let conflicts = false;
+  for (const [tag, entry] of byTag) {
+    targets.set(tag, entry.targets);
+    if (entry.targets.size > 1 || entry.conflicting) conflicts = true;
+  }
+  return { conflicts, highest, targets };
+}
+
+interface PublishedReconciliationTargets {
+  readonly targets: Set<string>;
+  parsed: readonly [bigint, bigint, bigint];
+  conflicting?: boolean;
+}
+
 async function resolveBaseline(
   ports: ReleasePlanPorts,
   source: string,
@@ -149,8 +224,13 @@ async function resolveBaseline(
   evidence: ReleasePlanEvidence,
   format: GitObjectFormat,
 ): Promise<{ baseline: Baseline | null; blockers: readonly ReleasePlanBlockerCode[] }> {
+  const published = reconcilePublished(evidence);
+  if (published.conflicts) return { baseline: null, blockers: ["BASELINE_EVIDENCE_CONFLICT"] };
+
   const stable = stableTags(tags, format);
   if (stable.length === 0) {
+    if (published.targets.size > 0)
+      return { baseline: null, blockers: ["BASELINE_EVIDENCE_CONFLICT"] };
     const startSha = config.startSha;
     if (startSha === undefined) return { baseline: null, blockers: ["BASELINE_MISSING"] };
     if (gitObjectFormat(startSha) !== format)
@@ -163,43 +243,35 @@ async function resolveBaseline(
     };
   }
 
-  let selected: (typeof stable)[number] | null = null;
+  const reachable: typeof stable = [];
   let sawUnreachable = false;
   for (const tag of stable) {
-    if (await ports.git.isAncestor(tag.commitSha, source)) {
-      selected = tag;
-      break;
-    }
-    sawUnreachable = true;
+    if (await ports.git.isAncestor(tag.commitSha, source)) reachable.push(tag);
+    else sawUnreachable = true;
   }
-  if (selected === null) return { baseline: null, blockers: ["BASELINE_UNREACHABLE"] };
+  if (reachable.length === 0) return { baseline: null, blockers: ["BASELINE_UNREACHABLE"] };
   if (sawUnreachable) return { baseline: null, blockers: ["BASELINE_AMBIGUOUS"] };
-
-  const published = new Map<string, Set<string>>();
-  let highestPublished: readonly [bigint, bigint, bigint] | null = null;
-  for (const release of evidence.publishedReleases) {
-    if (release.draft || release.prerelease) continue;
-    const match = stableTagName.exec(release.tag);
-    if (!match?.[1] || !match[2] || !match[3]) continue;
-    const version = `${match[1]}.${match[2]}.${match[3]}`;
-    const parsed = parseStableVersion(version);
-    if (parsed === null) continue;
-    const targets = published.get(release.tag) ?? new Set<string>();
-    targets.add(release.targetOid);
-    published.set(release.tag, targets);
-    if (highestPublished === null || compareVersions(parsed, highestPublished) > 0)
-      highestPublished = parsed;
+  for (let index = 1; index < reachable.length; index++) {
+    const higher = reachable[index - 1];
+    const lower = reachable[index];
+    if (
+      higher === undefined ||
+      lower === undefined ||
+      !(await ports.git.isAncestor(lower.commitSha, higher.commitSha))
+    )
+      return { baseline: null, blockers: ["BASELINE_AMBIGUOUS"] };
   }
-  if ([...published.values()].some((targets) => targets.size > 1))
-    return { baseline: null, blockers: ["BASELINE_EVIDENCE_CONFLICT"] };
-  const publishedTarget = published.get(selected.name);
+
+  const selected = reachable[0];
+  if (selected === undefined) return { baseline: null, blockers: ["BASELINE_UNREACHABLE"] };
+  const publishedTarget = published.targets.get(selected.name);
   if (publishedTarget !== undefined && !publishedTarget.has(selected.commitSha))
     return { baseline: null, blockers: ["BASELINE_EVIDENCE_CONFLICT"] };
   const selectedVersion = parseStableVersion(selected.version);
   if (
-    highestPublished !== null &&
+    published.highest !== null &&
     selectedVersion !== null &&
-    compareVersions(highestPublished, selectedVersion) > 0
+    compareVersions(published.highest, selectedVersion) > 0
   )
     return { baseline: null, blockers: ["BASELINE_EVIDENCE_CONFLICT"] };
 
@@ -214,12 +286,78 @@ async function resolveBaseline(
   };
 }
 
-function membershipBlocked(code: ReleasePlanBlockerCode): {
-  readonly changes: readonly ReleasePlanChange[];
-  readonly requiredActions: readonly { readonly pullRequest: number; readonly action: string }[];
-  readonly blockers: readonly ReleasePlanBlockerCode[];
-} {
-  return { changes: [], requiredActions: [], blockers: [code] };
+function membershipBlocked(
+  code: ReleasePlanBlockerCode,
+  details?: ReleasePlanBlockerDetails,
+): BlockerInput {
+  return details === undefined ? { code } : { code, details };
+}
+
+function sameOidList(left: readonly string[], right: readonly string[]): boolean {
+  return left.length === right.length && left.every((value, index) => value === right[index]);
+}
+
+async function verifyOriginalCommits(
+  ports: ReleasePlanPorts,
+  pull: ReleasePlanEvidence["pullRequests"][number],
+  format: GitObjectFormat,
+): Promise<BlockerInput | null> {
+  const last = pull.originalCommits.at(-1);
+  if (last === undefined || last.sha !== pull.head.sha || last.tree !== pull.head.tree)
+    return membershipBlocked("ASSOCIATION_CONFLICT");
+
+  let localCommitCount = 0;
+  for (const commit of pull.originalCommits) {
+    if (commit.corroboration.kind === "captured") {
+      const captured = verifyCapturedCommitObject(commit, format);
+      if (
+        captured === null ||
+        commit.corroboration.repository !== pull.head.repository ||
+        captured.tree !== commit.tree ||
+        captured.subject !== commit.subject ||
+        captured.authorName !== commit.gitAuthor.name ||
+        captured.authorEmail !== commit.gitAuthor.email ||
+        !sameOidList(captured.parents, commit.parents)
+      )
+        return membershipBlocked("ASSOCIATION_CONFLICT");
+      continue;
+    }
+    const git = await ports.git.readCommit(commit.sha);
+    if (
+      git === null ||
+      gitObjectFormat(git.sha) !== format ||
+      git.tree !== commit.tree ||
+      git.subject !== commit.subject ||
+      git.authorName !== commit.gitAuthor.name ||
+      git.authorEmail !== commit.gitAuthor.email ||
+      !sameOidList(git.parents, commit.parents)
+    )
+      return membershipBlocked("ASSOCIATION_CONFLICT");
+    localCommitCount += 1;
+  }
+
+  for (let index = 1; index < pull.originalCommits.length; index++) {
+    const previous = pull.originalCommits[index - 1];
+    const current = pull.originalCommits[index];
+    if (previous === undefined || current === undefined || !current.parents.includes(previous.sha))
+      return membershipBlocked("ASSOCIATION_CONFLICT");
+  }
+  if (
+    pull.landingKind !== "rebase" &&
+    localCommitCount === pull.originalCommits.length &&
+    pull.base.repository === pull.head.repository
+  ) {
+    const range = await ports.git.readCommitRange(pull.base.sha, pull.head.sha);
+    if (range === null) return membershipBlocked("GIT_UNAVAILABLE");
+    const expected = new Set(pull.originalCommits.map((commit) => commit.sha));
+    if (
+      new Set(range).size !== range.length ||
+      range.length !== expected.size ||
+      range.some((sha) => !expected.has(sha))
+    )
+      return membershipBlocked("ASSOCIATION_CONFLICT");
+  }
+  return null;
 }
 
 async function collectMembership(
@@ -230,25 +368,35 @@ async function collectMembership(
   format: GitObjectFormat,
 ): Promise<{
   changes: readonly ReleasePlanChange[];
-  requiredActions: readonly { pullRequest: number; action: string }[];
-  blockers: readonly ReleasePlanBlockerCode[];
+  requiredActions: readonly { readonly pullRequest: number; readonly action: string }[];
+  blockers: readonly BlockerInput[];
 }> {
   const commits = new Map<string, ReleaseGitCommit>();
   for (const sha of range) {
     const commit = await ports.git.readCommit(sha);
     if (commit === null || commit.sha !== sha || gitObjectFormat(commit.sha) !== format)
-      return membershipBlocked("GIT_UNAVAILABLE");
+      return { changes: [], requiredActions: [], blockers: [membershipBlocked("GIT_UNAVAILABLE")] };
     commits.set(sha, commit);
   }
 
   const owners = new Map<string, (typeof evidence.pullRequests)[number]>();
   for (const pull of evidence.pullRequests) {
     for (const landing of pull.landings) {
-      if (owners.has(landing)) return membershipBlocked("ASSOCIATION_AMBIGUOUS");
+      if (owners.has(landing))
+        return {
+          changes: [],
+          requiredActions: [],
+          blockers: [membershipBlocked("ASSOCIATION_AMBIGUOUS")],
+        };
       owners.set(landing, pull);
     }
   }
-  if (range.some((sha) => !owners.has(sha))) return membershipBlocked("ASSOCIATION_MISSING");
+  if (range.some((sha) => !owners.has(sha)))
+    return {
+      changes: [],
+      requiredActions: [],
+      blockers: [membershipBlocked("ASSOCIATION_MISSING")],
+    };
 
   const ordered = [...evidence.pullRequests].toSorted((left, right) => {
     const leftIndex = range.indexOf(left.landings[0] ?? "");
@@ -264,55 +412,141 @@ async function collectMembership(
 
   for (const pull of ordered) {
     if (pull.base.repository !== evidence.repository)
-      return membershipBlocked("ASSOCIATION_CONFLICT");
+      return {
+        changes: [],
+        requiredActions: [],
+        blockers: [membershipBlocked("ASSOCIATION_CONFLICT")],
+      };
     if (pull.landingKind === "stacked-squash") {
       if (previousPR === null) {
         if (pull.base.ref !== evidence.releaseBranch)
-          return membershipBlocked("ASSOCIATION_CONFLICT");
+          return {
+            changes: [],
+            requiredActions: [],
+            blockers: [membershipBlocked("ASSOCIATION_CONFLICT")],
+          };
       } else if (previousPR.head.ref !== pull.base.ref || previousPR.head.sha !== pull.base.sha)
-        return membershipBlocked("ASSOCIATION_CONFLICT");
+        return {
+          changes: [],
+          requiredActions: [],
+          blockers: [membershipBlocked("ASSOCIATION_CONFLICT")],
+        };
     } else if (pull.base.ref !== evidence.releaseBranch)
-      return membershipBlocked("ASSOCIATION_CONFLICT");
+      return {
+        changes: [],
+        requiredActions: [],
+        blockers: [membershipBlocked("ASSOCIATION_CONFLICT")],
+      };
+
+    if (pull.landingKind === "rebase") {
+      if (pull.landings.length !== pull.originalCommits.length)
+        return {
+          changes: [],
+          requiredActions: [],
+          blockers: [membershipBlocked("ASSOCIATION_CONFLICT")],
+        };
+    } else if (pull.landings.length !== 1)
+      return {
+        changes: [],
+        requiredActions: [],
+        blockers: [membershipBlocked("ASSOCIATION_CONFLICT")],
+      };
 
     for (const [index, landing] of pull.landings.entries()) {
       const rangeIndex = range.indexOf(landing);
-      if (rangeIndex === -1) return membershipBlocked("ASSOCIATION_CONFLICT");
+      if (rangeIndex === -1)
+        return {
+          changes: [],
+          requiredActions: [],
+          blockers: [membershipBlocked("ASSOCIATION_CONFLICT")],
+        };
       if (rangeIndex === 0) {
-        if (previousSha !== baseline.commitSha) return membershipBlocked("ASSOCIATION_CONFLICT");
+        if (previousSha !== baseline.commitSha)
+          return {
+            changes: [],
+            requiredActions: [],
+            blockers: [membershipBlocked("ASSOCIATION_CONFLICT")],
+          };
       } else if (range[rangeIndex - 1] !== previousSha)
-        return membershipBlocked("ASSOCIATION_CONFLICT");
+        return {
+          changes: [],
+          requiredActions: [],
+          blockers: [membershipBlocked("ASSOCIATION_CONFLICT")],
+        };
       const commit = commits.get(landing);
-      if (commit === undefined) return membershipBlocked("GIT_UNAVAILABLE");
+      if (commit === undefined)
+        return {
+          changes: [],
+          requiredActions: [],
+          blockers: [membershipBlocked("GIT_UNAVAILABLE")],
+        };
       if (pull.landingKind === "merge") {
         if (
-          pull.landings.length !== 1 ||
           commit.parents.length !== 2 ||
           commit.parents[0] !== previousSha ||
           commit.parents[1] !== pull.head.sha ||
           commit.tree !== pull.head.tree
         )
-          return membershipBlocked("ASSOCIATION_CONFLICT");
+          return {
+            changes: [],
+            requiredActions: [],
+            blockers: [membershipBlocked("ASSOCIATION_CONFLICT")],
+          };
       } else if (
         commit.parents.length !== 1 ||
         commit.parents[0] !== previousSha ||
+        (pull.landingKind === "rebase" && commit.tree !== pull.originalCommits[index]?.tree) ||
         (index === pull.landings.length - 1 && commit.tree !== pull.head.tree)
       )
-        return membershipBlocked("ASSOCIATION_CONFLICT");
+        return {
+          changes: [],
+          requiredActions: [],
+          blockers: [membershipBlocked("ASSOCIATION_CONFLICT")],
+        };
       previousSha = landing;
     }
+
+    const originalBlocker = await verifyOriginalCommits(ports, pull, format);
+    if (originalBlocker !== null)
+      return { changes: [], requiredActions: [], blockers: [originalBlocker] };
 
     const seen = new Set<string>();
     let ordinary = 0;
     for (const commit of pull.originalCommits) {
       if (seen.has(commit.sha) || originalOwners.has(commit.sha))
-        return membershipBlocked("ASSOCIATION_AMBIGUOUS");
+        return {
+          changes: [],
+          requiredActions: [],
+          blockers: [membershipBlocked("ASSOCIATION_AMBIGUOUS")],
+        };
       seen.add(commit.sha);
       originalOwners.set(commit.sha, pull.number);
       if (commit.parents.length > 1) continue;
-      if (isReleaseWrapper(commit.subject)) return membershipBlocked("RELEASE_WRAPPER_IN_RANGE");
+      if (isReleaseWrapper(commit.subject))
+        return {
+          changes: [],
+          requiredActions: [],
+          blockers: [membershipBlocked("RELEASE_WRAPPER_IN_RANGE")],
+        };
       const parsed = parseConventionalSubject(commit.subject);
-      if (parsed === null) return membershipBlocked("CLASSIFICATION_UNKNOWN");
-      if (!isValidAuthor(commit.author)) return membershipBlocked("ATTRIBUTION_INVALID");
+      if (parsed === null)
+        return {
+          changes: [],
+          requiredActions: [],
+          blockers: [
+            membershipBlocked("CLASSIFICATION_UNKNOWN", {
+              commitSha: commit.sha,
+              subject: commit.subject,
+              normalizationRequired: true,
+            }),
+          ],
+        };
+      if (!isValidAuthor(commit.author))
+        return {
+          changes: [],
+          requiredActions: [],
+          blockers: [membershipBlocked("ATTRIBUTION_INVALID")],
+        };
       ordinary += 1;
       changes.push({
         pullRequest: pull.number,
@@ -324,11 +558,21 @@ async function collectMembership(
         bump: parsed.bump,
       });
     }
-    if (ordinary === 0) return membershipBlocked("MISSING_ORIGINAL_EVIDENCE");
+    if (ordinary === 0)
+      return {
+        changes: [],
+        requiredActions: [],
+        blockers: [membershipBlocked("MISSING_ORIGINAL_EVIDENCE")],
+      };
     previousPR = pull;
   }
 
-  if (previousSha !== range.at(-1)) return membershipBlocked("ASSOCIATION_CONFLICT");
+  if (previousSha !== range.at(-1))
+    return {
+      changes: [],
+      requiredActions: [],
+      blockers: [membershipBlocked("ASSOCIATION_CONFLICT")],
+    };
 
   const sorted = changes.toSorted((left, right) => {
     if (left.pullRequest !== right.pullRequest) return left.pullRequest - right.pullRequest;
@@ -353,6 +597,7 @@ function finish(facts: PlanFacts, outcome: PlanOutcome): ReleasePlanResult {
     repository: facts.repository,
     provider: facts.provider,
     releaseBranch: "main",
+    producer: facts.producer,
     source: facts.source,
     date: facts.date,
     objectFormat: facts.objectFormat,
@@ -371,6 +616,7 @@ function finish(facts: PlanFacts, outcome: PlanOutcome): ReleasePlanResult {
     repository: facts.repository,
     provider: facts.provider,
     releaseBranch: "main" as const,
+    producer: facts.producer,
     source: facts.source,
     date: facts.date,
     objectFormat: facts.objectFormat,
@@ -396,6 +642,7 @@ function blockedFacts(
     {
       repository: ports.repository,
       provider: ports.provider,
+      producer: "",
       source: "",
       date: "",
       objectFormat: null,
@@ -427,52 +674,66 @@ export async function planRelease(ports: ReleasePlanPorts): Promise<ReleasePlanR
   }
   if (evidence.repository !== ports.repository || evidence.provider !== ports.provider)
     return blockedFacts(ports, "REPOSITORY_MISMATCH", {
+      producer: evidence.producer,
       source: evidence.source,
       date: evidence.date,
+      evidence,
+    });
+
+  const origin = await ports.git.readOriginRepository();
+  if (origin !== evidence.repository)
+    return blockedFacts(ports, "REPOSITORY_MISMATCH", {
+      producer: evidence.producer,
+      source: evidence.source,
+      date: evidence.date,
+      evidence,
+    });
+
+  const snapshot = await ports.git.readSnapshot();
+  if (!snapshot.ok)
+    return blockedFacts(ports, "GIT_UNAVAILABLE", {
+      producer: evidence.producer,
+      source: evidence.source,
+      date: evidence.date,
+      evidence,
+    });
+  if (snapshot.headSha !== evidence.source || snapshot.branch !== evidence.releaseBranch)
+    return blockedFacts(ports, "SNAPSHOT_MISMATCH", {
+      producer: evidence.producer,
+      source: evidence.source,
+      date: evidence.date,
+      objectFormat: snapshot.objectFormat,
+      evidence,
+    });
+  if (mixesObjectFormats(evidenceOids(evidence), snapshot.objectFormat))
+    return blockedFacts(ports, "OBJECT_FORMAT_MISMATCH", {
+      producer: evidence.producer,
+      source: evidence.source,
+      date: evidence.date,
+      objectFormat: snapshot.objectFormat,
       evidence,
     });
 
   let config: ReturnType<typeof parseReleaseConfig> | null = null;
   try {
-    config = parseReleaseConfig(await ports.readConfig());
+    const rawConfig = await ports.git.readTrackedFile(evidence.source, configPath);
+    config = parseReleaseConfig(rawConfig);
   } catch {
     return blockedFacts(ports, "CONFIG_INVALID", {
+      producer: evidence.producer,
       source: evidence.source,
       date: evidence.date,
+      objectFormat: snapshot.objectFormat,
       evidence,
     });
   }
 
-  const snapshot = await ports.git.readSnapshot();
-  if (!snapshot.ok)
-    return blockedFacts(ports, "GIT_UNAVAILABLE", {
-      source: evidence.source,
-      date: evidence.date,
-      evidence,
-      config,
-    });
-  if (snapshot.headSha !== evidence.source || snapshot.branch !== evidence.releaseBranch)
-    return blockedFacts(ports, "SNAPSHOT_MISMATCH", {
-      source: evidence.source,
-      date: evidence.date,
-      objectFormat: snapshot.objectFormat,
-      evidence,
-      config,
-    });
-  if (mixesObjectFormats(evidenceOids(evidence), snapshot.objectFormat))
-    return blockedFacts(ports, "OBJECT_FORMAT_MISMATCH", {
-      source: evidence.source,
-      date: evidence.date,
-      objectFormat: snapshot.objectFormat,
-      evidence,
-      config,
-    });
-
   let historicalChangelog: string | null = null;
   try {
-    historicalChangelog = await ports.readChangelog();
+    historicalChangelog = await ports.git.readTrackedFile(evidence.source, changelogPath);
   } catch {
     return blockedFacts(ports, "EVIDENCE_INVALID", {
+      producer: evidence.producer,
       source: evidence.source,
       date: evidence.date,
       objectFormat: snapshot.objectFormat,
@@ -494,6 +755,7 @@ export async function planRelease(ports: ReleasePlanPorts): Promise<ReleasePlanR
       {
         repository: ports.repository,
         provider: ports.provider,
+        producer: evidence.producer,
         source: evidence.source,
         date: evidence.date,
         objectFormat: snapshot.objectFormat,
@@ -519,6 +781,7 @@ export async function planRelease(ports: ReleasePlanPorts): Promise<ReleasePlanR
   const facts = {
     repository: ports.repository,
     provider: ports.provider,
+    producer: evidence.producer,
     source: evidence.source,
     date: evidence.date,
     objectFormat: snapshot.objectFormat,

@@ -137,22 +137,8 @@ function entry(repository: string, change: ReleasePlanChange): string {
   )}), by [@${escapeLiteral(change.author)}](${authorUrl(change.author)}))`;
 }
 
-function plural(value: number, singular: string, pluralName: string): string {
-  return `${String(value)} ${value === 1 ? singular : pluralName}`;
-}
-
 function summary(changes: readonly ReleasePlanChange[]): string {
-  const count = (section: ReleaseChangeSection) =>
-    changes.filter((change) => change.section === section).length;
-  return `This release contains ${plural(count("features"), "feature", "features")}, ${plural(
-    count("bugfixes"),
-    "bugfix",
-    "bugfixes",
-  )}, ${plural(count("documentation"), "documentation update", "documentation updates")} and ${plural(
-    count("maintenance"),
-    "maintenance update",
-    "maintenance updates",
-  )}.`;
+  return `Approved changes: ${changes.map((change) => escapeLiteral(change.subject)).join("; ")}.`;
 }
 
 const sections: readonly [ReleaseChangeSection, string][] = [
@@ -172,7 +158,8 @@ export function renderReleaseNotes(input: {
   const breaking = input.changes.filter((change) => change.breaking);
   const ordinary = input.changes.filter((change) => !change.breaking);
   const content: string[] = [
-    `[v${input.version}] - ${input.date}`,
+    `[v${input.version}] - [${input.date}]`,
+    "---",
     "## Summary",
     summary(input.changes),
     "## What changed",

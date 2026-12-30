@@ -1,5 +1,6 @@
 import type { DoctorReport } from "../domain/doctor/model.ts";
 import type { ReleasePlanResult } from "../domain/release-plan/model.ts";
+import { safeCliToken } from "./arguments.ts";
 
 function yesNo(value: boolean): string {
   return value ? "yes" : "no";
@@ -43,7 +44,15 @@ export function renderHumanPlan(plan: ReleasePlanResult): string {
   if (plan.version !== null) lines.push(`Version: v${plan.version}`);
   if (plan.blockers.length > 0) {
     lines.push("", "Blockers:");
-    for (const blocker of plan.blockers) lines.push(`- ${blocker.code}: ${blocker.message}`);
+    for (const blocker of plan.blockers) {
+      lines.push(`- ${blocker.code}: ${blocker.message}`);
+      if (blocker.details?.commitSha !== undefined)
+        lines.push(`  Commit: ${safeCliToken(blocker.details.commitSha)}`);
+      if (blocker.details?.subject !== undefined)
+        lines.push(`  Subject: ${safeCliToken(blocker.details.subject)}`);
+      if (blocker.details?.normalizationRequired === true)
+        lines.push("  Normalization required: yes");
+    }
   }
   return `${lines.join("\n")}\n`;
 }

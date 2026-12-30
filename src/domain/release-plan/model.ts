@@ -12,17 +12,32 @@ export interface PublishedReleaseEvidence {
   readonly prerelease: boolean;
 }
 
+export type OriginalCommitCorroboration =
+  | { readonly kind: "local-git" }
+  | {
+      readonly kind: "captured";
+      readonly capturedAt: string;
+      readonly repository: string;
+      readonly commitObject: string;
+    };
+
 export interface OriginalCommitEvidence {
   readonly sha: string;
   readonly subject: string;
   readonly author: string;
+  readonly gitAuthor: {
+    readonly name: string;
+    readonly email: string;
+  };
   readonly parents: readonly string[];
   readonly tree: string;
+  readonly corroboration: OriginalCommitCorroboration;
 }
 
 export interface NativePullRequestEvidence {
   readonly number: number;
   readonly state: "merged";
+  readonly commitCount: number;
   readonly base: {
     readonly repository: string;
     readonly ref: string;
@@ -45,6 +60,7 @@ export interface ReleasePlanEvidence {
   readonly repository: string;
   readonly provider: ReleasePlanProvider;
   readonly releaseBranch: "main";
+  readonly producer: string;
   readonly source: string;
   readonly date: string;
   readonly publishedReleases: readonly PublishedReleaseEvidence[];
@@ -110,13 +126,27 @@ export const RELEASE_PLAN_BLOCKER_DEFINITIONS = {
 
 export type ReleasePlanBlockerCode = keyof typeof RELEASE_PLAN_BLOCKER_DEFINITIONS;
 
+export interface ReleasePlanBlockerDetails {
+  readonly commitSha?: string;
+  readonly subject?: string;
+  readonly normalizationRequired?: boolean;
+}
+
 export interface ReleasePlanBlocker {
   readonly code: ReleasePlanBlockerCode;
   readonly message: string;
+  readonly details?: ReleasePlanBlockerDetails;
 }
 
-export function makeReleasePlanBlocker(code: ReleasePlanBlockerCode): ReleasePlanBlocker {
-  return { code, ...RELEASE_PLAN_BLOCKER_DEFINITIONS[code] };
+export function makeReleasePlanBlocker(
+  code: ReleasePlanBlockerCode,
+  details?: ReleasePlanBlockerDetails,
+): ReleasePlanBlocker {
+  return {
+    code,
+    ...RELEASE_PLAN_BLOCKER_DEFINITIONS[code],
+    ...(details === undefined ? {} : { details }),
+  };
 }
 
 export interface ReleasePlanBaseline {
@@ -143,6 +173,7 @@ interface ReleasePlanResultBase {
   readonly repository: string;
   readonly provider: ReleasePlanProvider;
   readonly releaseBranch: "main";
+  readonly producer: string;
   readonly source: string;
   readonly date: string;
   readonly objectFormat: GitObjectFormat | null;

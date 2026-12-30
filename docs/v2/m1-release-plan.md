@@ -22,6 +22,7 @@ The evidence file is schema `1`. It records native provider facts that M1 cannot
   "repository": "acme/widget",
   "provider": "source",
   "releaseBranch": "main",
+  "producer": "<full Git object ID>",
   "source": "<full Git object ID>",
   "date": "2026-12-30",
   "publishedReleases": [
@@ -36,6 +37,7 @@ The evidence file is schema `1`. It records native provider facts that M1 cannot
     {
       "number": 41,
       "state": "merged",
+      "commitCount": 1,
       "base": {
         "repository": "acme/widget",
         "ref": "main",
@@ -54,8 +56,13 @@ The evidence file is schema `1`. It records native provider facts that M1 cannot
           "sha": "<full Git object ID>",
           "subject": "feat(export): add CSV export",
           "author": "alice",
+          "gitAuthor": {
+            "name": "Alice Example",
+            "email": "alice@example.invalid"
+          },
           "parents": ["<full Git object ID>"],
-          "tree": "<full Git object ID>"
+          "tree": "<full Git object ID>",
+          "corroboration": { "kind": "local-git" }
         }
       ],
       "requiredAction": null
@@ -64,17 +71,33 @@ The evidence file is schema `1`. It records native provider facts that M1 cannot
 }
 ```
 
-Every Git ID must be a full lowercase SHA-1 or SHA-256 OID and must match the inspected repository's native object format. Abbreviated, mixed-format, wrong-repository or malformed IDs block the plan. The plan digest is an independent SHA-256 digest of the canonical plan input and result; it is not a Git object ID.
+Every Git ID must be a full lowercase SHA-1 or SHA-256 OID and must match the inspected repository's native object format. Abbreviated, mixed-format, wrong-repository or malformed IDs block the plan. `producer` identifies the captured evidence producer and is bound into the plan result and digest. `commitCount` must equal the complete original-commit footprint.
+
+Original commits use `local-git` corroboration when their objects are present in the inspected repository; the planner re-reads and compares each object's tree, parents, author and subject. When an object is unavailable locally, `captured` corroboration must contain the exact captured Git commit object as bounded lowercase hex. The planner recomputes its native Git object ID and parses the captured object before accepting its fields, so captured evidence remains independently verifiable without a live provider call.
+
+The inspected checkout's `origin` must resolve to the evidence repository. Configuration and historical changelog bytes are read from the evidence source revision, not from a possibly dirty working tree. Tag discovery uses exact `refs/tags/...` names, so similarly named branch refs cannot become release baselines.
 
 ## Decisions
 
-- **Baseline:** the highest reachable strict `vX.Y.Z` tag wins after tag peeling and ancestry verification. A higher unreachable tag, ambiguous stable history or conflicting published record blocks. With no stable tag, reviewed `startSha` is the exclusive baseline. The first releasable version defaults to `0.1.0`.
-- **Membership:** the exact first-parent range from baseline to source must be covered once by verified native landings. Squash, merge, stacked-squash and explicit rebase mappings are supported. Original commit identity, not subject text or timestamps, deduplicates content. Missing, ambiguous or contradictory association blocks with a typed reason.
+- **Baseline:** the highest reachable strict `vX.Y.Z` tag wins after exact `refs/tags/...` discovery, tag peeling, version ordering and ancestry verification. A higher unreachable tag, ambiguous stable history, conflicting published record or published stable release without a matching local tag blocks. With no stable tag, reviewed `startSha` is the exclusive baseline. The first releasable version defaults to `0.1.0`.
+- **Membership:** the exact first-parent range from baseline to source must be covered once by verified native landings. Squash, merge, stacked-squash and explicit rebase mappings are supported. Every original commit must have a complete, corroborated footprint; rebase mappings bind each landing to its original tree. Original commit identity, not subject text or timestamps, deduplicates content. Missing, ambiguous or contradictory association blocks with a typed reason.
 - **Version:** `feat` is minor; `fix`, `perf` and `revert` are patch; an explicit `!` is major, or minor before `1.0`. The highest impact wins. Documentation and maintenance alone remain pending. Reviewed `targetMajor` can request the next major, including `1.0.0`. Unknown classifications block; breaking intent is never inferred from prose.
-- **Notes:** only verified original commit subjects are rendered. PR titles and bodies are not evidence fields. Entries use canonical Source PR links and verified authors. The fixed structure is version/date, `Summary`, `What changed` with Features, Bugfixes, Documentation and Maintenance, then `Breaking changes` and optional `Required actions`. Literal input is escaped. When a historical changelog exists, its bytes are preserved after the new section.
+- **Notes:** only verified original commit subjects are rendered. PR titles and bodies are not evidence fields. Entries use canonical Source PR links and verified authors. The fixed structure is `[vX.Y.Z] - [YYYY-MM-DD]`, a `---` separator, a deterministic descriptive `Summary` composed from approved subjects, `What changed` with Features, Bugfixes, Documentation and Maintenance, then `Breaking changes` and optional `Required actions`. Literal input is escaped. When a historical changelog exists, its bytes are preserved after the new section.
 
 ## Determinism and limits
 
-Identical evidence, configuration and Git state produce byte-identical output. Evidence order does not affect the plan: pull requests and published records are canonicalized, and changes are ordered by PR number and original commit ID. The date is frozen in the evidence; the planner does not use `Date.now()`, random ordering or provider response order.
+Identical evidence, source-revision configuration and Git state produce byte-identical output. Evidence order does not affect the plan: pull requests and published records are canonicalized while meaningful original-commit order is preserved, and changes are ordered by PR number and original commit ID. The producer, baseline and source metadata are part of the canonical inputs and digest. The date is frozen in the evidence; the planner does not use `Date.now()`, random ordering or provider response order.
 
 M1 is Source-only and offline. It does not claim live provider qualification, hosted SHA-256 support, proposal writes, tagging, publication or AI normalization. Invalid historical subjects remain blocked until the separately reviewed normalization milestone supplies frozen, validated evidence.
+
+## Acceptance coverage
+
+The executable scenario IDs map to the milestone acceptance criteria:
+
+| Criterion | Primary executable coverage                                                                                                                             |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| RR-004    | `tests/release-plan-review.test.ts`, `tests/release-plan-cli.test.ts`, `tests/release-git-adapter.test.ts` and `tests/release-git-records.test.ts`      |
+| RR-005    | `tests/release-plan-review.test.ts`, `tests/release-plan.test.ts`, `tests/release-git-adapter.test.ts` and `tests/git-commit-object.test.ts`            |
+| RR-006    | `tests/release-plan-review.test.ts`, `tests/release-plan.test.ts` and `tests/release-plan-cli.test.ts`                                                  |
+| RR-007    | `tests/release-plan.test.ts` and `tests/release-plan-review.test.ts`                                                                                    |
+| RR-008    | `tests/release-plan-review.test.ts`, `tests/release-plan.test.ts`, `tests/release-plan-cli.test.ts` and `tests/integration/package.integration.test.ts` |

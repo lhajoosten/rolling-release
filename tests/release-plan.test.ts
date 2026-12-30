@@ -16,6 +16,7 @@ import { planRelease } from "../src/application/plan-release.ts";
 import type { ReleasePlanGitPort, ReleasePlanPorts } from "../src/ports/release-plan.ts";
 
 const repository = "acme/widget";
+const producer = "a".repeat(64);
 const source = "c".repeat(64);
 const baseline = "b".repeat(64);
 const landing = source;
@@ -24,7 +25,14 @@ const tree = "f".repeat(64);
 const date = "2026-12-30";
 
 function commit(sha: string, parents: readonly string[] = [], subject = "chore: seed") {
-  return { sha, tree, parents, subject };
+  return {
+    sha,
+    tree,
+    parents,
+    subject,
+    authorName: "Alice Example",
+    authorEmail: "alice@example.invalid",
+  };
 }
 
 function evidence(overrides: Record<string, unknown> = {}) {
@@ -33,6 +41,7 @@ function evidence(overrides: Record<string, unknown> = {}) {
     repository,
     provider: "source",
     releaseBranch: "main",
+    producer,
     source,
     date,
     publishedReleases: [],
@@ -40,6 +49,7 @@ function evidence(overrides: Record<string, unknown> = {}) {
       {
         number: 41,
         state: "merged",
+        commitCount: 1,
         base: { repository, ref: "main", sha: baseline },
         head: { repository, ref: "feature", sha: head, tree },
         landingKind: "squash",
@@ -49,8 +59,10 @@ function evidence(overrides: Record<string, unknown> = {}) {
             sha: head,
             subject: "feat(export): add CSV export",
             author: "alice",
+            gitAuthor: { name: "Alice Example", email: "alice@example.invalid" },
             parents: [baseline],
             tree,
+            corroboration: { kind: "local-git" },
           },
         ],
         requiredAction: null,
@@ -72,16 +84,30 @@ function gitPort(overrides: Partial<ReleasePlanGitPort> = {}): ReleasePlanGitPor
         tags: [],
       };
     },
+    async readOriginRepository() {
+      return repository;
+    },
     async isAncestor(left, right) {
       return left === baseline && right === source;
     },
     async readFirstParentRange() {
       return [landing];
     },
+    async readCommitRange() {
+      return [head];
+    },
     async readCommit(sha) {
+      if (sha === baseline) return commit(baseline, [], "chore: baseline");
       if (sha === landing) return commit(landing, [baseline], "feat(export): custom landing");
+      if (sha === head) return commit(head, [baseline], "feat(export): add CSV export");
       if (sha === source) return commit(source, [landing], "chore: seed");
       return null;
+    },
+    async readTrackedFile(revision, path) {
+      assert.equal(revision, source);
+      return path === ".rolling-release/config.json"
+        ? JSON.stringify({ startSha: baseline })
+        : null;
     },
     ...overrides,
   };
@@ -94,12 +120,6 @@ function ports(overrides: Partial<ReleasePlanPorts> = {}): ReleasePlanPorts {
     git: gitPort(),
     async readEvidence() {
       return evidence();
-    },
-    async readConfig() {
-      return JSON.stringify({ startSha: baseline });
-    },
-    async readChangelog() {
-      return null;
     },
     ...overrides,
   };
@@ -115,7 +135,7 @@ void test("Given reviewed SHA-256 evidence, When the plan runs, Then it plans th
   assert.equal(first.repository, repository);
   assert.equal(first.baseline?.kind, "start-sha");
   assert.deepEqual(first.blockers, []);
-  assert.match(first.notes, new RegExp(`^\\[v0\\.1\\.0\\] - ${date}\\n`, "u"));
+  assert.match(first.notes, new RegExp(`^\\[v0\\.1\\.0\\] - \\[${date}\\]\\n`, "u"));
   assert.match(first.notes, /## Summary/u);
   assert.match(first.notes, /## What changed/u);
   assert.match(first.notes, /### Features/u);
@@ -129,10 +149,11 @@ void test("Given reviewed SHA-256 evidence, When the plan runs, Then it plans th
 void test("Given no stable tag and no reviewed start, When the plan runs, Then it blocks", async () => {
   const result = await planRelease(
     ports({
-      async readConfig() {
-        return null;
-      },
       git: gitPort({
+        async readTrackedFile(revision) {
+          assert.equal(revision, source);
+          return null;
+        },
         async readSnapshot() {
           return {
             ok: true,
@@ -173,7 +194,7 @@ void test("Given duplicate evidence, When replayed, Then identity is deduplicate
   assert.equal(result.status, "planned");
   if (result.status !== "planned") return;
   assert.equal(result.changes.length, 1);
-  assert.equal(result.notes?.match(/add CSV export/gu)?.length, 1);
+  assert.equal(result.notes?.match(/^- .*add CSV export/gmu)?.length, 1);
 });
 
 void test("Given unknown conventional classification, When the plan runs, Then it blocks without inferring impact", async () => {
@@ -184,6 +205,13 @@ void test("Given unknown conventional classification, When the plan runs, Then i
   assert.ok(original);
   const result = await planRelease(
     ports({
+      git: gitPort({
+        async readCommit(sha) {
+          if (sha === head) return commit(head, [baseline], "improve(export): make things better");
+          if (sha === source) return commit(source, [baseline], "feat(export): add CSV export");
+          return null;
+        },
+      }),
       async readEvidence() {
         return {
           ...invalid,
@@ -278,6 +306,90 @@ void test("Given malformed evidence, When decoded, Then it fails closed", () => 
       },
       /boolean/u,
     ],
+    ["producer", { ...valid, producer: "short" }, /full Git object ID/u],
+    ["commit count", { ...valid, pullRequests: [{ ...pull, commitCount: 2 }] }, /commitCount/u],
+    [
+      "Git author",
+      {
+        ...valid,
+        pullRequests: [
+          {
+            ...pull,
+            originalCommits: [
+              {
+                ...pull.originalCommits[0],
+                gitAuthor: { name: "Alice", email: "" },
+              },
+            ],
+          },
+        ],
+      },
+      /gitAuthor/u,
+    ],
+    [
+      "corroboration kind",
+      {
+        ...valid,
+        pullRequests: [
+          {
+            ...pull,
+            originalCommits: [
+              {
+                ...pull.originalCommits[0],
+                corroboration: { kind: "trusted" },
+              },
+            ],
+          },
+        ],
+      },
+      /corroboration/u,
+    ],
+    [
+      "captured object",
+      {
+        ...valid,
+        pullRequests: [
+          {
+            ...pull,
+            originalCommits: [
+              {
+                ...pull.originalCommits[0],
+                corroboration: {
+                  kind: "captured",
+                  capturedAt: "2026-12-30T12:00:00Z",
+                  repository,
+                  commitObject: "ABCDEF",
+                },
+              },
+            ],
+          },
+        ],
+      },
+      /commitObject/u,
+    ],
+    [
+      "capture time",
+      {
+        ...valid,
+        pullRequests: [
+          {
+            ...pull,
+            originalCommits: [
+              {
+                ...pull.originalCommits[0],
+                corroboration: {
+                  kind: "captured",
+                  capturedAt: "2026-12-30 12:00:00",
+                  repository,
+                  commitObject: "61",
+                },
+              },
+            ],
+          },
+        ],
+      },
+      /capturedAt/u,
+    ],
   ];
   for (const [label, value, pattern] of invalid)
     assert.throws(() => parseReleasePlanEvidence(value), pattern, label);
@@ -303,16 +415,20 @@ void test("Given historical changelog bytes, When the plan runs, Then they are p
   const historical = "# Changelog\n\n## v1.2.3\n\n- Released.\n";
   const result = await planRelease(
     ports({
-      async readChangelog() {
-        return historical;
-      },
+      git: gitPort({
+        async readTrackedFile(revision, path) {
+          assert.equal(revision, source);
+          if (path === "CHANGELOG.md") return historical;
+          return JSON.stringify({ startSha: baseline });
+        },
+      }),
     }),
   );
 
   assert.equal(result.status, "planned");
   if (result.status !== "planned") return;
   assert.ok(result.changelog?.endsWith(historical));
-  assert.ok(result.changelog?.startsWith("[v0.1.0] - 2026-12-30\n\n## Summary\n"));
+  assert.ok(result.changelog?.startsWith("[v0.1.0] - [2026-12-30]\n\n---\n\n## Summary\n"));
 });
 
 void test("Given supported conventional subjects, When classified, Then impact and section are exact", () => {
@@ -389,9 +505,11 @@ void test("Given a native merge landing, When planned, Then side-history evidenc
           return [source];
         },
         async readCommit(sha) {
-          return sha === source
-            ? commit(source, [baseline, mergeHead], "Merge pull request #41")
-            : null;
+          if (sha === source)
+            return commit(source, [baseline, mergeHead], "Merge pull request #41");
+          if (sha === mergeHead)
+            return commit(mergeHead, [baseline], "feat(export): add CSV export");
+          return null;
         },
       }),
     }),
@@ -422,7 +540,12 @@ void test("Given stacked squash landings, When planned, Then each PR keeps its e
               head: { ...pull.head, ref: "feature-41", sha: firstHead },
               landings: [firstLanding],
               originalCommits: [
-                { ...pull.originalCommits[0], sha: firstHead, parents: [baseline] },
+                {
+                  ...pull.originalCommits[0],
+                  sha: firstHead,
+                  subject: "feat: first",
+                  parents: [baseline],
+                },
               ],
             },
             {
@@ -433,7 +556,12 @@ void test("Given stacked squash landings, When planned, Then each PR keeps its e
               head: { ...pull.head, ref: "feature-42", sha: secondHead },
               landings: [source],
               originalCommits: [
-                { ...pull.originalCommits[0], sha: secondHead, parents: [firstHead] },
+                {
+                  ...pull.originalCommits[0],
+                  sha: secondHead,
+                  subject: "feat: second",
+                  parents: [firstHead],
+                },
               ],
             },
           ],
@@ -443,16 +571,21 @@ void test("Given stacked squash landings, When planned, Then each PR keeps its e
         async readFirstParentRange() {
           return [firstLanding, source];
         },
+        async readCommitRange(from) {
+          return from === baseline ? [firstHead] : [secondHead];
+        },
         async readCommit(sha) {
           if (sha === firstLanding) return commit(firstLanding, [baseline], "feat: first");
           if (sha === source) return commit(source, [firstLanding], "feat: second");
+          if (sha === firstHead) return commit(firstHead, [baseline], "feat: first");
+          if (sha === secondHead) return commit(secondHead, [firstHead], "feat: second");
           return null;
         },
       }),
     }),
   );
 
-  assert.equal(result.status, "planned");
+  assert.equal(result.status, "planned", JSON.stringify(result, null, 2));
   if (result.status !== "planned") return;
   assert.deepEqual(
     result.changes.map((change) => change.pullRequest),
@@ -474,12 +607,23 @@ void test("Given a supported rebase mapping, When planned, Then every rebased la
           pullRequests: [
             {
               ...pull,
+              commitCount: 2,
               landingKind: "rebase",
               head: { ...pull.head, sha: secondHead },
               landings: [firstLanding, source],
               originalCommits: [
-                { ...pull.originalCommits[0], sha: firstHead, parents: [baseline] },
-                { ...pull.originalCommits[0], sha: secondHead, parents: [firstHead] },
+                {
+                  ...pull.originalCommits[0],
+                  sha: firstHead,
+                  subject: "feat: first",
+                  parents: [baseline],
+                },
+                {
+                  ...pull.originalCommits[0],
+                  sha: secondHead,
+                  subject: "feat: second",
+                  parents: [firstHead],
+                },
               ],
             },
           ],
@@ -492,13 +636,15 @@ void test("Given a supported rebase mapping, When planned, Then every rebased la
         async readCommit(sha) {
           if (sha === firstLanding) return commit(firstLanding, [baseline], "feat: first");
           if (sha === source) return commit(source, [firstLanding], "feat: second");
+          if (sha === firstHead) return commit(firstHead, [baseline], "feat: first");
+          if (sha === secondHead) return commit(secondHead, [firstHead], "feat: second");
           return null;
         },
       }),
     }),
   );
 
-  assert.equal(result.status, "planned");
+  assert.equal(result.status, "planned", JSON.stringify(result, null, 2));
   if (result.status !== "planned") return;
   assert.equal(result.changes.length, 2);
 });
@@ -514,6 +660,7 @@ void test("Given missing, ambiguous or duplicated association, When planned, The
     async readCommit(sha) {
       if (sha === firstLanding) return commit(firstLanding, [baseline], "feat: first");
       if (sha === source) return commit(source, [firstLanding], "feat: second");
+      if (sha === head) return commit(head, [baseline], "feat(export): add CSV export");
       return null;
     },
   });
@@ -629,7 +776,14 @@ void test("Given exact repository or object-format evidence, When planned, Then 
         },
         async readCommit(sha) {
           return sha === sha1Source
-            ? { sha, tree: "f".repeat(64), parents: [baseline], subject: "feat: one" }
+            ? {
+                sha,
+                tree: "f".repeat(64),
+                parents: [baseline],
+                subject: "feat: one",
+                authorName: "Alice Example",
+                authorEmail: "alice@example.invalid",
+              }
             : null;
         },
       }),
@@ -714,6 +868,13 @@ void test("Given conflicting published records, When planned, Then the baseline 
 void test("Given maintenance-only evidence, When planned, Then it is pending unless target major is reviewed", async () => {
   const docs = await planRelease(
     ports({
+      git: gitPort({
+        async readCommit(sha) {
+          if (sha === head) return commit(head, [baseline], "docs: explain exports");
+          if (sha === source) return commit(source, [baseline], "feat(export): add CSV export");
+          return null;
+        },
+      }),
       async readEvidence() {
         const pull = evidence().pullRequests[0];
         assert.ok(pull);
@@ -746,10 +907,18 @@ void test("Given maintenance-only evidence, When planned, Then it is pending unl
           ],
         };
       },
-      async readConfig() {
-        return JSON.stringify({ targetMajor: 1 });
-      },
       git: gitPort({
+        async readTrackedFile(revision, path) {
+          assert.equal(revision, source);
+          return path === ".rolling-release/config.json"
+            ? JSON.stringify({ targetMajor: 1 })
+            : null;
+        },
+        async readCommit(sha) {
+          if (sha === head) return commit(head, [baseline], "docs: explain exports");
+          if (sha === source) return commit(source, [baseline], "feat(export): add CSV export");
+          return null;
+        },
         async readSnapshot() {
           return {
             ok: true,
@@ -768,8 +937,16 @@ void test("Given maintenance-only evidence, When planned, Then it is pending unl
 });
 
 void test("Given untrusted literal content, When notes render, Then Markdown structure is escaped", async () => {
+  const untrustedSubject = "feat: <img src=x onerror=alert(1)> [x](y)";
   const result = await planRelease(
     ports({
+      git: gitPort({
+        async readCommit(sha) {
+          if (sha === head) return commit(head, [baseline], untrustedSubject);
+          if (sha === source) return commit(source, [baseline], "feat(export): add CSV export");
+          return null;
+        },
+      }),
       async readEvidence() {
         const pull = evidence().pullRequests[0];
         assert.ok(pull);
@@ -781,7 +958,7 @@ void test("Given untrusted literal content, When notes render, Then Markdown str
               originalCommits: [
                 {
                   ...pull.originalCommits[0],
-                  subject: "feat: <img src=x onerror=alert(1)> [x](y)",
+                  subject: untrustedSubject,
                 },
               ],
               requiredAction: "<script>restart</script>",
@@ -825,9 +1002,12 @@ void test("Given unavailable or contradictory inputs, When planned, Then every b
   assert.deepEqual(
     await blockedCodes(
       ports({
-        async readConfig() {
-          return "{";
-        },
+        git: gitPort({
+          async readTrackedFile(revision, path) {
+            assert.equal(revision, source);
+            return path === ".rolling-release/config.json" ? "{" : null;
+          },
+        }),
       }),
     ),
     ["CONFIG_INVALID"],
@@ -873,9 +1053,13 @@ void test("Given unavailable or contradictory inputs, When planned, Then every b
   assert.deepEqual(
     await blockedCodes(
       ports({
-        async readChangelog() {
-          throw new Error("unreadable");
-        },
+        git: gitPort({
+          async readTrackedFile(revision, path) {
+            assert.equal(revision, source);
+            if (path === "CHANGELOG.md") throw new Error("unreadable");
+            return null;
+          },
+        }),
       }),
     ),
     ["EVIDENCE_INVALID"],
@@ -907,9 +1091,14 @@ void test("Given unavailable or contradictory inputs, When planned, Then every b
   assert.deepEqual(
     await blockedCodes(
       ports({
-        async readConfig() {
-          return JSON.stringify({ startSha: baseline, targetMajor: 3 });
-        },
+        git: gitPort({
+          async readTrackedFile(revision, path) {
+            assert.equal(revision, source);
+            return path === ".rolling-release/config.json"
+              ? JSON.stringify({ startSha: baseline, targetMajor: 3 })
+              : null;
+          },
+        }),
       }),
     ),
     ["TARGET_MAJOR_INVALID"],
@@ -925,6 +1114,13 @@ void test("Given wrapper or unattributed originals, When planned, Then they bloc
   assert.deepEqual(
     await blockedCodes(
       ports({
+        git: gitPort({
+          async readCommit(sha) {
+            if (sha === head) return commit(head, [baseline], "chore(release): v1.2.3");
+            if (sha === source) return commit(source, [baseline], "feat(export): add CSV export");
+            return null;
+          },
+        }),
         async readEvidence() {
           return {
             ...evidence(),
@@ -958,6 +1154,13 @@ void test("Given wrapper or unattributed originals, When planned, Then they bloc
   assert.deepEqual(
     await blockedCodes(
       ports({
+        git: gitPort({
+          async readCommit(sha) {
+            if (sha === head) return commit(head, [baseline, head], "feat(export): add CSV export");
+            if (sha === source) return commit(source, [baseline], "feat(export): add CSV export");
+            return null;
+          },
+        }),
         async readEvidence() {
           return {
             ...evidence(),
@@ -982,8 +1185,27 @@ void test("Given breaking evidence and shuffled published records, When planned,
     { tag: "v1.2.3", targetOid: baseline, draft: false, prerelease: false },
     { tag: "v2.0.0", targetOid: baseline, draft: true, prerelease: false },
   ];
+  const breakingSubject = "feat(api)!: remove old API";
+  const breakingGit = gitPort({
+    async readSnapshot() {
+      return {
+        ok: true,
+        reason: null,
+        objectFormat: "sha256",
+        branch: "main",
+        headSha: source,
+        tags: [{ name: "v1.2.3", objectSha: baseline, commitSha: baseline, peeled: false }],
+      };
+    },
+    async readCommit(sha) {
+      if (sha === head) return commit(head, [baseline], breakingSubject);
+      if (sha === source) return commit(source, [baseline], breakingSubject);
+      return null;
+    },
+  });
   const first = await planRelease(
     ports({
+      git: breakingGit,
       async readEvidence() {
         return {
           ...evidence(),
@@ -991,9 +1213,7 @@ void test("Given breaking evidence and shuffled published records, When planned,
           pullRequests: [
             {
               ...pull,
-              originalCommits: [
-                { ...pull.originalCommits[0], subject: "feat(api)!: remove old API" },
-              ],
+              originalCommits: [{ ...pull.originalCommits[0], subject: breakingSubject }],
             },
           ],
         };
@@ -1002,6 +1222,7 @@ void test("Given breaking evidence and shuffled published records, When planned,
   );
   const second = await planRelease(
     ports({
+      git: breakingGit,
       async readEvidence() {
         return {
           ...evidence(),
@@ -1009,9 +1230,7 @@ void test("Given breaking evidence and shuffled published records, When planned,
           pullRequests: [
             {
               ...pull,
-              originalCommits: [
-                { ...pull.originalCommits[0], subject: "feat(api)!: remove old API" },
-              ],
+              originalCommits: [{ ...pull.originalCommits[0], subject: breakingSubject }],
             },
           ],
         };

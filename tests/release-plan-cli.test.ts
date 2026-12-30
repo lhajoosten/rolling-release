@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -16,10 +16,22 @@ interface GitFixture {
   readonly cleanup: () => Promise<void>;
 }
 
+function gitEnvironment(): NodeJS.ProcessEnv {
+  const environment = { ...process.env };
+  for (const key of Object.keys(environment))
+    if (key.startsWith("GIT_AUTHOR_") || key.startsWith("GIT_COMMITTER_")) delete environment[key];
+  return environment;
+}
+
 async function gitFixture(): Promise<GitFixture> {
   const root = await mkdtemp(join(tmpdir(), "rolling-release-plan-"));
   const git = (...args: string[]) =>
-    execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: "pipe" }).trim();
+    execFileSync("git", args, {
+      cwd: root,
+      encoding: "utf8",
+      stdio: "pipe",
+      env: gitEnvironment(),
+    }).trim();
   return {
     root,
     git,
@@ -48,7 +60,12 @@ async function planFixture(
   const fixture = await gitFixture();
   const { git, root } = fixture;
   init(git, objectFormat);
+  git("remote", "add", "origin", `https://source.tanstack.com/@${repository}`);
   git("commit", "--allow-empty", "-m", "chore: baseline");
+  await mkdir(join(root, ".rolling-release"), { recursive: true });
+  await writeFile(join(root, ".rolling-release", "config.json"), "{}\n", "utf8");
+  git("add", ".rolling-release/config.json");
+  git("commit", "-m", "chore: configure releases");
   const baseline = git("rev-parse", "HEAD");
   const tree = git("rev-parse", "HEAD^{tree}");
   git("tag", "v1.2.3", baseline);
@@ -65,6 +82,7 @@ async function planFixture(
     pullRequests.push({
       number: 41 + index,
       state: "merged",
+      commitCount: 1,
       base: { repository, ref: "main", sha: parent },
       head: { repository, ref: `feature-${String(index + 1)}`, sha: head, tree },
       landingKind: "squash",
@@ -74,8 +92,10 @@ async function planFixture(
           sha: head,
           subject,
           author: "alice",
+          gitAuthor: { name: "Fixture", email: "fixture@example.invalid" },
           parents: [parent],
           tree,
+          corroboration: { kind: "local-git" },
         },
       ],
       requiredAction: null,
@@ -89,9 +109,10 @@ async function planFixture(
     repository,
     provider: "source",
     releaseBranch: "main",
+    producer: source,
     source,
     date,
-    publishedReleases: [{ tag: "v1.2.3", targetOid: baseline, draft: false, prerelease: false }],
+    publishedReleases: [],
     pullRequests,
   };
   const evidencePath = join(root, "plan-evidence.json");
@@ -151,6 +172,114 @@ void test("Given a custom squash subject, When plan runs, Then only the original
     assert.equal(plan.status, "planned");
     assert.match(plan.notes, /feat\(export\): add CSV export 1/u);
     assert.doesNotMatch(plan.notes, /custom: shipped 1/u);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+void test("[RR-006] Given uncommitted configuration, When plan runs, Then the source revision governs", async () => {
+  const fixture = await planFixture("sha1");
+  try {
+    await writeFile(
+      join(fixture.root, ".rolling-release", "config.json"),
+      `${JSON.stringify({ targetMajor: 2 }, null, 2)}\n`,
+      "utf8",
+    );
+    const result = await runPlan(fixture);
+    const plan = JSON.parse(result.output);
+
+    assert.equal(result.exitCode, 0, result.errors);
+    assert.equal(plan.status, "planned");
+    assert.equal(plan.version, "1.3.0");
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+void test("[RR-006] Given an unknown classification, When the human plan runs, Then normalization diagnostics are actionable", async () => {
+  const fixture = await planFixture("sha1");
+  try {
+    const subject = "improve(export): make better";
+    const head = fixture.git(
+      "commit-tree",
+      fixture.git("rev-parse", "HEAD^{tree}"),
+      "-p",
+      fixture.baseline,
+      "-m",
+      subject,
+    );
+    const landing = fixture.git(
+      "commit-tree",
+      fixture.git("rev-parse", "HEAD^{tree}"),
+      "-p",
+      fixture.baseline,
+      "-m",
+      subject,
+    );
+    fixture.git("update-ref", "refs/heads/main", landing);
+    const evidence = JSON.parse(await readFile(fixture.evidencePath, "utf8"));
+    evidence.producer = landing;
+    evidence.source = landing;
+    const pull = evidence.pullRequests[0];
+    pull.head.sha = head;
+    pull.landings = [landing];
+    pull.originalCommits[0].sha = head;
+    pull.originalCommits[0].subject = subject;
+    const path = `${fixture.evidencePath}.unknown`;
+    await writeEvidence(path, evidence);
+
+    const output: string[] = [];
+    const errors: string[] = [];
+    const exitCode = await runCli(["plan", "--repository", repository, "--evidence", path], {
+      cwd: fixture.root,
+      env: {},
+      stdout: (text) => output.push(text),
+      stderr: (text) => errors.push(text),
+    });
+    const report = output.join("");
+    assert.equal(exitCode, 1, errors.join(""));
+    assert.match(report, /CLASSIFICATION_UNKNOWN/u);
+    assert.ok(report.includes(`Commit: ${head}`));
+    assert.ok(report.includes(`Subject: ${subject}`));
+    assert.match(report, /Normalization required: yes/u);
+    await rm(path, { force: true });
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+void test("[RR-008] Given a different local origin, When plan runs, Then repository binding blocks", async () => {
+  const fixture = await planFixture("sha1");
+  try {
+    fixture.git("remote", "set-url", "origin", "https://source.tanstack.com/@other/widget");
+    const result = await runPlan(fixture);
+    const plan = JSON.parse(result.output);
+
+    assert.equal(result.exitCode, 1);
+    assert.equal(plan.status, "blocked");
+    assert.deepEqual(
+      plan.blockers.map((blocker: { code: string }) => blocker.code),
+      ["REPOSITORY_MISMATCH"],
+    );
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+void test("[RR-004] Given a branch in the tags namespace, When plan runs, Then it is not a release tag", async () => {
+  const fixture = await planFixture("sha1");
+  try {
+    fixture.git("branch", "tags/v1.10.0", fixture.baseline);
+    fixture.git("tag", "-d", "v1.2.3");
+    const result = await runPlan(fixture);
+    const plan = JSON.parse(result.output);
+
+    assert.equal(result.exitCode, 1);
+    assert.equal(plan.status, "blocked");
+    assert.deepEqual(
+      plan.blockers.map((blocker: { code: string }) => blocker.code),
+      ["BASELINE_MISSING"],
+    );
   } finally {
     await fixture.cleanup();
   }

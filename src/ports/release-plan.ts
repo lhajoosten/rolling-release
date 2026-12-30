@@ -13,6 +13,8 @@ export interface ReleaseGitCommit {
   readonly tree: string;
   readonly parents: readonly string[];
   readonly subject: string;
+  readonly authorName: string;
+  readonly authorEmail: string;
 }
 
 export type ReleaseGitSnapshot =
@@ -35,9 +37,12 @@ export type ReleaseGitSnapshot =
 
 export interface ReleasePlanGitPort {
   readSnapshot(): Promise<ReleaseGitSnapshot>;
+  readOriginRepository(): Promise<string | null>;
   isAncestor(ancestor: string, descendant: string): Promise<boolean>;
   readFirstParentRange(from: string, to: string): Promise<readonly string[] | null>;
+  readCommitRange(from: string, to: string): Promise<readonly string[] | null>;
   readCommit(sha: string): Promise<ReleaseGitCommit | null>;
+  readTrackedFile(revision: string, path: string): Promise<string | null>;
 }
 
 export interface ReleasePlanPorts {
@@ -45,6 +50,4 @@ export interface ReleasePlanPorts {
   readonly provider: ReleasePlanProvider;
   readonly git: ReleasePlanGitPort;
   readEvidence(): Promise<unknown>;
-  readConfig(): Promise<string | null>;
-  readChangelog(): Promise<string | null>;
 }
