@@ -12,13 +12,29 @@ const transientTransport = new Set([
 const attempts = 4;
 const maximumDelay = 10_000;
 
-function retryAfter(response: Response) {
+export class SourceReadBudgetError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "SourceReadBudgetError";
+  }
+}
+
+export interface SourceReadOptions {
+  readonly retryMissing?: boolean;
+  readonly pause?: (milliseconds: number) => Promise<unknown>;
+  readonly budgetMs?: number;
+  readonly jitter?: boolean;
+  readonly random?: () => number;
+  readonly now?: () => number;
+}
+
+function retryAfter(response: Response, now: () => number): number {
   const value = response.headers.get("retry-after");
   if (value === null) return 0;
   if (/^\d+$/u.test(value)) return Number(value) * 1000;
   const deadline = Date.parse(value);
-  const now = Date.parse(response.headers.get("date") ?? "");
-  return Math.max(0, deadline - (Number.isNaN(now) ? Date.now() : now));
+  const current = Date.parse(response.headers.get("date") ?? "");
+  return Math.max(0, deadline - (Number.isNaN(current) ? now() : current));
 }
 
 function retryTransport(error: unknown) {
@@ -35,42 +51,64 @@ function retryTransport(error: unknown) {
   throw error;
 }
 
-async function retryableResponse(
-  request: () => Promise<Response>,
+function boundedDelay(
   attempt: number,
-  retryMissing: boolean,
-  pause: (milliseconds: number) => Promise<unknown>,
-) {
-  const response = await request().catch(retryTransport);
+  after: number,
+  jitter: boolean,
+  random: () => number,
+): number {
   const backoff = 250 * 2 ** attempt;
-  if (response === null) {
-    if (attempt === attempts - 1) throw new Error("Source read transport retries exhausted");
-    await pause(backoff);
-    return null;
-  }
-  if (attempt === attempts - 1) return response;
-  if (!transient.has(response.status) && !(retryMissing && response.status === 404))
-    return response;
-  const after = retryAfter(response);
-  if (!Number.isFinite(after) || after > maximumDelay) return response;
-  await response.body?.cancel();
-  await pause(Math.max(after, backoff));
-  return null;
+  const randomValue = random();
+  const jitterMs =
+    jitter && after === 0 && Number.isFinite(randomValue)
+      ? Math.floor(Math.min(0.999, Math.max(0, randomValue)) * 250)
+      : 0;
+  return Math.max(after, backoff + jitterMs);
 }
 
 /** Retry only an already scoped, read-only request. Never retry a write. */
 export async function readSourceResponse(
   request: () => Promise<Response>,
-  {
-    retryMissing = false,
-    pause = delay,
-  }: {
-    retryMissing?: boolean;
-    pause?: (milliseconds: number) => Promise<unknown>;
-  } = {},
-) {
+  options: SourceReadOptions = {},
+): Promise<Response> {
+  const pause = options.pause ?? delay;
+  const now = options.now ?? Date.now;
+  const random = options.random ?? Math.random;
+  const budgetMs = options.budgetMs;
+  if (budgetMs !== undefined && (!Number.isFinite(budgetMs) || budgetMs <= 0))
+    throw new SourceReadBudgetError("Source read budget must be positive");
+  const deadline = budgetMs === undefined ? null : now() + budgetMs;
+  const remaining = () =>
+    deadline === null ? Number.POSITIVE_INFINITY : Math.max(0, deadline - now());
+  const ensureBudget = (wait: number): void => {
+    if (deadline !== null && (remaining() <= 0 || wait >= remaining()))
+      throw new SourceReadBudgetError("Source read budget exceeded");
+  };
+
   for (let attempt = 0; ; attempt++) {
-    const response = await retryableResponse(request, attempt, retryMissing, pause);
-    if (response) return response;
+    ensureBudget(0);
+    const response = await request().catch(retryTransport);
+    if (response === null) {
+      if (attempt === attempts - 1) throw new Error("Source read transport retries exhausted");
+      const wait = boundedDelay(attempt, 0, options.jitter === true, random);
+      ensureBudget(wait);
+      await pause(wait);
+      ensureBudget(0);
+      continue;
+    }
+    if (attempt === attempts - 1) return response;
+    if (
+      !transient.has(response.status) &&
+      !(options.retryMissing === true && response.status === 404)
+    )
+      return response;
+    const after = retryAfter(response, now);
+    if (!Number.isFinite(after)) return response;
+    const wait = boundedDelay(attempt, after, options.jitter === true, random);
+    ensureBudget(wait);
+    if (after > maximumDelay) return response;
+    await response.body?.cancel();
+    await pause(wait);
+    ensureBudget(0);
   }
 }

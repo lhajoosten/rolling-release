@@ -1044,3 +1044,19 @@ void test("[RR-005] Given captured work on an older base, When prior history ove
     else assert.equal(result.status, "planned");
   }
 });
+
+void test("[RR-014] Given historical PRs, When live and captured planning replay, Then only live collection filters the current range", async () => {
+  const relevant = squashPull([
+    original(firstOriginal, "feat(export): add first"),
+    original(head, "feat(export): add CSV export", [firstOriginal]),
+  ]);
+  const historical = squashPull([original("9".repeat(64), "feat: old")], {
+    number: 42,
+    landings: ["8".repeat(64)],
+  });
+  const readEvidence = async () => evidence([relevant, historical]);
+  const live = await planRelease(ports({ liveEvidence: true, readEvidence }));
+  const captured = await planRelease(ports({ readEvidence }));
+  assert.equal(live.status, "planned", JSON.stringify(live, null, 2));
+  assert.equal(captured.status, "blocked");
+});

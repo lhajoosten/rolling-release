@@ -3,7 +3,10 @@ import { createHash } from "node:crypto";
 import { parseReleaseConfig, releaseConfigPath } from "../domain/config/release-config.ts";
 import { parseGitCommitObject, type ParsedGitCommitObject } from "../domain/git/commit-object.ts";
 import { gitObjectFormat, type GitObjectFormat } from "../domain/git/object-id.ts";
-import { parseReleasePlanEvidence } from "../domain/release-plan/evidence.ts";
+import {
+  parseReleasePlanEvidence,
+  ReleaseEvidenceCollectionError,
+} from "../domain/release-plan/evidence.ts";
 import {
   canonicalJson,
   compareVersions,
@@ -371,8 +374,14 @@ async function collectMembership(
     commits.set(sha, commit);
   }
 
+  const relevantPulls =
+    ports.liveEvidence === true
+      ? evidence.pullRequests.filter((pull) =>
+          pull.landings.some((landing) => range.includes(landing)),
+        )
+      : evidence.pullRequests;
   const owners = new Map<string, (typeof evidence.pullRequests)[number]>();
-  for (const pull of evidence.pullRequests) {
+  for (const pull of relevantPulls) {
     for (const landing of pull.landings) {
       if (owners.has(landing))
         return {
@@ -390,7 +399,7 @@ async function collectMembership(
       blockers: [membershipBlocked("ASSOCIATION_MISSING")],
     };
 
-  const ordered = [...evidence.pullRequests].toSorted((left, right) => {
+  const ordered = [...relevantPulls].toSorted((left, right) => {
     const leftIndex = range.indexOf(left.landings[0] ?? "");
     const rightIndex = range.indexOf(right.landings[0] ?? "");
     if (leftIndex === -1 || rightIndex === -1) return left.number - right.number;
@@ -695,7 +704,8 @@ export async function planRelease(ports: ReleasePlanPorts): Promise<ReleasePlanR
   let evidence: ReleasePlanEvidence | null = null;
   try {
     evidence = parseReleasePlanEvidence(await ports.readEvidence());
-  } catch {
+  } catch (error) {
+    if (error instanceof ReleaseEvidenceCollectionError) return blockedFacts(ports, error.code);
     return blockedFacts(ports, "EVIDENCE_INVALID");
   }
   try {

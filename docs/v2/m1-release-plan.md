@@ -1,6 +1,6 @@
 # M1 deterministic release-plan contract
 
-`release-log plan` is the read-only V2 planning entry point. It combines the exact local first-parent Git history with a captured typed evidence file and returns a stable JSON plan. It never writes to Git, the forge or a registry, never reads the wall clock and never calls a model.
+`release-log plan` is the read-only V2 planning entry point. It combines the exact local first-parent Git history with captured typed evidence or bounded live Source collection and returns a stable JSON plan. It never writes to Git, the forge or a registry, never reads the wall clock in the planner and never calls a model.
 
 ```sh
 node src/cli.ts plan \
@@ -12,9 +12,19 @@ node src/cli.ts plan \
 
 The command exits `0` for `planned`, `pending` and `no-release` results. It exits `1` for `blocked` results. `--json` prints the complete versioned result; the default output is a concise human summary.
 
+```sh
+node src/cli.ts plan \
+  --repository <owner/name> \
+  --root <checkout> \
+  --live \
+  --json
+```
+
+`--live` and `--evidence` are mutually exclusive. Live collection uses GET-only Source reads, the optional separate `TSS_READ_TOKEN`, and `TSS_FORGE_URL` for a controlled API root; it never uses writer credentials. The collection clock supplies the evidence date, while captured replay retains its frozen date.
+
 ## Evidence contract
 
-The evidence file is schema `1`. It records native provider facts that M1 cannot infer safely from Git alone. M1 validates and consumes these facts; M3 owns live provider collection and M4 owns proposal writes.
+The evidence file is schema `1`. It records native provider facts that the planner cannot infer safely from Git alone. M3 validates and consumes captured facts and can collect the same contract live; M4 owns proposal writes.
 
 ```json
 {
@@ -77,6 +87,12 @@ Original commits use `local-git` corroboration when their objects are present in
 
 The inspected checkout's `origin` must point to the evidence repository on `source.tanstack.com` over HTTPS or SSH. Configuration and historical changelog bytes are read from the evidence source revision, not from a possibly dirty working tree. Only an absent path permits a default. Git read failures, non-regular files and invalid UTF-8 block planning with `GIT_UNAVAILABLE`. The Git adapter limits each command to 10 seconds and 16 MiB of output. Tag discovery uses exact `refs/tags/...` names, so similarly named branch refs cannot become release baselines.
 
+## Live Source collection (M3)
+
+Live collection normalizes repository, PR, commit, landing and release identities, requires complete native commit evidence, and corroborates the exact local Git graph before planning. It rejects malformed or truncated responses, conflicting duplicates, unsafe or repeated cursors, wrong repositories/bases/heads and unsupported write operations. Retries have per-call timeouts, a total budget, bounded backoff/jitter and Retry-After handling; pagination and record counts are bounded (defaults: 100 pages and 10,000 records, with smaller positive limits available through the collection port).
+
+The Source adapter remains read-only: draft creation and publication are not enabled, and PR edit, close and namespace operations fail closed. The observation-only Source CAS proxy exposes only `check` and returns exact, stale or wrong-scope decisions; it has no write method. These fixtures do not claim a live hosted qualification or hosted SHA-256 support; SHA-1 and SHA-256 are tested with local Git fixtures and controlled Source responses.
+
 ## Decisions
 
 - **Baseline:** the highest reachable strict `vX.Y.Z` tag wins after exact `refs/tags/...` discovery, tag peeling, version ordering and ancestry verification. Older unreachable historical tags do not override that reachable baseline. Every published stable record must match the peeled commit of its own local tag, including versions below the baseline. A higher unreachable tag, ambiguous reachable stable history or conflicting published record blocks. With no stable tag, reviewed `startSha` is the exclusive baseline. The first releasable version defaults to `0.1.0`.
@@ -88,7 +104,7 @@ The inspected checkout's `origin` must point to the evidence repository on `sour
 
 Identical evidence, source-revision configuration and Git state produce byte-identical output. The planner canonicalizes pull requests, published records and non-rebase originals before computing the digest. Rebase mappings and Git parent lists retain their order. Changes are ordered by PR number and original commit ID. The producer, baseline and source metadata are part of the canonical inputs and digest. The date is frozen in the evidence; the planner does not use `Date.now()`, random ordering or provider response order.
 
-M1 is Source-only and offline. It does not claim live provider qualification, hosted SHA-256 support, proposal writes, tagging, publication or AI normalization. It does not reconstruct deleted or unavailable original Git objects: when captured metadata cannot prove the complete parent graph, the plan blocks with structured evidence instead of inferring missing work. Invalid historical subjects remain blocked until the separately reviewed normalization milestone supplies frozen, validated evidence.
+Captured replay is Source-only and offline. M3 live collection is also read-only but requires complete local Git corroboration. Neither path claims hosted SHA-256 qualification, proposal writes, tagging, publication or AI normalization. The planner does not reconstruct deleted or unavailable original Git objects: when captured metadata cannot prove the complete parent graph, the plan blocks with structured evidence instead of inferring missing work. Invalid historical subjects remain blocked until the separately reviewed normalization milestone supplies frozen, validated evidence.
 
 ## Acceptance coverage
 
@@ -101,3 +117,8 @@ The executable scenario IDs map to the milestone acceptance criteria:
 | RR-006    | `tests/release-plan-review.test.ts`, `tests/release-plan.test.ts` and `tests/release-plan-cli.test.ts`                                                                         |
 | RR-007    | `tests/release-plan.test.ts` and `tests/release-plan-review.test.ts`                                                                                                           |
 | RR-008    | `tests/release-plan-review.test.ts`, `tests/release-plan.test.ts`, `tests/release-plan-cli.test.ts` and `tests/integration/package.integration.test.ts`                        |
+| RR-014    | `tests/source-forge-contract.test.ts`, `tests/source-forge-adapter.test.ts`, `tests/collect-release-evidence.test.ts`                                                          |
+| RR-015    | `tests/forge-association.test.ts`, `tests/source-forge-contract.test.ts`, `tests/collect-release-evidence.test.ts`                                                             |
+| RR-016    | `tests/source-http.test.ts`, `tests/source-http-budget.test.ts`, `tests/source-forge-contract.test.ts`, `tests/collect-release-evidence.test.ts`                               |
+| RR-017    | `tests/forge-write-policy.test.ts`, `tests/source-forge-contract.test.ts`, `tests/release-plan-cli.test.ts`                                                                    |
+| RR-018    | `tests/collect-release-evidence.test.ts`, `tests/release-plan-cli.test.ts`, `tests/cli.test.ts`, `tests/source-cas-proxy.test.ts`                                              |

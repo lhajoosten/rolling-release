@@ -4,15 +4,14 @@ import type {
   ProviderKind,
   RegistryProbe,
 } from "../domain/doctor/model.ts";
+import type { ForgeReadFailureReason, ForgeReadResult } from "./forge.ts";
 
 export type { CiIdentityObservation as CiIdentityProbe } from "../domain/doctor/model.ts";
 export type { ManifestFile, RegistryProbe } from "../domain/doctor/model.ts";
 
-export type ProbeFailureReason = "unauthenticated" | "unavailable";
+export type ProbeFailureReason = ForgeReadFailureReason;
 
-export type ProbeResult<T> =
-  | { readonly ok: true; readonly value: T }
-  | { readonly ok: false; readonly reason: ProbeFailureReason };
+export type ProbeResult<T> = ForgeReadResult<T>;
 
 export interface SourceWorkflowEvidence {
   readonly path: string;

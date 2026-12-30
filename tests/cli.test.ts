@@ -49,6 +49,34 @@ void test("unknown commands and malformed options fail with safe messages", asyn
   assert.match(errors.join(""), /--root requires a path/u);
 });
 
+void test("plan live options fail safely without reading Git or Source", async () => {
+  const output: string[] = [];
+  const errors: string[] = [];
+  const runtime = {
+    stdout: (text: string) => output.push(text),
+    stderr: (text: string) => errors.push(text),
+    env: {},
+  };
+
+  assert.equal(await runCli(["plan", "--live", "--help"], runtime), 0);
+  assert.match(output.join(""), /--live/u);
+  output.length = 0;
+  errors.length = 0;
+
+  assert.equal(
+    await runCli(
+      ["plan", "--live", "--evidence", "evidence.json", "--repository", repository],
+      runtime,
+    ),
+    1,
+  );
+  assert.match(errors.join(""), /mutually exclusive/u);
+  errors.length = 0;
+
+  assert.equal(await runCli(["plan", "--repository", repository], runtime), 1);
+  assert.match(errors.join(""), /Evidence is required/u);
+});
+
 void test("Given a ready repository, When doctor runs through the CLI, Then it reports OK, stays read-only and exits zero", async () => {
   const fixture = await fixtureRepository();
   const server = await fixtureSourceServer();
