@@ -1,8 +1,15 @@
+import { parseReleaseConfig, releaseConfigPath } from "../domain/config/release-config.ts";
 import { associateForgePullRequest, ForgeAssociationError } from "../domain/forge/association.ts";
+import { isFullGitObjectId } from "../domain/git/object-id.ts";
 import { forgeCursor } from "../domain/forge/cursor.ts";
-import type { ForgeRelease } from "../domain/forge/model.ts";
+import type {
+  ForgePullRequest,
+  ForgePullRequestSummary,
+  ForgeRelease,
+} from "../domain/forge/model.ts";
 import type {
   NativePullRequestEvidence,
+  PublishedReleaseEvidence,
   ReleasePlanEvidence,
 } from "../domain/release-plan/model.ts";
 import { ReleaseEvidenceCollectionError } from "../domain/release-plan/evidence.ts";
@@ -13,7 +20,8 @@ import type {
   ForgeReleasePageQuery,
   ForgePullRequestPageQuery,
 } from "../ports/forge.ts";
-import type { ReleasePlanGitPort } from "../ports/release-plan.ts";
+import { ReleaseGitReadError, type ReleasePlanGitPort } from "../ports/release-plan.ts";
+import { resolveReleaseRange, type ReleaseRangeResolution } from "./plan-release.ts";
 
 const defaultMaximumPages = 100;
 const defaultMaximumRecords = 10_000;
@@ -69,6 +77,23 @@ function sameJson(left: unknown, right: unknown): boolean {
   return JSON.stringify(left) === JSON.stringify(right);
 }
 
+function samePullIdentity(summary: ForgePullRequestSummary, detail: ForgePullRequest): boolean {
+  return (
+    summary.number === detail.number &&
+    summary.state === detail.state &&
+    summary.draft === detail.draft &&
+    summary.author === detail.author &&
+    summary.base.repository === detail.base.repository &&
+    summary.base.kind === detail.base.kind &&
+    summary.base.name === detail.base.name &&
+    summary.base.sha === detail.base.sha &&
+    summary.head.repository === detail.head.repository &&
+    summary.head.kind === detail.head.kind &&
+    summary.head.name === detail.head.name &&
+    summary.head.sha === detail.head.sha
+  );
+}
+
 export async function collectReleaseEvidence(
   ports: ReleaseEvidenceCollectionPorts,
 ): Promise<ReleasePlanEvidence> {
@@ -77,7 +102,8 @@ export async function collectReleaseEvidence(
   const snapshot = await ports.git.readSnapshot();
   if (!snapshot.ok)
     throw new ReleaseEvidenceCollectionError("GIT_UNAVAILABLE", "Local Git snapshot failed");
-  if (snapshot.headSha === null)
+  const source = snapshot.headSha;
+  if (source === null)
     throw new ReleaseEvidenceCollectionError("GIT_UNAVAILABLE", "Local HEAD is unavailable");
   if (snapshot.branch !== "main")
     throw new ReleaseEvidenceCollectionError("SNAPSHOT_MISMATCH", "Live planning requires main");
@@ -153,8 +179,59 @@ export async function collectReleaseEvidence(
     if (page === pageLimit - 1) throw paginationError();
   }
 
+  const publishedReleases: PublishedReleaseEvidence[] = [...releases.values()]
+    .toSorted((left, right) => {
+      if (left.tag === right.tag) return 0;
+      return left.tag < right.tag ? -1 : 1;
+    })
+    .map((release) => ({
+      tag: release.tag,
+      targetOid: release.targetOid,
+      draft: release.draft,
+      prerelease: release.prerelease,
+    }));
+
+  let config: ReturnType<typeof parseReleaseConfig>;
+  try {
+    config = parseReleaseConfig(await ports.git.readTrackedFile(source, releaseConfigPath));
+  } catch (error) {
+    if (error instanceof ReleaseGitReadError)
+      throw new ReleaseEvidenceCollectionError(
+        "GIT_UNAVAILABLE",
+        "Local release configuration could not be read",
+      );
+    if (error instanceof Error)
+      throw new ReleaseEvidenceCollectionError("CONFIG_INVALID", error.message);
+    throw error;
+  }
+
+  let resolution: ReleaseRangeResolution;
+  try {
+    resolution = await resolveReleaseRange(
+      { git: ports.git },
+      source,
+      snapshot.tags,
+      config,
+      publishedReleases,
+      snapshot.objectFormat,
+    );
+  } catch (error) {
+    if (error instanceof ReleaseGitReadError)
+      throw new ReleaseEvidenceCollectionError(
+        "GIT_UNAVAILABLE",
+        "Local Git range could not be read",
+      );
+    throw error;
+  }
+  if (resolution.blockers.length > 0) {
+    const code = resolution.blockers[0] ?? "EVIDENCE_INVALID";
+    throw new ReleaseEvidenceCollectionError(code, "Release range could not be resolved");
+  }
+  const range = resolution.range;
+
   const pulls = new Map<number, NativePullRequestEvidence>();
   const landingOwners = new Map<string, number>();
+  const observations = new Map<number, ForgePullRequestSummary>();
   const pullCursors = new Set<string>();
   let pullCursor: string | undefined;
   for (let page = 0; page < pageLimit; page++) {
@@ -170,9 +247,41 @@ export async function collectReleaseEvidence(
       if (summary.state !== "merged") continue;
       const detail = await ports.forge.readPullRequest(ports.repository, summary.number);
       if (!detail.ok) throw forgeError(detail.reason);
+      const current = detail.value;
+      if (!samePullIdentity(summary, current))
+        throw new ReleaseEvidenceCollectionError(
+          "ASSOCIATION_AMBIGUOUS",
+          `Conflicting immutable observations for pull request #${summary.number}`,
+        );
+      const observed = observations.get(summary.number);
+      if (observed !== undefined && !samePullIdentity(observed, current))
+        throw new ReleaseEvidenceCollectionError(
+          "ASSOCIATION_AMBIGUOUS",
+          `Conflicting immutable observations for pull request #${summary.number}`,
+        );
+      observations.set(summary.number, summary);
+      if (current.state !== "merged") continue;
+      if (current.landing === null)
+        throw new ReleaseEvidenceCollectionError(
+          "ASSOCIATION_CONFLICT",
+          `Merged pull request #${summary.number} has no native landing`,
+        );
+      const nativeLanding = current.landing;
+      if (
+        !isFullGitObjectId(nativeLanding.sha) ||
+        !isFullGitObjectId(nativeLanding.tree) ||
+        nativeLanding.parents.some((parent) => !isFullGitObjectId(parent)) ||
+        new Set(nativeLanding.parents).size !== nativeLanding.parents.length
+      )
+        throw new ReleaseEvidenceCollectionError(
+          "ASSOCIATION_CONFLICT",
+          `Merged pull request #${summary.number} has a malformed native landing`,
+        );
+      if (!range.includes(nativeLanding.sha)) continue;
+
       let associated: NativePullRequestEvidence;
       try {
-        associated = associateForgePullRequest(detail.value, ports.repository);
+        associated = associateForgePullRequest(current, ports.repository);
       } catch (error) {
         if (error instanceof ForgeAssociationError)
           throw new ReleaseEvidenceCollectionError(error.code, error.message);
@@ -199,7 +308,7 @@ export async function collectReleaseEvidence(
       landingOwners.set(landing, summary.number);
       pulls.set(summary.number, associated);
     }
-    if (pulls.size > recordLimit)
+    if (observations.size > recordLimit || pulls.size > recordLimit)
       throw new ReleaseEvidenceCollectionError(
         "FORGE_EVIDENCE_INVALID",
         "Forge pull-request collection is too large",
@@ -215,18 +324,6 @@ export async function collectReleaseEvidence(
   const now = ports.clock.now();
   if (!(now instanceof Date) || !Number.isFinite(now.getTime()))
     throw new ReleaseEvidenceCollectionError("EVIDENCE_INVALID", "Collection clock is invalid");
-  const source = snapshot.headSha;
-  const publishedReleases = [...releases.values()]
-    .toSorted((left, right) => {
-      if (left.tag === right.tag) return 0;
-      return left.tag < right.tag ? -1 : 1;
-    })
-    .map((release) => ({
-      tag: release.tag,
-      targetOid: release.targetOid,
-      draft: release.draft,
-      prerelease: release.prerelease,
-    }));
   const pullRequests = [...pulls.values()].toSorted((left, right) => left.number - right.number);
   return {
     schema: 1,

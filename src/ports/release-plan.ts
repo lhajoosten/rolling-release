@@ -52,7 +52,7 @@ export interface ReleasePlanPorts {
   readonly repository: string;
   readonly provider: ReleasePlanProvider;
   readonly git: ReleasePlanGitPort;
-  /** Live collection can include historical PRs; captured evidence keeps its original scope. */
+  /** Identifies live collection at the caller boundary; both modes share range filtering. */
   readonly liveEvidence?: boolean;
   readEvidence(): Promise<unknown>;
 }

@@ -1045,7 +1045,7 @@ void test("[RR-005] Given captured work on an older base, When prior history ove
   }
 });
 
-void test("[RR-014] Given historical PRs, When live and captured planning replay, Then only live collection filters the current range", async () => {
+void test("[RR-014] Given historical PRs, When live and captured planning replay, Then applicable evidence and digests agree", async () => {
   const relevant = squashPull([
     original(firstOriginal, "feat(export): add first"),
     original(head, "feat(export): add CSV export", [firstOriginal]),
@@ -1058,5 +1058,23 @@ void test("[RR-014] Given historical PRs, When live and captured planning replay
   const live = await planRelease(ports({ liveEvidence: true, readEvidence }));
   const captured = await planRelease(ports({ readEvidence }));
   assert.equal(live.status, "planned", JSON.stringify(live, null, 2));
-  assert.equal(captured.status, "blocked");
+  assert.equal(captured.status, "planned", JSON.stringify(captured, null, 2));
+  assert.equal(live.digest, captured.digest);
+});
+
+void test("[M3 review] Given an out-of-range PR with another object format, When replayed, Then it is excluded before format validation", async () => {
+  const relevant = squashPull([
+    original(firstOriginal, "feat(export): add first"),
+    original(head, "feat(export): add CSV export", [firstOriginal]),
+  ]);
+  const historical = squashPull(
+    [original("9".repeat(40), "feat: old", [baseline], { tree: "f".repeat(40) })],
+    { number: 42, landings: ["8".repeat(40)] },
+  );
+  const readEvidence = async () => evidence([relevant, historical]);
+  const live = await planRelease(ports({ liveEvidence: true, readEvidence }));
+  const captured = await planRelease(ports({ readEvidence }));
+  assert.equal(live.status, "planned", JSON.stringify(live, null, 2));
+  assert.equal(captured.status, "planned", JSON.stringify(captured, null, 2));
+  assert.equal(live.digest, captured.digest);
 });

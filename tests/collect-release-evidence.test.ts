@@ -156,7 +156,7 @@ function gitPort(overrides: Partial<ReleasePlanGitPort> = {}): ReleasePlanGitPor
       return true;
     },
     async readFirstParentRange() {
-      return [source];
+      return [landing, source];
     },
     async readCommitRange() {
       return [];
@@ -272,8 +272,13 @@ void test("[RR-015] Given wrong base/head metadata or conflicting duplicates, Wh
       return { ok: true, value: detailCall === 1 ? pull() : conflicting };
     },
   });
+  const duplicateGit = gitPort({
+    async readFirstParentRange() {
+      return ["2".repeat(64), landing, source];
+    },
+  });
   await assert.rejects(
-    collectReleaseEvidence(ports(duplicate)),
+    collectReleaseEvidence(ports(duplicate, duplicateGit)),
     expectError("ASSOCIATION_AMBIGUOUS"),
   );
 });
@@ -288,7 +293,15 @@ void test("[RR-018] Given 101 rapid native merges, When collected, Then every im
       originalCommits: [original(pullHead)],
     });
   });
-  const evidence = await collectReleaseEvidence(ports(forgePort(details)));
+  const git = gitPort({
+    async readFirstParentRange() {
+      return [
+        ...details.flatMap((item) => (item.landing === null ? [] : [item.landing.sha])),
+        source,
+      ];
+    },
+  });
+  const evidence = await collectReleaseEvidence(ports(forgePort(details), git));
   assert.equal(evidence.pullRequests.length, 101);
   assert.equal(new Set(evidence.pullRequests.flatMap((item) => item.landings)).size, 101);
 });
@@ -414,6 +427,25 @@ void test("[RR-016] Given repeated PR cursors and multiple releases, When collec
     expectError("FORGE_PAGINATION_INVALID"),
   );
 
+  const orderingGit = gitPort({
+    async readSnapshot() {
+      return {
+        ok: true,
+        reason: null,
+        objectFormat: "sha256",
+        branch: "main",
+        headSha: source,
+        tags: [
+          { name: "v1.2.3", objectSha: baseline, commitSha: baseline, peeled: false },
+          { name: "v1.3.0", objectSha: source, commitSha: source, peeled: false },
+          { name: "v1.10.0", objectSha: head, commitSha: head, peeled: false },
+        ],
+      };
+    },
+    async readFirstParentRange() {
+      return [source];
+    },
+  });
   const evidence = await collectReleaseEvidence(
     ports(
       forgePort(
@@ -424,6 +456,7 @@ void test("[RR-016] Given repeated PR cursors and multiple releases, When collec
           makeRelease("second", "v1.10.0", head),
         ],
       ),
+      orderingGit,
     ),
   );
   assert.deepEqual(
@@ -454,13 +487,104 @@ void test("[RR-016] Given exhausted or invalid collection limits, When bounded, 
     landing: { sha: "2".repeat(64), tree, parents: [baseline] },
     originalCommits: [original("1".repeat(64))],
   });
+  const limitedGit = gitPort({
+    async readFirstParentRange() {
+      return ["2".repeat(64), landing, source];
+    },
+  });
   await assert.rejects(
-    collectReleaseEvidence({ ...ports(forgePort([pull(), second])), limits: { records: 1 } }),
+    collectReleaseEvidence({
+      ...ports(forgePort([pull(), second]), limitedGit),
+      limits: { records: 1 },
+    }),
     expectError("FORGE_EVIDENCE_INVALID"),
   );
 
   await assert.rejects(
     collectReleaseEvidence({ ...ports(forgePort([])), limits: { pages: 0 } }),
     expectError("EVIDENCE_INVALID"),
+  );
+});
+
+void test("[M3 review] Given an unrelated PR outside the exact release range, When collected, Then it is not validated or included", async () => {
+  const unrelated = pull(42, {
+    base: { repository, kind: "branch", name: "v2-migration", sha: baseline, tree: null },
+    landing: { sha: "9".repeat(64), tree, parents: [baseline] },
+  });
+  const evidence = await collectReleaseEvidence(ports(forgePort([pull(), unrelated])));
+  assert.equal(evidence.pullRequests.length, 1);
+  assert.equal(evidence.pullRequests[0]?.number, 41);
+});
+
+void test("[M3 review] Given conflicting immutable author observations, When collected, Then the conflict is rejected", async () => {
+  const changed = forgePort([pull()], [], {
+    async readPullRequestPage() {
+      return { ok: true, value: { items: [summary(pull())], next: null } };
+    },
+    async readPullRequest() {
+      return { ok: true, value: pull(41, { author: "bob" }) };
+    },
+  });
+  await assert.rejects(
+    collectReleaseEvidence(ports(changed)),
+    expectError("ASSOCIATION_AMBIGUOUS"),
+  );
+});
+
+void test("[M3 review] Given conflicting state observations, When collected, Then the conflict is rejected", async () => {
+  const changed = forgePort([pull()], [], {
+    async readPullRequestPage() {
+      return { ok: true, value: { items: [summary(pull())], next: null } };
+    },
+    async readPullRequest() {
+      return { ok: true, value: pull(41, { state: "open", landing: null }) };
+    },
+  });
+  await assert.rejects(
+    collectReleaseEvidence(ports(changed)),
+    expectError("ASSOCIATION_AMBIGUOUS"),
+  );
+});
+
+void test("[M3 review] Given a malformed landing outside the range, When collected, Then it is not silently dropped", async () => {
+  const malformed = pull(42, {
+    landing: { sha: "not-an-oid", tree, parents: [baseline] },
+  });
+  await assert.rejects(
+    collectReleaseEvidence(ports(forgePort([malformed]))),
+    expectError("ASSOCIATION_CONFLICT"),
+  );
+});
+
+void test("[M3 review] Given unrelated merged PRs beyond the record bound, When collected, Then collection stops", async () => {
+  const first = pull(42, { landing: { sha: "8".repeat(64), tree, parents: [baseline] } });
+  const second = pull(43, { landing: { sha: "9".repeat(64), tree, parents: [baseline] } });
+  await assert.rejects(
+    collectReleaseEvidence({
+      ...ports(forgePort([first, second])),
+      limits: { records: 1 },
+    }),
+    expectError("FORGE_EVIDENCE_INVALID"),
+  );
+});
+
+void test("[M3 review] Given an incomplete or wrong-end range, When collected, Then it blocks", async () => {
+  const wrongEnd = gitPort({
+    async readFirstParentRange() {
+      return [landing];
+    },
+  });
+  await assert.rejects(
+    collectReleaseEvidence(ports(forgePort([pull()]), wrongEnd)),
+    expectError("ASSOCIATION_CONFLICT"),
+  );
+  const empty = gitPort({
+    async readFirstParentRange() {
+      return [];
+    },
+  });
+  await assert.rejects(
+    collectReleaseEvidence(ports(forgePort([pull()]), empty)),
+    expectError("GIT_UNAVAILABLE"),
   );
 });

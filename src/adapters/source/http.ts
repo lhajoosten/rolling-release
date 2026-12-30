@@ -1,3 +1,4 @@
+import { performance } from "node:perf_hooks";
 import { setTimeout as delay } from "node:timers/promises";
 
 const transient = new Set([408, 429, 500, 502, 503, 504]);
@@ -26,6 +27,17 @@ export interface SourceReadOptions {
   readonly jitter?: boolean;
   readonly random?: () => number;
   readonly now?: () => number;
+  readonly parseJson?: boolean;
+}
+
+export function createMonotonicClock(now: () => number = () => performance.now()): () => number {
+  let previous = now();
+  return () => {
+    const current = now();
+    if (current < previous) throw new SourceReadBudgetError("Source read clock moved backwards");
+    previous = current;
+    return current;
+  };
 }
 
 function retryAfter(response: Response, now: () => number): number {
@@ -72,7 +84,7 @@ export async function readSourceResponse(
   options: SourceReadOptions = {},
 ): Promise<Response> {
   const pause = options.pause ?? delay;
-  const now = options.now ?? Date.now;
+  const now = createMonotonicClock(options.now);
   const random = options.random ?? Math.random;
   const budgetMs = options.budgetMs;
   if (budgetMs !== undefined && (!Number.isFinite(budgetMs) || budgetMs <= 0))
@@ -85,9 +97,20 @@ export async function readSourceResponse(
       throw new SourceReadBudgetError("Source read budget exceeded");
   };
 
+  const performRequest = async (): Promise<Response> => {
+    now();
+    const response = await request();
+    now();
+    if (options.parseJson !== true || response.status !== 200) return response;
+    const text = await response.text();
+    const value: unknown = JSON.parse(text);
+    if (value === undefined) throw new SyntaxError("Invalid JSON response");
+    return new Response(text, { status: response.status, headers: response.headers });
+  };
+
   for (let attempt = 0; ; attempt++) {
     ensureBudget(0);
-    const response = await request().catch(retryTransport);
+    const response = await performRequest().catch(retryTransport);
     if (response === null) {
       if (attempt === attempts - 1) throw new Error("Source read transport retries exhausted");
       const wait = boundedDelay(attempt, 0, options.jitter === true, random);

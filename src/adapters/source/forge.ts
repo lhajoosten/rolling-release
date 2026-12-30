@@ -17,7 +17,7 @@ import type {
   ForgeReadResult,
   SourceForgePort,
 } from "../../ports/forge.ts";
-import { readSourceResponse, SourceReadBudgetError } from "./http.ts";
+import { createMonotonicClock, readSourceResponse, SourceReadBudgetError } from "./http.ts";
 import {
   cursor,
   oid,
@@ -209,13 +209,32 @@ function summaryFromMetadata(
   };
 }
 
+function matchesImmutableListItem(
+  listItem: Record<string, unknown>,
+  metadata: SourcePullMetadata,
+): boolean {
+  const fields = [
+    "base",
+    "baseSha",
+    "head",
+    "headRepo",
+    "headSha",
+    "author",
+    "state",
+    "draft",
+  ] as const;
+  return fields.every(
+    (field) => !Object.hasOwn(listItem, field) || listItem[field] === metadata[field],
+  );
+}
+
 export function createSourceForgePort(options: SourceForgeOptions): SourceForgePort {
   if (!validRepository(options.repository))
     throw new Error("Source repository must be an exact owner/name value.");
   const base = normalizeBaseUrl(options.baseUrl ?? defaultBaseUrl);
   const fetcher = options.fetch ?? fetch;
   const pause = options.pause;
-  const now = options.now ?? Date.now;
+  const now = createMonotonicClock(options.now);
   const random = options.random ?? Math.random;
   const budgetMs = options.budgetMs ?? 30_000;
   const timeoutMs = options.timeoutMs ?? 10_000;
@@ -248,6 +267,7 @@ export function createSourceForgePort(options: SourceForgeOptions): SourceForgeP
         jitter: options.jitter ?? true,
         random,
         now,
+        parseJson: true,
       },
     );
   };
@@ -261,7 +281,7 @@ export function createSourceForgePort(options: SourceForgeOptions): SourceForgeP
       return failure("unavailable");
     }
     if (await cancelUnauthorized(response)) return failure("unauthenticated");
-    if (!response.ok) {
+    if (response.status !== 200) {
       await cancelBody(response);
       return failure("unavailable");
     }
@@ -416,8 +436,7 @@ export function createSourceForgePort(options: SourceForgeOptions): SourceForgeP
         if (!detail.ok) return failure(detail.reason);
         const metadata = detail.value;
         if (metadata.number !== number) return failure("invalid");
-        if (listItem.headSha !== undefined && listItem.headSha !== metadata.headSha)
-          return failure("invalid");
+        if (!matchesImmutableListItem(listItem, metadata)) return failure("invalid");
         const summary = summaryFromMetadata(metadata, query.repository);
         const existing = summaries.get(number);
         if (existing !== undefined && JSON.stringify(existing) !== JSON.stringify(summary))
@@ -589,7 +608,7 @@ export function createSourceForgePort(options: SourceForgeOptions): SourceForgeP
         await cancelBody(response);
         return { ok: true, value: "missing" };
       }
-      if (!response.ok) {
+      if (response.status !== 200) {
         await cancelBody(response);
         return failure("unavailable");
       }

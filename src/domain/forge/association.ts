@@ -58,16 +58,6 @@ function reachesBase(commits: readonly ForgeCommit[], head: string, base: string
   return reachedBase && visited.size === commits.length;
 }
 
-function requiredAction(body: string, number: number): string | null {
-  const matches = [...body.matchAll(/^Required action:[ \t]*(.*)$/gimu)];
-  if (matches.length > 1)
-    fail("ASSOCIATION_CONFLICT", `PR #${number} has multiple Required action lines`);
-  const value = matches[0]?.[1]?.trim();
-  if (matches.length === 1 && (value === undefined || value.length === 0))
-    fail("ASSOCIATION_CONFLICT", `PR #${number} has an empty Required action line`);
-  return value ?? null;
-}
-
 /** Convert native forge evidence without using PR titles, bodies, or timestamps as change content. */
 export function associateForgePullRequest(
   pull: ForgePullRequest,
@@ -84,6 +74,9 @@ export function associateForgePullRequest(
     fail("MISSING_ORIGINAL_EVIDENCE", "merged pull request has no original commits");
   if (pull.mergeBase === null)
     fail("ASSOCIATION_CONFLICT", "merged pull request has no merge base");
+  if (!isFullGitObjectId(pull.base.sha)) fail("ASSOCIATION_CONFLICT", "recorded base is malformed");
+  if (pull.mergeBase.repository !== repository || pull.mergeBase.name !== pull.base.name)
+    fail("ASSOCIATION_CONFLICT", "merge base does not match the recorded target");
   if (!pull.originalCommits.every((commit) => validCommit(commit, pull.head.repository)))
     fail("ASSOCIATION_CONFLICT", "original commit evidence is malformed");
 
@@ -110,30 +103,24 @@ export function associateForgePullRequest(
   if (landing.parents.length === 2 && landing.parents[1] === pull.head.sha) {
     landingKind = "merge";
   } else if (landing.parents.length === 1) {
-    landingKind =
-      pull.base.sha === pull.mergeBase.sha && pull.originalCommits.length > 1
-        ? "stacked-squash"
-        : "squash";
+    landingKind = "squash";
   } else {
     fail("ASSOCIATION_CONFLICT", "unsupported native landing shape");
   }
 
   const recordedBase = pull.base.sha;
   const provenBase = pull.mergeBase.sha;
-  let baseSha = recordedBase;
-  if (recordedBase !== provenBase) {
-    if (!reachesBase(pull.originalCommits, pull.head.sha, provenBase))
-      fail("ASSOCIATION_CONFLICT", "stale comparison base has no complete native proof");
-    if (landingKind !== "merge" && landing.parents[0] !== provenBase)
-      fail("ASSOCIATION_CONFLICT", "stale comparison base does not match the landing parent");
-    baseSha = provenBase;
-  }
-  if (!reachesBase(pull.originalCommits, pull.head.sha, baseSha))
-    fail("ASSOCIATION_CONFLICT", "original commit graph is incomplete");
-  if (landingKind === "squash" && landing.parents[0] !== baseSha)
-    fail("ASSOCIATION_CONFLICT", "squash landing has the wrong parent");
-  if (landingKind === "merge" && landing.parents[0] !== baseSha)
-    fail("ASSOCIATION_CONFLICT", "merge landing has the wrong first parent");
+  const landingParent = landing.parents[0];
+  if (landingParent !== recordedBase && landingParent !== provenBase)
+    fail("ASSOCIATION_CONFLICT", "landing parent matches neither recorded nor proven base");
+  if (
+    landingParent === pull.head.sha ||
+    pull.originalCommits.some((commit) => commit.sha === landingParent)
+  )
+    fail("ASSOCIATION_CONFLICT", "landing parent is inside the original footprint");
+  if (!reachesBase(pull.originalCommits, pull.head.sha, landingParent))
+    fail("ASSOCIATION_CONFLICT", "landing parent has no complete original-commit proof");
+  const baseSha = landingParent;
 
   const originalCommits: OriginalCommitEvidence[] = pull.originalCommits.map((commit) => ({
     sha: commit.sha,
@@ -159,6 +146,6 @@ export function associateForgePullRequest(
     landingKind,
     landings: [landing.sha],
     originalCommits,
-    requiredAction: requiredAction(pull.body, pull.number),
+    requiredAction: null,
   };
 }

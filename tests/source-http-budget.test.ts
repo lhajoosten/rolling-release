@@ -49,3 +49,47 @@ void test("[RR-016] Given transient responses and injected randomness, When back
   assert.equal(result.status, 200);
   assert.deepEqual(delays, [375, 625]);
 });
+
+void test("[M3 review] Given a rewound clock, When the read budget is enforced, Then it fails instead of extending work", async () => {
+  let current = 0;
+  let calls = 0;
+  await assert.rejects(
+    readSourceResponse(
+      async () => {
+        calls++;
+        if (calls === 1) {
+          current = 1000;
+          return new Response(null, { status: 503 });
+        }
+        current = 0;
+        return Response.json({ ok: true });
+      },
+      { budgetMs: 30_000, now: () => current, pause: async () => {} },
+    ),
+    /clock|budget/u,
+  );
+});
+
+void test("[M3 review] Given a socket failure while consuming a response body, When JSON is read, Then the request is retried", async () => {
+  let calls = 0;
+  const result = await readSourceResponse(
+    async () => {
+      calls++;
+      if (calls === 1) {
+        const broken = new Response("not-json", { status: 200 });
+        Object.defineProperty(broken, "text", {
+          value: () => {
+            throw new TypeError("socket reset", {
+              cause: Object.assign(new Error("reset"), { code: "ECONNRESET" }),
+            });
+          },
+        });
+        return broken;
+      }
+      return Response.json({ ok: true });
+    },
+    { parseJson: true, pause: async () => {} },
+  );
+  assert.equal(calls, 2);
+  assert.deepEqual(await result.json(), { ok: true });
+});

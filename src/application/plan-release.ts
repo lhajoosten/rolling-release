@@ -22,10 +22,12 @@ import {
   type ReleasePlanBlocker,
   type ReleasePlanBlockerCode,
   type ReleasePlanBlockerDetails,
+  type NativePullRequestEvidence,
   type ReleasePlanChange,
   type ReleasePlanEvidence,
   type ReleasePlanResult,
   type OriginalCommitEvidence,
+  type PublishedReleaseEvidence,
 } from "../domain/release-plan/model.ts";
 import {
   ReleaseGitReadError,
@@ -34,7 +36,7 @@ import {
   type ReleasePlanPorts,
 } from "../ports/release-plan.ts";
 
-interface Baseline {
+export interface Baseline {
   readonly kind: "stable-tag" | "start-sha";
   readonly reference: string;
   readonly commitSha: string;
@@ -142,6 +144,18 @@ function normalizeEvidence(evidence: ReleasePlanEvidence | null): unknown {
   };
 }
 
+function applicableEvidence(
+  evidence: ReleasePlanEvidence,
+  range: readonly string[],
+): ReleasePlanEvidence {
+  return {
+    ...evidence,
+    pullRequests: evidence.pullRequests.filter((pull) =>
+      pull.landings.some((landing) => range.includes(landing)),
+    ),
+  };
+}
+
 function evidenceOids(evidence: ReleasePlanEvidence): string[] {
   const oids: string[] = [evidence.producer, evidence.source];
   for (const release of evidence.publishedReleases) oids.push(release.targetOid);
@@ -184,11 +198,11 @@ function stableTags(tags: readonly ReleaseGitTag[], format: GitObjectFormat) {
 }
 
 async function resolveBaseline(
-  ports: ReleasePlanPorts,
+  ports: Pick<ReleasePlanPorts, "git">,
   source: string,
   tags: readonly ReleaseGitTag[],
   config: ReturnType<typeof parseReleaseConfig>,
-  evidence: ReleasePlanEvidence,
+  evidence: Pick<ReleasePlanEvidence, "publishedReleases">,
   format: GitObjectFormat,
 ): Promise<{ baseline: Baseline | null; blockers: readonly ReleasePlanBlockerCode[] }> {
   const stable = stableTags(tags, format);
@@ -248,6 +262,41 @@ async function resolveBaseline(
     },
     blockers: [],
   };
+}
+
+export interface ReleaseRangeResolution {
+  readonly baseline: Baseline | null;
+  readonly range: readonly string[];
+  readonly blockers: readonly ReleasePlanBlockerCode[];
+}
+
+/** Resolve the exact range once for both live collection and captured replay. */
+export async function resolveReleaseRange(
+  ports: Pick<ReleasePlanPorts, "git">,
+  source: string,
+  tags: readonly ReleaseGitTag[],
+  config: ReturnType<typeof parseReleaseConfig>,
+  publishedReleases: readonly PublishedReleaseEvidence[],
+  format: GitObjectFormat,
+): Promise<ReleaseRangeResolution> {
+  const resolution = await resolveBaseline(
+    ports,
+    source,
+    tags,
+    config,
+    { publishedReleases },
+    format,
+  );
+  if (resolution.baseline === null)
+    return { baseline: null, range: [], blockers: resolution.blockers };
+  const range = await ports.git.readFirstParentRange(resolution.baseline.commitSha, source);
+  if (range === null || mixesObjectFormats(range, format) || new Set(range).size !== range.length)
+    return { baseline: resolution.baseline, range: [], blockers: ["GIT_UNAVAILABLE"] };
+  if (range.length === 0 && resolution.baseline.commitSha !== source)
+    return { baseline: resolution.baseline, range: [], blockers: ["GIT_UNAVAILABLE"] };
+  if (range.length > 0 && range.at(-1) !== source)
+    return { baseline: resolution.baseline, range, blockers: ["ASSOCIATION_CONFLICT"] };
+  return { baseline: resolution.baseline, range, blockers: [] };
 }
 
 function membershipBlocked(
@@ -355,6 +404,18 @@ async function verifyOriginalCommits(
   return null;
 }
 
+function isStackedLanding(
+  previous: NativePullRequestEvidence | null,
+  pull: NativePullRequestEvidence,
+): boolean {
+  return (
+    previous !== null &&
+    previous.head.ref === pull.base.ref &&
+    previous.head.sha === pull.base.sha &&
+    (pull.landingKind === "squash" || pull.landingKind === "stacked-squash")
+  );
+}
+
 async function collectMembership(
   ports: ReleasePlanPorts,
   evidence: ReleasePlanEvidence,
@@ -374,12 +435,9 @@ async function collectMembership(
     commits.set(sha, commit);
   }
 
-  const relevantPulls =
-    ports.liveEvidence === true
-      ? evidence.pullRequests.filter((pull) =>
-          pull.landings.some((landing) => range.includes(landing)),
-        )
-      : evidence.pullRequests;
+  const relevantPulls = evidence.pullRequests.filter((pull) =>
+    pull.landings.some((landing) => range.includes(landing)),
+  );
   const owners = new Map<string, (typeof evidence.pullRequests)[number]>();
   for (const pull of relevantPulls) {
     for (const landing of pull.landings) {
@@ -419,14 +477,14 @@ async function collectMembership(
         requiredActions: [],
         blockers: [membershipBlocked("ASSOCIATION_CONFLICT")],
       };
-    if (pull.landingKind === "stacked-squash" && previousPR !== null) {
-      if (previousPR.head.ref !== pull.base.ref || previousPR.head.sha !== pull.base.sha)
-        return {
-          changes: [],
-          requiredActions: [],
-          blockers: [membershipBlocked("ASSOCIATION_CONFLICT")],
-        };
-    } else {
+    const stackedRelationship = isStackedLanding(previousPR, pull);
+    if (pull.landingKind === "stacked-squash" && previousPR !== null && !stackedRelationship)
+      return {
+        changes: [],
+        requiredActions: [],
+        blockers: [membershipBlocked("ASSOCIATION_CONFLICT")],
+      };
+    if (!stackedRelationship) {
       mainAnchor = pull.base.sha;
       if (pull.base.ref !== evidence.releaseBranch)
         return {
@@ -758,7 +816,7 @@ async function planFromEvidence(
       objectFormat: snapshot.objectFormat,
       evidence,
     });
-  if (mixesObjectFormats(evidenceOids(evidence), snapshot.objectFormat))
+  if (mixesObjectFormats(evidenceOids({ ...evidence, pullRequests: [] }), snapshot.objectFormat))
     return blockedFacts(ports, "OBJECT_FORMAT_MISMATCH", {
       producer: evidence.producer,
       source: evidence.source,
@@ -766,7 +824,6 @@ async function planFromEvidence(
       objectFormat: snapshot.objectFormat,
       evidence,
     });
-
   let config: ReturnType<typeof parseReleaseConfig> | null = null;
   try {
     const rawConfig = await ports.git.readTrackedFile(evidence.source, releaseConfigPath);
@@ -797,42 +854,23 @@ async function planFromEvidence(
     });
   }
 
-  const baselineResolution = await resolveBaseline(
-    ports,
+  const resolution = await resolveReleaseRange(
+    { git: ports.git },
     evidence.source,
     snapshot.tags,
     config,
-    evidence,
+    evidence.publishedReleases,
     snapshot.objectFormat,
   );
-  if (baselineResolution.baseline === null)
-    return finish(
-      {
-        repository: ports.repository,
-        provider: ports.provider,
-        producer: evidence.producer,
-        source: evidence.source,
-        date: evidence.date,
-        objectFormat: snapshot.objectFormat,
-        baseline: null,
-        range: [],
-        evidence,
-        config,
-        historicalChangelog,
-      },
-      {
-        status: "blocked",
-        version: null,
-        title: null,
-        notes: null,
-        changelog: null,
-        changes: [],
-        blockers: blockersFor(baselineResolution.blockers),
-      },
-    );
-  const baseline = baselineResolution.baseline;
-
-  const range = await ports.git.readFirstParentRange(baseline.commitSha, evidence.source);
+  const applicable = applicableEvidence(evidence, resolution.range);
+  if (mixesObjectFormats(evidenceOids(applicable), snapshot.objectFormat))
+    return blockedFacts(ports, "OBJECT_FORMAT_MISMATCH", {
+      producer: evidence.producer,
+      source: evidence.source,
+      date: evidence.date,
+      objectFormat: snapshot.objectFormat,
+      evidence,
+    });
   const facts = {
     repository: ports.repository,
     provider: ports.provider,
@@ -840,17 +878,15 @@ async function planFromEvidence(
     source: evidence.source,
     date: evidence.date,
     objectFormat: snapshot.objectFormat,
-    baseline,
-    range: range ?? [],
-    evidence,
+    baseline: resolution.baseline,
+    range: resolution.range,
+    evidence: resolution.blockers.length > 0 ? evidence : applicable,
     config,
     historicalChangelog,
   };
-  if (
-    range === null ||
-    mixesObjectFormats(range, snapshot.objectFormat) ||
-    new Set(range).size !== range.length
-  )
+  if (resolution.baseline === null || resolution.blockers.length > 0) {
+    const blockers =
+      resolution.blockers.length > 0 ? resolution.blockers : (["GIT_UNAVAILABLE"] as const);
     return finish(facts, {
       status: "blocked",
       version: null,
@@ -858,8 +894,11 @@ async function planFromEvidence(
       notes: null,
       changelog: null,
       changes: [],
-      blockers: blockersFor(["GIT_UNAVAILABLE"]),
+      blockers: blockersFor(blockers),
     });
+  }
+  const baseline = resolution.baseline;
+  const range = resolution.range;
   if (range.length === 0) {
     if (baseline.commitSha !== evidence.source)
       return finish(facts, {
@@ -894,7 +933,7 @@ async function planFromEvidence(
 
   const membership = await collectMembership(
     ports,
-    evidence,
+    applicable,
     baseline,
     range,
     snapshot.objectFormat,

@@ -551,3 +551,52 @@ void test("[RR-018] Given wrong repository or PR identities, When read, Then the
     reason: "invalid",
   });
 });
+
+void test("[M3 review] Given conflicting list and detail identities, When a page is read, Then immutable conflicts are rejected", async () => {
+  const adapter = contractAdapter((url) => {
+    if (url.endsWith(`/pulls?state=closed`))
+      return json({
+        items: [
+          {
+            number: 41,
+            base: "topic",
+            author: "alice",
+            head: "feature-export",
+            headSha: head,
+          },
+        ],
+        next: null,
+      });
+    if (url.endsWith(`/pulls/41`))
+      return json({ ...pull, base: "main", author: "bob", head: "different-ref" });
+    return json({ error: "unexpected" }, 500);
+  });
+  assert.deepEqual(await adapter.readPullRequestPage({ repository, state: "closed" }), {
+    ok: false,
+    reason: "invalid",
+  });
+});
+
+void test("[M3 review] Given an HTTP 206 partial response, When repository metadata is read, Then it is not accepted as complete", async () => {
+  const partial = contractAdapter(
+    () =>
+      new Response(JSON.stringify(metadata), {
+        status: 206,
+        headers: { "content-type": "application/json" },
+      }),
+  );
+  assert.deepEqual(await partial.readRepository(), { ok: false, reason: "unavailable" });
+});
+
+void test("[M3 review] Given conflicting list and detail state, When a page is read, Then the conflict is rejected", async () => {
+  const adapter = contractAdapter((url) => {
+    if (url.endsWith(`/pulls?state=closed`))
+      return json({ items: [{ number: 41, state: "merged", draft: false }], next: null });
+    if (url.endsWith(`/pulls/41`)) return json({ ...pull, state: "open" });
+    return json({ error: "unexpected" }, 500);
+  });
+  assert.deepEqual(await adapter.readPullRequestPage({ repository, state: "closed" }), {
+    ok: false,
+    reason: "invalid",
+  });
+});
