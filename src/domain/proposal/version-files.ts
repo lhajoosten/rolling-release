@@ -13,6 +13,7 @@ import type {
 } from "./scope.ts";
 
 export { VersionScopeError } from "./errors.ts";
+export { poetryContentHash } from "./python-ecosystem.ts";
 export type { VersionScopeFailureKind } from "./errors.ts";
 export type {
   EcosystemInput,
