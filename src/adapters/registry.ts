@@ -22,12 +22,13 @@ function configuredAuthorization(
   environment: NodeJS.ProcessEnv,
   destination: string | undefined,
 ): string | undefined {
-  const explicit = environment.ROLLING_RELEASE_REGISTRY_AUTHORIZATION;
-  const legacy = environment.ROLLING_RELEASE_SOURCE_OCI_AUTHORIZATION;
+  // Each authorization belongs to exactly one destination. Legacy Source OCI
+  // credentials are never selected for the registry destination, and registry
+  // credentials are never selected for a legacy destination.
   const value =
-    destination === environment.ROLLING_RELEASE_REGISTRY_REPOSITORY && explicit !== undefined
-      ? explicit
-      : legacy;
+    destination !== undefined && destination === environment.ROLLING_RELEASE_REGISTRY_REPOSITORY
+      ? environment.ROLLING_RELEASE_REGISTRY_AUTHORIZATION
+      : environment.ROLLING_RELEASE_SOURCE_OCI_AUTHORIZATION;
   if (value === undefined || value === "" || !authorizationPattern.test(value)) return undefined;
   return value;
 }
@@ -69,17 +70,21 @@ export function createRegistryPort(options: RegistryAdapterOptions): RegistryPor
           credentialPresent: false,
         };
 
+      const credentialFree = probeOptions?.credentialFree === true;
       const destination = configuredDestination(options.environment);
-      const authorization =
-        probeOptions?.credentialFree === true
-          ? undefined
-          : configuredAuthorization(options.environment, destination);
+      const authorization = credentialFree
+        ? undefined
+        : configuredAuthorization(options.environment, destination);
       const credentialPresent = authorization !== undefined;
       if (destination === undefined)
         return { enabled: true, status: "unconfigured", repository: null, credentialPresent };
       const repository = validateDestination(destination);
       if (repository === null)
         return { enabled: true, status: "invalid", repository: null, credentialPresent };
+      // A credential-free probe deliberately never reads credentials, so it cannot
+      // claim they are missing; it reports the destination as unverified.
+      if (credentialFree)
+        return { enabled: true, status: "unverified", repository, credentialPresent: false };
       if (authorization === undefined)
         return {
           enabled: true,

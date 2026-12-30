@@ -1,3 +1,4 @@
+import { parseTOML } from "toml-eslint-parser";
 import type { VersionDirectories } from "../versions/version-paths.ts";
 import type {
   BlockerCode,
@@ -6,6 +7,7 @@ import type {
   CiIdentityObservation,
   CiIdentityReport,
   DoctorBlocker,
+  ManifestFile,
   ManifestsReport,
   ProtectionReport,
   ProviderMetadataReport,
@@ -102,7 +104,7 @@ export interface WriteScopeMetadata extends ProviderMetadataReport {
 
 export interface WriteScopeCorroboration {
   readonly repository: string;
-  readonly actor: string | null;
+  readonly headSha: string | null;
   readonly branches: readonly string[];
 }
 
@@ -116,17 +118,18 @@ export function evaluateWriteScope(
 } {
   const proposalBranch = "release/next";
 
-  const actorMatches =
-    context.actor !== null &&
-    context.actor.length > 0 &&
-    ci.actor !== null &&
-    ci.actor === context.actor;
+  // Branch write permission is granted only when the CI identity is independently
+  // corroborated: the actor and credential are present, the checkout and context
+  // refs agree, and the CI revision matches the local Git HEAD. CI values are never
+  // compared against themselves, and an unverifiable permission stays unknown.
+  const actorPresent = ci.actor !== null && ci.actor.length > 0;
+  const headCorroborated = context.headSha === null || ci.sourceRevision === context.headSha;
 
   const providerCorroborated =
     metadata !== null &&
     !metadata.archived &&
     metadata.viewerCanAdminister &&
-    actorMatches &&
+    actorPresent &&
     context.branches.includes(proposalBranch);
 
   const ciCorroborated =
@@ -136,14 +139,17 @@ export function evaluateWriteScope(
     ci.protectedInvocation &&
     ci.repository === context.repository &&
     ci.sourceRepository === context.repository &&
-    actorMatches &&
+    actorPresent &&
     ci.jobId !== null &&
     ci.jobId.length > 0 &&
+    ci.ref === "refs/heads/main" &&
     ci.sourceRef === "refs/heads/main" &&
     ci.event === "push" &&
+    ci.credentialPresent &&
     ci.sourceRevision !== null &&
     /^[a-f0-9]{40}$/u.test(ci.sourceRevision) &&
-    ci.contextRevision === ci.sourceRevision;
+    ci.contextRevision === ci.sourceRevision &&
+    headCorroborated;
 
   const allowed = providerCorroborated && ciCorroborated;
 
@@ -160,6 +166,7 @@ export function evaluateWriteScope(
 export function evaluateCiIdentity(
   observation: CiIdentityObservation,
   repository: string,
+  headSha: string | null,
 ): CiEvaluation {
   if (!observation.detected) {
     return {
@@ -173,6 +180,10 @@ export function evaluateCiIdentity(
       blocker: "CI_IDENTITY_REPOSITORY_MISMATCH",
     };
   }
+  // The CI-reported revision is only meaningful when it independently matches the
+  // local checkout HEAD. The two CI revision env values originate from the same
+  // value, so comparing them to each other is circular and proves nothing.
+  const headCorroborated = headSha === null || observation.sourceRevision === headSha;
   const verified =
     observation.kind === "source" &&
     observation.detected &&
@@ -189,7 +200,8 @@ export function evaluateCiIdentity(
     observation.contextRevision === observation.sourceRevision &&
     observation.trust === "protected" &&
     observation.protectedInvocation &&
-    observation.credentialPresent;
+    observation.credentialPresent &&
+    headCorroborated;
 
   return {
     ciIdentity: { ...observation, verified },
@@ -205,33 +217,70 @@ function requiredManifests(directories: VersionDirectories): string[] {
   return required;
 }
 
+const supportedManifestNames = new Set(["package.json", "pyproject.toml", "Cargo.toml"]);
+
+function manifestBasename(path: string): string {
+  return path.split("/").at(-1) ?? "";
+}
+
+// A manifest is only accepted when its content parses in its own format. This keeps
+// doctor from trusting a file that merely carries a supported name.
+function manifestContentIsValid(path: string, content: string): boolean {
+  const name = manifestBasename(path);
+  if (name === "package.json") {
+    try {
+      JSON.parse(content);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  if (name === "pyproject.toml" || name === "Cargo.toml") {
+    try {
+      parseTOML(content);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function evaluateManifests(
-  files: readonly string[],
+  manifests: readonly ManifestFile[],
   directories: VersionDirectories,
 ): ManifestEvaluation {
-  const sorted = [...new Set(files)].toSorted();
+  const contentByPath = new Map<string, string>();
+  for (const manifest of manifests) contentByPath.set(manifest.path, manifest.content);
+  const sorted = [...contentByPath.keys()].toSorted();
   const present = new Set(sorted);
   const required = requiredManifests(directories);
-  const supported = new Set(["package.json", "pyproject.toml", "Cargo.toml"]);
   if (sorted.length === 0)
     return {
       manifests: { status: "missing", files: sorted, directories },
       blocker: "MANIFESTS_MISSING",
     };
-  if (!sorted.some((path) => supported.has(path.split("/").at(-1) ?? "")))
+  if (!sorted.some((path) => supportedManifestNames.has(manifestBasename(path))))
+    return {
+      manifests: { status: "invalid", files: sorted, directories },
+      blocker: "MANIFESTS_INVALID",
+    };
+  const invalidContent = sorted.some(
+    (path) => !manifestContentIsValid(path, contentByPath.get(path) ?? ""),
+  );
+  if (invalidContent)
     return {
       manifests: { status: "invalid", files: sorted, directories },
       blocker: "MANIFESTS_INVALID",
     };
   const missing = required.some((path) => !present.has(path));
-  const manifestsOnly = sorted.every((path) => !supported.has(path.split("/").at(-1) ?? ""));
   return {
     manifests: {
-      status: manifestsOnly ? "invalid" : missing ? "missing" : "ok",
+      status: missing ? "missing" : "ok",
       files: sorted,
       directories,
     },
-    blocker: manifestsOnly ? "MANIFESTS_INVALID" : missing ? "MANIFESTS_MISSING" : null,
+    blocker: missing ? "MANIFESTS_MISSING" : null,
   };
 }
 

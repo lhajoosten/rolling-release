@@ -26,26 +26,30 @@ async function collectDoctorObservations(ports: DoctorPorts) {
     provider.tagRules,
   );
 
-  const ciObservation = await ports.ci.readIdentity();
-  const writeScope = evaluateWriteScope(provider.metadata, ciObservation, {
-    repository: ports.repository,
-    actor: ciObservation.actor,
-    branches: provider.metadata?.branches ?? [],
-  });
-
-  const evidence = await ports.workspace.readSourceEvidence();
-  const pin = await collectPin(ports, evidence, ports.forge.supported);
+  const snapshot = await ports.git.readSnapshot();
   const git = await collectGitBaseline(
     ports,
+    snapshot,
     config.config.startSha,
     ports.forge.supported,
     provider.metadata?.objectFormat ?? null,
     provider.releases,
   );
+  const headSha = snapshot.ok ? snapshot.headSha : null;
 
-  const ci = evaluateCiIdentity(ciObservation, ports.repository);
+  const ciObservation = await ports.ci.readIdentity();
+  const writeScope = evaluateWriteScope(provider.metadata, ciObservation, {
+    repository: ports.repository,
+    headSha,
+    branches: provider.metadata?.branches ?? [],
+  });
+
+  const evidence = await ports.workspace.readSourceEvidence();
+  const pin = await collectPin(ports, evidence, ports.forge.supported);
+
+  const ci = evaluateCiIdentity(ciObservation, ports.repository, headSha);
   const manifests = evaluateManifests(
-    await ports.workspace.listManifests(),
+    await ports.workspace.readManifests(),
     config.config.versionDirectories ?? {},
   );
 

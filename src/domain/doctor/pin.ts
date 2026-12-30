@@ -1,3 +1,4 @@
+import { parseSync } from "oxc-parser";
 import { isFullGitObjectId } from "../git/object-id.ts";
 import type { PinReport } from "./model.ts";
 
@@ -12,31 +13,52 @@ export interface WorkflowSource {
   readonly content: string;
 }
 
-const referencePattern =
-  /src:([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)@([a-f0-9]{40}|[a-f0-9]{64})\/([A-Za-z0-9_./-]+)/gu;
 const rollingReleaseRepository = "lhajoosten/rolling-release";
+// Source's `src:` pin contract for workflow imports: src:<owner>/<name>@<full-sha>/<path>.
+const sourceImportPattern =
+  /^src:([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)@([a-f0-9]{40}|[a-f0-9]{64})\/(.+)$/u;
+const runtimeEntryPoints = new Set(["rollingRelease", "releasePlan"]);
+const revisionProperties = new Set(["revision", "previewRevision"]);
 
-function stripComments(content: string): string {
-  return content.replace(/\/\*[\s\S]*?\*\//gu, "").replace(/^\s*\/\/.*$/gmu, "");
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function activeImport(content: string, repository: string): boolean {
-  const source = stripComments(content);
-  return source.includes(`from 'src:${repository}@`) || source.includes(`from "src:${repository}@`);
+// Depth-first walk over the parsed AST. Only objects carrying a string `type` are
+// treated as nodes, and the `parent` back-reference is never followed, so commented
+// out or string-embedded code can never be mistaken for a real import or invocation.
+function visitAst(node: unknown, visit: (node: Record<string, unknown>) => void): void {
+  if (Array.isArray(node)) {
+    for (const item of node) visitAst(item, visit);
+    return;
+  }
+  if (!isRecord(node)) return;
+  if (typeof node["type"] === "string") visit(node);
+  for (const [key, value] of Object.entries(node)) {
+    if (key !== "parent" && typeof value === "object" && value !== null) visitAst(value, visit);
+  }
+}
+
+function parseWorkflow(content: string): unknown {
+  return parseSync("workflow.ts", content, { sourceType: "module" }).program;
 }
 
 function referencesIn(workflow: WorkflowSource): SourceReference[] {
   const references: SourceReference[] = [];
-  const content = stripComments(workflow.content);
-  for (const match of content.matchAll(referencePattern)) {
+  visitAst(parseWorkflow(workflow.content), (node) => {
+    if (node["type"] !== "ImportDeclaration") return;
+    const source = node["source"];
+    if (!isRecord(source)) return;
+    const specifier = source["value"];
+    if (typeof specifier !== "string") return;
+    const match = sourceImportPattern.exec(specifier);
+    if (match === null) return;
     const repository = match[1];
     const commitSha = match[2];
-    const path = match[3];
-    if (repository === undefined || commitSha === undefined || path === undefined) continue;
-    if (repository !== rollingReleaseRepository || !activeImport(workflow.content, repository))
-      continue;
+    if (repository === undefined || commitSha === undefined) return;
+    if (repository !== rollingReleaseRepository) return;
     references.push({ repository, commitSha, workflowPath: workflow.path });
-  }
+  });
   return references;
 }
 
@@ -47,13 +69,41 @@ export function sourceReferences(workflows: readonly WorkflowSource[]): SourceRe
   return sortedWorkflows.flatMap(referencesIn);
 }
 
+function revisionFromProperty(property: unknown): string | null {
+  if (!isRecord(property)) return null;
+  if (property["type"] !== "Property") return null;
+  const key = property["key"];
+  if (!isRecord(key)) return null;
+  const keyName = key["name"];
+  if (typeof keyName !== "string" || !revisionProperties.has(keyName)) return null;
+  const value = property["value"];
+  if (!isRecord(value)) return null;
+  if (value["type"] !== "Literal") return null;
+  const revision = value["value"];
+  return typeof revision === "string" && isFullGitObjectId(revision) ? revision : null;
+}
+
 export function runtimeReferences(workflow: WorkflowSource): string[] {
   const references: string[] = [];
-  const pattern = /rollingRelease\s*\(\s*\{\s*revision\s*:\s*'([a-f0-9]{40}|[a-f0-9]{64})'\s*\}/gu;
-  for (const match of stripComments(workflow.content).matchAll(pattern)) {
-    const commitSha = match[1];
-    if (commitSha !== undefined) references.push(commitSha);
-  }
+  visitAst(parseWorkflow(workflow.content), (node) => {
+    if (node["type"] !== "CallExpression") return;
+    const callee = node["callee"];
+    if (!isRecord(callee)) return;
+    const calleeName = callee["name"];
+    if (typeof calleeName !== "string" || !runtimeEntryPoints.has(calleeName)) return;
+    const args = node["arguments"];
+    if (!Array.isArray(args)) return;
+    for (const arg of args) {
+      if (!isRecord(arg)) continue;
+      if (arg["type"] !== "ObjectExpression") continue;
+      const properties = arg["properties"];
+      if (!Array.isArray(properties)) continue;
+      for (const property of properties) {
+        const revision = revisionFromProperty(property);
+        if (revision !== null) references.push(revision);
+      }
+    }
+  });
   return references;
 }
 

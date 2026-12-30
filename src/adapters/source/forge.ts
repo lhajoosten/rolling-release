@@ -151,5 +151,29 @@ export function createSourceForgePort(options: SourceForgeOptions): ForgePort {
         return { ok: true, value: "exists" };
       return { ok: false, reason: "unavailable" };
     },
+    async commitTree(repository: string, sha: string): Promise<ProbeResult<string>> {
+      if (!isFullGitObjectId(sha)) return { ok: false, reason: "unavailable" };
+      let path: string;
+      try {
+        path = `${repositoryPath(repository)}/commits/${sha}`;
+      } catch {
+        return { ok: false, reason: "unavailable" };
+      }
+      let response: Response;
+      try {
+        response = await request(path);
+      } catch {
+        return { ok: false, reason: "unavailable" };
+      }
+      if (await cancelUnauthorized(response)) return { ok: false, reason: "unauthenticated" };
+      if (!response.ok) {
+        await cancelBody(response);
+        return { ok: false, reason: "unavailable" };
+      }
+      const json = await readJson(response);
+      if (json.ok && isRecord(json.value) && isFullGitObjectId(json.value.tree))
+        return { ok: true, value: json.value.tree };
+      return { ok: false, reason: "unavailable" };
+    },
   };
 }

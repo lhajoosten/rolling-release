@@ -74,7 +74,7 @@ void test("Given the built package, When doctor runs twice for the same revision
   const fixture = await fixtureRepository();
   const server = await fixtureSourceServer();
   try {
-    const env = { ...process.env, ...sourceEnvironment(server.baseUrl) };
+    const env = { ...process.env, ...sourceEnvironment(server.baseUrl, fixture.headSha) };
     const args = ["doctor", "--json", "--root", fixture.root, "--repository", repository];
     const first = await runBuilt(args, env);
     const second = await runBuilt(args, env);
@@ -106,7 +106,7 @@ void test("Given the built package and a legacy review, When doctor runs, Then i
       '{"schema":1,"legacy":true}\n',
     );
 
-    const env = { ...process.env, ...sourceEnvironment(server.baseUrl) };
+    const env = { ...process.env, ...sourceEnvironment(server.baseUrl, fixture.headSha) };
     const result = await runBuilt(
       ["doctor", "--json", "--root", fixture.root, "--repository", repository],
       env,

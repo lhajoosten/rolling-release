@@ -105,8 +105,11 @@ no credentials.
 - Product Tree #497's imported base/landing mismatch and Observabot's untagged
   bootstrap remain unresolved owner decisions; they are evidence, not inferred
   baselines.
-- The V1 live `pnpm test:source` run covered lint-gate and upkeep-bot Source
-  contexts; it was not run against every captured consumer.
+- The V1 `pnpm test:source` suite is a deterministic contract test over the
+  lint-gate and upkeep-bot contexts using a stub forge
+  (`TSS_FORGE_URL=http://runner.invalid/api/v1`) and ephemeral fixture
+  repositories; it is not a live Source read and was not run against every
+  captured consumer.
 - V2 M0 doctor is a read-only preflight slice only. Planning, proposals,
   publication, version-file transforms and GitHub provider writes are later
   milestones and must not be claimed as preserved by this removal.

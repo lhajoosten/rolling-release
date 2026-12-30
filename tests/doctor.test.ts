@@ -5,6 +5,7 @@ import type {
   CiIdentityProbe,
   DoctorPorts,
   GitSnapshot,
+  ManifestFile,
   ProbeResult,
   RegistryProbe,
 } from "../src/ports/doctor.ts";
@@ -77,11 +78,17 @@ const ciIdentity: CiIdentityProbe = {
   credentialPresent: true,
 };
 
+function validManifestContent(path: string): string {
+  return path.endsWith("package.json") ? "{}" : "";
+}
+
 function createPorts() {
   const calls: string[] = [];
   let config: string | null = '{"publishImage": false}';
   let legacyReview = false;
-  let manifests = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"];
+  let manifests: ManifestFile[] = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"].map(
+    (path) => ({ path, content: validManifestContent(path) }),
+  );
   let workflows = [workflow];
   let lockText: string | null = lock;
   let gitSnapshot: GitSnapshot = {
@@ -103,6 +110,7 @@ function createPorts() {
     value: [{ tag: "v1.3.3", targetOid: tagCommit, draft: false, prerelease: false }],
   };
   let forgeCommit: ProbeResult<"exists" | "missing"> = { ok: true, value: "exists" };
+  let forgeTree: ProbeResult<string> = { ok: true, value: "d".repeat(40) };
   let ci = ciIdentity;
   let registry: RegistryProbe = {
     enabled: false,
@@ -127,8 +135,8 @@ function createPorts() {
         calls.push("workspace.hasLegacyReview");
         return legacyReview;
       },
-      async listManifests() {
-        calls.push("workspace.listManifests");
+      async readManifests() {
+        calls.push("workspace.readManifests");
         return manifests;
       },
     },
@@ -175,6 +183,10 @@ function createPorts() {
         calls.push(`forge.commitExists:${probeRepository}:${sha}`);
         return forgeCommit;
       },
+      async commitTree(probeRepository: string, sha: string) {
+        calls.push(`forge.commitTree:${probeRepository}:${sha}`);
+        return forgeTree;
+      },
     },
     ci: {
       readIdentity() {
@@ -201,6 +213,9 @@ function createPorts() {
       legacyReview = value;
     },
     setManifests(value: string[]) {
+      manifests = value.map((path) => ({ path, content: validManifestContent(path) }));
+    },
+    setManifestFiles(value: ManifestFile[]) {
       manifests = value;
     },
     setWorkflows(value: typeof workflows) {
@@ -238,6 +253,9 @@ function createPorts() {
     },
     setForgeCommit(value: ProbeResult<"exists" | "missing">) {
       forgeCommit = value;
+    },
+    setForgeTree(value: ProbeResult<string>) {
+      forgeTree = value;
     },
     setCi(value: CiIdentityProbe) {
       ci = value;
@@ -576,21 +594,25 @@ void test("Given CI identity gaps, When doctor runs, Then only corroborated prot
     const report = await runDoctor(fixture.ports);
     assert.deepEqual(
       codes(report).toSorted(),
-      [
-        expected,
-        ...(expected === "CI_IDENTITY_MISSING" ||
-        expected === "CI_IDENTITY_REPOSITORY_MISMATCH" ||
-        (expected === "CI_IDENTITY_UNVERIFIED" &&
-          override.ref !== "refs/heads/feature" &&
-          override.credentialPresent !== false) ||
-        override.jobId === null ||
-        override.sourceRepository === "other/widget"
-          ? ["BRANCH_WRITE_SCOPE_MISSING"]
-          : []),
-      ].toSorted(),
+      [expected, "BRANCH_WRITE_SCOPE_MISSING"].toSorted(),
       label,
     );
   }
+});
+
+void test("Given a fabricated CI revision that matches itself but differs from Git HEAD, When doctor runs, Then identity is unverified and write scope is not allowed", async () => {
+  const fixture = createPorts();
+  const fabricated = "d".repeat(40);
+  fixture.setCi({ ...ciIdentity, sourceRevision: fabricated, contextRevision: fabricated });
+
+  const report = await runDoctor(fixture.ports);
+
+  assert.equal(report.ciIdentity.verified, false);
+  assert.equal(report.branchWriteScope.allowed, false);
+  assert.deepEqual(
+    codes(report).toSorted(),
+    ["BRANCH_WRITE_SCOPE_MISSING", "CI_IDENTITY_UNVERIFIED"].toSorted(),
+  );
 });
 
 void test("Given pin graph variants, When doctor runs, Then active imports and provider outcomes are exact", async () => {
@@ -689,6 +711,47 @@ void test("Given pin graph variants, When doctor runs, Then active imports and p
       (f) => f.setForgeCommit({ ok: false, reason: "unavailable" }),
       ["PIN_UNAVAILABLE"],
       false,
+    ],
+    [
+      "runtime revision mismatch in a project-first invocation",
+      (f) =>
+        f.setWorkflows([
+          {
+            path: workflow.path,
+            content:
+              "import { rollingRelease } from 'src:lhajoosten/rolling-release@" +
+              pinCommit +
+              "/.source/rolling-release.ts'\nexport default rollingRelease({ project: 'lint-gate', revision: '" +
+              otherPin +
+              "' })\n",
+          },
+        ]),
+      ["PIN_RUNTIME_MISMATCH"],
+      true,
+    ],
+    [
+      "inline-commented import is not an active pin",
+      (f) =>
+        f.setWorkflows([
+          {
+            path: workflow.path,
+            content: `const enabled = false; // import { rollingRelease } from 'src:lhajoosten/rolling-release@${pinCommit}/.source/rolling-release.ts'\n`,
+          },
+        ]),
+      ["PIN_MISSING"],
+      true,
+    ],
+    [
+      "provider tree disagrees with the lock",
+      (f) => f.setForgeTree({ ok: true, value: "e".repeat(40) }),
+      ["PIN_LOCK_MISMATCH"],
+      true,
+    ],
+    [
+      "provider tree cannot be verified",
+      (f) => f.setForgeTree({ ok: false, reason: "unavailable" }),
+      ["PIN_UNAVAILABLE"],
+      true,
     ],
   ];
   for (const [label, mutate, expected, reachable] of cases) {
@@ -856,8 +919,9 @@ void test("Given contradictory baseline evidence, When doctor runs, Then it fail
 
     const report = await runDoctor(fixture.ports);
 
-    assert.equal(report.baseline.kind, "start-sha");
-    assert.equal(report.baseline.commitSha, older);
+    assert.equal(report.baseline.kind, "stable-tag");
+    assert.equal(report.baseline.reference, "v1.3.3");
+    assert.equal(report.baseline.commitSha, tagCommit);
     assert.equal(report.baseline.reachable, true);
     assert.equal(
       codes(report).some((code) => code.startsWith("BASELINE_")),
@@ -903,10 +967,88 @@ void test("Given contradictory baseline evidence, When doctor runs, Then it fail
   }
 });
 
+void test("Given published ordering, duplicate records and a local object format, When doctor runs, Then baseline evidence is exact", async () => {
+  const firstTarget = "a".repeat(40);
+  const secondTarget = "b".repeat(40);
+  const v190 = "1".repeat(40);
+  const v1100 = "2".repeat(40);
+
+  {
+    const fixture = createPorts();
+    fixture.setGitSnapshot({
+      ok: true,
+      reason: null,
+      currentBranch: "main",
+      headSha: headCommit,
+      tags: [{ name: "v1.10.0", commitSha: v1100 }],
+    });
+    fixture.setAncestors(new Set([`${v1100}:${headCommit}`, `${v190}:${v1100}`]));
+    fixture.setReleases({
+      ok: true,
+      value: [
+        { tag: "v1.9.0", targetOid: v190, draft: false, prerelease: false },
+        { tag: "v1.10.0", targetOid: v1100, draft: false, prerelease: false },
+      ],
+    });
+
+    const report = await runDoctor(fixture.ports);
+
+    assert.equal(report.baseline.reference, "v1.10.0");
+    assert.equal(report.baseline.commitSha, v1100);
+    assert.equal(codes(report).includes("BASELINE_EVIDENCE_CONFLICT"), false);
+  }
+
+  {
+    const fixture = createPorts();
+    fixture.setGitSnapshot({
+      ok: true,
+      reason: null,
+      currentBranch: "main",
+      headSha: headCommit,
+      tags: [{ name: "v1.10.0", commitSha: secondTarget }],
+    });
+    fixture.setAncestors(new Set([`${secondTarget}:${headCommit}`]));
+    fixture.setReleases({
+      ok: true,
+      value: [
+        { tag: "v1.10.0", targetOid: firstTarget, draft: false, prerelease: false },
+        { tag: "v1.10.0", targetOid: secondTarget, draft: false, prerelease: false },
+      ],
+    });
+
+    const report = await runDoctor(fixture.ports);
+
+    assert.ok(codes(report).includes("BASELINE_EVIDENCE_CONFLICT"));
+  }
+
+  {
+    const fixture = createPorts();
+    fixture.setGitSnapshot({
+      ok: true,
+      reason: null,
+      currentBranch: "main",
+      headSha: "d".repeat(64),
+      tags: [],
+    });
+    fixture.setConfig(JSON.stringify({ publishImage: false, startSha: "a".repeat(40) }));
+    fixture.setAncestors(new Set([`${"a".repeat(40)}:${headCommit}`]));
+    fixture.setReleases({ ok: true, value: [] });
+
+    const report = await runDoctor(fixture.ports);
+
+    assert.ok(codes(report).includes("BASELINE_OBJECT_FORMAT_MISMATCH"));
+  }
+});
+
 void test("Given manifest, registry and legacy migration gaps, When doctor runs, Then blockers are exact", async () => {
   const cases: readonly [string, (fixture: ReturnType<typeof createPorts>) => void, string[]][] = [
     ["no manifests", (f) => f.setManifests([]), ["MANIFESTS_MISSING"]],
     ["lockfile without manifest", (f) => f.setManifests(["Cargo.lock"]), ["MANIFESTS_INVALID"]],
+    [
+      "malformed manifest content",
+      (f) => f.setManifestFiles([{ path: "package.json", content: "{broken" }]),
+      ["MANIFESTS_INVALID"],
+    ],
     [
       "configured directory without manifest",
       (f) => {
@@ -1032,6 +1174,7 @@ void test("Given identical evidence, When doctor is replayed, Then output is byt
   assert.deepEqual([...new Set(fixture.calls)].toSorted(), [
     "ci.readIdentity",
     `forge.commitExists:lhajoosten/rolling-release:${pinCommit}`,
+    `forge.commitTree:lhajoosten/rolling-release:${pinCommit}`,
     "forge.readBranchRules",
     "forge.readReleases",
     "forge.readRepository",
@@ -1041,8 +1184,8 @@ void test("Given identical evidence, When doctor is replayed, Then output is byt
     "git.readSnapshot",
     "registry.probe:true",
     "workspace.hasLegacyReview",
-    "workspace.listManifests",
     "workspace.readConfig",
+    "workspace.readManifests",
     "workspace.readSourceEvidence",
   ]);
 });

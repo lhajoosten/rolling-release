@@ -290,6 +290,11 @@ export interface BaselineReport {
   readonly reachable: boolean;
 }
 
+export interface ManifestFile {
+  readonly path: string;
+  readonly content: string;
+}
+
 export interface ManifestsReport {
   readonly status: "ok" | "missing" | "invalid";
   readonly files: readonly string[];

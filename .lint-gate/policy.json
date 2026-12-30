@@ -17,31 +17,33 @@
           "name": "domain-no-adapters-application-cli",
           "severity": "error",
           "from": { "path": "^src/domain/" },
-          "to": { "path": "^src/(adapters|application|cli)/" }
+          "to": { "path": "^src/(adapters|application|cli)([/.]|$)" }
         },
         {
           "name": "domain-no-node-io",
           "severity": "error",
           "from": { "path": "^src/domain/" },
-          "to": { "path": "^(node:)?(fs|child_process|http|https|net|tls|os|path)(/|$)" }
+          "to": {
+            "path": "^(node:)?(fs|child_process|http|https|net|tls|os|path|worker_threads|dns|http2)(/|$)"
+          }
         },
         {
           "name": "ports-no-implementation",
           "severity": "error",
           "from": { "path": "^src/ports/" },
-          "to": { "path": "^src/(adapters|application|cli)/" }
+          "to": { "path": "^src/(adapters|application|cli)([/.]|$)" }
         },
         {
           "name": "application-no-adapters-cli",
           "severity": "error",
           "from": { "path": "^src/application/" },
-          "to": { "path": "^src/(adapters|cli)/" }
+          "to": { "path": "^src/(adapters|cli)([/.]|$)" }
         },
         {
           "name": "adapters-no-cli",
           "severity": "error",
           "from": { "path": "^src/adapters/" },
-          "to": { "path": "^src/cli/" }
+          "to": { "path": "^src/cli([/.]|$)" }
         }
       ]
     }

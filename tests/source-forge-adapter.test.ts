@@ -160,6 +160,37 @@ void test("Given commit lookup outcomes, When commitExists runs, Then missing, w
   });
 });
 
+void test("Given commit tree outcomes, When commitTree runs, Then the provider tree is returned or the evidence stays unverifiable", async () => {
+  const tree = "d".repeat(40);
+  let response: () => Response = () => json({ sha, tree });
+  const adapter = createSourceForgePort({
+    repository,
+    baseUrl,
+    fetch: async () => response(),
+  });
+
+  assert.deepEqual(await adapter.commitTree(repository, sha), { ok: true, value: tree });
+  response = () => json({ sha });
+  assert.deepEqual(await adapter.commitTree(repository, sha), {
+    ok: false,
+    reason: "unavailable",
+  });
+  response = () => json({ sha, tree: "not-a-tree" });
+  assert.deepEqual(await adapter.commitTree(repository, sha), {
+    ok: false,
+    reason: "unavailable",
+  });
+  response = () => json({ error: "denied" }, 403);
+  assert.deepEqual(await adapter.commitTree(repository, sha), {
+    ok: false,
+    reason: "unauthenticated",
+  });
+  assert.deepEqual(await adapter.commitTree(repository, "not-a-sha"), {
+    ok: false,
+    reason: "unavailable",
+  });
+});
+
 void test("Given invalid adapter configuration, When constructed, Then it rejects unsafe values without echoing secrets", () => {
   for (const base of [
     "http://source.example.test/api/v1/",

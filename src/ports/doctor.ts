@@ -1,7 +1,12 @@
-import type { CiIdentityObservation, ProviderKind, RegistryProbe } from "../domain/doctor/model.ts";
+import type {
+  CiIdentityObservation,
+  ManifestFile,
+  ProviderKind,
+  RegistryProbe,
+} from "../domain/doctor/model.ts";
 
 export type { CiIdentityObservation as CiIdentityProbe } from "../domain/doctor/model.ts";
-export type { RegistryProbe } from "../domain/doctor/model.ts";
+export type { ManifestFile, RegistryProbe } from "../domain/doctor/model.ts";
 
 export type ProbeFailureReason = "unauthenticated" | "unavailable";
 
@@ -23,7 +28,7 @@ export interface WorkspacePort {
   readConfig(): Promise<string | null>;
   readSourceEvidence(): Promise<SourceEvidence>;
   hasLegacyReview(): Promise<boolean>;
-  listManifests(): Promise<readonly string[]>;
+  readManifests(): Promise<readonly ManifestFile[]>;
 }
 
 export interface GitTag {
@@ -62,6 +67,7 @@ export interface ForgePort {
   readTagRules(): Promise<ProbeResult<unknown>>;
   readReleases(): Promise<ProbeResult<unknown>>;
   commitExists(repository: string, sha: string): Promise<ProbeResult<"exists" | "missing">>;
+  commitTree(repository: string, sha: string): Promise<ProbeResult<string>>;
 }
 
 export interface CiPort {

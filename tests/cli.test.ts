@@ -57,7 +57,7 @@ void test("Given a ready repository, When doctor runs through the CLI, Then it r
     const errors: string[] = [];
     const runtime = {
       cwd: fixture.root,
-      env: sourceEnvironment(server.baseUrl),
+      env: sourceEnvironment(server.baseUrl, fixture.headSha),
       stdout: (text: string) => output.push(text),
       stderr: (text: string) => errors.push(text),
     };
@@ -100,7 +100,7 @@ void test("Given a migration blocker, When doctor runs, Then it exits nonzero wi
     const output: string[] = [];
     const runtime = {
       cwd: fixture.root,
-      env: sourceEnvironment(server.baseUrl),
+      env: sourceEnvironment(server.baseUrl, fixture.headSha),
       stdout: (text: string) => output.push(text),
       stderr: () => {},
     };
@@ -127,7 +127,7 @@ void test("Given a symlinked configuration, When doctor runs with JSON, Then it 
     const output: string[] = [];
     const exitCode = await runCli(["doctor", "--json"], {
       cwd: fixture.root,
-      env: sourceEnvironment(server.baseUrl),
+      env: sourceEnvironment(server.baseUrl, fixture.headSha),
       stdout: (text) => output.push(text),
       stderr: () => {},
     });

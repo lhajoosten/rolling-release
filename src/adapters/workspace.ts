@@ -1,7 +1,12 @@
 import type { Dirent, Stats } from "node:fs";
 import { lstat, readdir, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import type { SourceEvidence, SourceWorkflowEvidence, WorkspacePort } from "../ports/doctor.ts";
+import type {
+  ManifestFile,
+  SourceEvidence,
+  SourceWorkflowEvidence,
+  WorkspacePort,
+} from "../ports/doctor.ts";
 
 const manifestNames = new Set<string>([
   "package.json",
@@ -105,9 +110,10 @@ async function optionalEntries(directory: string): Promise<Dirent[] | null> {
 }
 
 async function collectManifests(
+  root: string,
   directory: string,
   prefix: string,
-  manifests: string[],
+  manifests: ManifestFile[],
 ): Promise<void> {
   const entries = await optionalEntries(directory);
   if (entries === null) return;
@@ -116,10 +122,13 @@ async function collectManifests(
     const relative = prefix + entry.name;
     if (entry.isDirectory()) {
       if (!ignoredDirectories.has(entry.name))
-        await collectManifests(join(directory, entry.name), relative + "/", manifests);
+        await collectManifests(root, join(directory, entry.name), relative + "/", manifests);
       continue;
     }
-    if (entry.isFile() && manifestNames.has(entry.name)) manifests.push(relative);
+    if (entry.isFile() && manifestNames.has(entry.name)) {
+      const content = await readWorkspaceFile(root, relative.split("/"));
+      if (content !== null) manifests.push({ path: relative, content });
+    }
   }
 }
 
@@ -134,10 +143,10 @@ export function createWorkspacePort(root: string): WorkspacePort {
       return { workflows, lock };
     },
     hasLegacyReview: () => fileExists(root, [".rolling-release", "review.json"]),
-    async listManifests(): Promise<readonly string[]> {
-      const manifests: string[] = [];
-      await collectManifests(root, "", manifests);
-      return manifests.toSorted();
+    async readManifests(): Promise<readonly ManifestFile[]> {
+      const manifests: ManifestFile[] = [];
+      await collectManifests(root, root, "", manifests);
+      return manifests.toSorted((left, right) => (left.path < right.path ? -1 : 1));
     },
   };
 }

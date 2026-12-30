@@ -136,12 +136,14 @@ void test("Given configured registry credentials, When probing, Then GET /v2/ ma
   assert.ok(requests.every((request) => request.method === "GET"));
 });
 
-void test("Given legacy Source OCI settings, When probing, Then explicit registry variables take precedence", async () => {
+void test("Given legacy Source OCI settings, When probing, Then each destination uses only its own authorization", async () => {
+  const legacyAuth = "Basic bGVnYWN5OnNlY3JldA";
   const port = createRegistryPort({
     environment: {
       ROLLING_RELEASE_SOURCE_OCI_REPOSITORY: "https://legacy.example.test/team/legacy",
-      ROLLING_RELEASE_SOURCE_OCI_AUTHORIZATION: authorization,
-      ROLLING_RELEASE_REGISTRY_REPOSITORY: "https://registry.example.test/team/widget",
+      ROLLING_RELEASE_SOURCE_OCI_AUTHORIZATION: legacyAuth,
+      ROLLING_RELEASE_REGISTRY_REPOSITORY: destination,
+      ROLLING_RELEASE_REGISTRY_AUTHORIZATION: authorization,
     },
     fetch: async () => new Response(null, { status: 200 }),
   });
@@ -149,10 +151,22 @@ void test("Given legacy Source OCI settings, When probing, Then explicit registr
   assert.equal(result.status, "ready");
   assert.equal(result.repository, destination);
 
+  const noRegistryAuth = await createRegistryPort({
+    environment: {
+      ROLLING_RELEASE_SOURCE_OCI_REPOSITORY: "https://legacy.example.test/team/legacy",
+      ROLLING_RELEASE_SOURCE_OCI_AUTHORIZATION: legacyAuth,
+      ROLLING_RELEASE_REGISTRY_REPOSITORY: destination,
+    },
+    fetch: async () => {
+      throw new Error("must not fetch a destination without its own credentials");
+    },
+  }).probe(true);
+  assert.equal(noRegistryAuth.status, "credentials-missing");
+
   const legacyPort = createRegistryPort({
     environment: {
       ROLLING_RELEASE_SOURCE_OCI_REPOSITORY: "https://legacy.example.test/team/legacy",
-      ROLLING_RELEASE_SOURCE_OCI_AUTHORIZATION: authorization,
+      ROLLING_RELEASE_SOURCE_OCI_AUTHORIZATION: legacyAuth,
     },
     fetch: async () => new Response(null, { status: 200 }),
   });
@@ -161,7 +175,7 @@ void test("Given legacy Source OCI settings, When probing, Then explicit registr
   assert.equal(legacy.repository, "https://legacy.example.test/team/legacy");
 });
 
-void test("Given configured credentials, When probing credential-free, Then no authorization is read and no network is used", async () => {
+void test("Given configured credentials, When probing credential-free, Then no authorization is read, no network is used and the destination stays unverified", async () => {
   let calls = 0;
   const port = createRegistryPort({
     environment: {
@@ -177,7 +191,7 @@ void test("Given configured credentials, When probing credential-free, Then no a
 
   assert.deepEqual(await port.probe(true, { credentialFree: true }), {
     enabled: true,
-    status: "credentials-missing",
+    status: "unverified",
     repository: destination,
     credentialPresent: false,
   });

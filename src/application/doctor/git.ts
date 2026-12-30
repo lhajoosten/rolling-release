@@ -4,7 +4,7 @@ import {
   stableTags,
   unavailableBaseline,
 } from "../../domain/doctor/baseline.ts";
-import { gitObjectFormat } from "../../domain/git/object-id.ts";
+import { gitObjectFormat, type GitObjectFormat } from "../../domain/git/object-id.ts";
 import type { ReleaseSummary } from "../../domain/doctor/validation.ts";
 import type { BaselineReport, BlockerCode } from "../../domain/doctor/model.ts";
 import type { DoctorPorts, GitSnapshot } from "../../ports/doctor.ts";
@@ -22,11 +22,18 @@ async function collectStartShaBaseline(
   branchCommit: string | null,
   providerSupported: boolean,
   providerObjectFormat: string | null,
+  localObjectFormat: GitObjectFormat | null,
 ): Promise<GitCollection> {
   const format = gitObjectFormat(startSha);
   const expectedFormat = providerObjectFormat === "sha256" ? "sha256" : "sha1";
 
-  if (format !== null && format !== expectedFormat)
+  // Validate the starting OID against the provider metadata and the actual local
+  // checkout format, so a native SHA-256 repository cannot accept a 40-character
+  // (SHA-1 shaped) OID just because the provider metadata also says sha1.
+  if (
+    (format !== null && format !== expectedFormat) ||
+    (format !== null && localObjectFormat !== null && format !== localObjectFormat)
+  )
     return {
       snapshot: null,
       branchCommit,
@@ -85,21 +92,26 @@ async function collectStableTagBaseline(
     }
   }
 
-  const publishedStable = releases
-    .filter((release) => !release.draft && !release.prerelease)
-    .flatMap((release) => {
-      const tag = stableTags([{ name: release.tag, commitSha: release.targetOid }])[0];
-      return tag === undefined ? [] : [{ tag, targetOid: release.targetOid }];
-    });
+  const publishedStable = stableTags(
+    releases
+      .filter((release) => !release.draft && !release.prerelease)
+      .map((release) => ({ name: release.tag, commitSha: release.targetOid })),
+  );
 
   const conflicts: string[] = [];
-  const newestPublished = publishedStable.toSorted((left, right) =>
-    left.tag.version === right.tag.version ? 0 : left.tag.version > right.tag.version ? -1 : 1,
-  )[0];
+  const publishedTargets = new Map<string, Set<string>>();
+  for (const tag of publishedStable) {
+    const targets = publishedTargets.get(tag.name) ?? new Set<string>();
+    targets.add(tag.commitSha);
+    publishedTargets.set(tag.name, targets);
+  }
+  if ([...publishedTargets.values()].some((targets) => targets.size > 1))
+    conflicts.push("duplicate");
 
+  const newestPublished = publishedStable[0];
   if (newestPublished !== undefined) {
     const local = stable.find((tag) => reachable.get(tag.name) === tag.commitSha);
-    if (local !== undefined && local.commitSha !== newestPublished.targetOid)
+    if (local !== undefined && local.commitSha !== newestPublished.commitSha)
       conflicts.push("published");
   }
 
@@ -153,14 +165,33 @@ async function collectStableTagBaseline(
   };
 }
 
+function snapshotObjectFormat(
+  snapshot: Extract<GitSnapshot, { ok: true }>,
+): GitObjectFormat | null {
+  const fromHead = gitObjectFormat(snapshot.headSha);
+  if (fromHead !== null) return fromHead;
+  for (const tag of snapshot.tags) {
+    const format = gitObjectFormat(tag.commitSha);
+    if (format !== null) return format;
+  }
+  return null;
+}
+
+function isBootstrapFallback(result: GitCollection): boolean {
+  const [only] = result.blockers;
+  return (
+    result.blockers.length === 1 && (only === "BASELINE_MISSING" || only === "BASELINE_UNREACHABLE")
+  );
+}
+
 export async function collectGitBaseline(
   ports: DoctorPorts,
+  snapshot: GitSnapshot,
   startSha: string | undefined,
   providerSupported: boolean,
   providerObjectFormat: string | null = null,
   releases: readonly ReleaseSummary[] = [],
 ): Promise<GitCollection> {
-  const snapshot = await ports.git.readSnapshot();
   if (!snapshot.ok) {
     return {
       snapshot,
@@ -171,16 +202,12 @@ export async function collectGitBaseline(
   }
 
   const branchCommit = await ports.git.branchCommit("main");
-  if (startSha !== undefined)
-    return collectStartShaBaseline(
-      ports,
-      startSha,
-      branchCommit,
-      providerSupported,
-      providerObjectFormat,
-    );
 
-  return collectStableTagBaseline(
+  // A reachable stable tag is the primary baseline authority, matching V1's
+  // boundary() which prefers an existing stable release. A configured startSha
+  // is only a bootstrap fallback for checkouts with no reachable stable tag, so
+  // it can never mask contradictory stable-tag or published evidence.
+  const stableResult = await collectStableTagBaseline(
     ports,
     snapshot,
     branchCommit,
@@ -188,4 +215,15 @@ export async function collectGitBaseline(
     providerObjectFormat,
     releases,
   );
+  if (!isBootstrapFallback(stableResult)) return stableResult;
+  if (startSha !== undefined)
+    return collectStartShaBaseline(
+      ports,
+      startSha,
+      branchCommit,
+      providerSupported,
+      providerObjectFormat,
+      snapshotObjectFormat(snapshot),
+    );
+  return stableResult;
 }

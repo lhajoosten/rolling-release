@@ -44,22 +44,39 @@ export async function collectPin(
     };
 
   const lock = validateSourceLock(evidence.lock, reference.repository, reference.commitSha);
-  const blockers: BlockerCode[] = lock.consistent ? [] : ["PIN_LOCK_MISMATCH"];
+  const blockers: BlockerCode[] = [];
+  let lockConsistent = lock.consistent;
+  if (!lockConsistent) blockers.push("PIN_LOCK_MISMATCH");
   let reachable = false;
   let status: PinReport["status"] | undefined;
-  if (forgeSupported) {
+
+  if (!forgeSupported) {
+    blockers.push("PIN_UNREACHABLE");
+  } else {
     const probe = await ports.forge.commitExists(reference.repository, reference.commitSha);
-    if (probe.ok && probe.value === "exists") reachable = true;
-    else if (!probe.ok && probe.reason === "unauthenticated") {
+    if (!probe.ok) {
       status = "unverified";
-      blockers.push("PIN_AUTH_MISSING");
-    } else if (!probe.ok) {
-      status = "unverified";
-      blockers.push("PIN_UNAVAILABLE");
-    } else blockers.push("PIN_UNREACHABLE");
-  } else blockers.push("PIN_UNREACHABLE");
+      blockers.push(probe.reason === "unauthenticated" ? "PIN_AUTH_MISSING" : "PIN_UNAVAILABLE");
+    } else if (probe.value === "missing") {
+      blockers.push("PIN_UNREACHABLE");
+    } else {
+      reachable = true;
+      // The lock's tree is only trustworthy when it independently matches the tree
+      // the provider reports for the pinned commit. An unverifiable tree is reported
+      // as unverified, never as a passing lock.
+      const tree = await ports.forge.commitTree(reference.repository, reference.commitSha);
+      if (!tree.ok) {
+        status = "unverified";
+        blockers.push(tree.reason === "unauthenticated" ? "PIN_AUTH_MISSING" : "PIN_UNAVAILABLE");
+      } else if (lock.tree !== null && tree.value !== lock.tree) {
+        lockConsistent = false;
+        if (!blockers.includes("PIN_LOCK_MISMATCH")) blockers.push("PIN_LOCK_MISMATCH");
+      }
+    }
+  }
+
   return {
-    pin: selectedPinReport(reference, lockPresent, lock.consistent, reachable, status),
+    pin: selectedPinReport(reference, lockPresent, lockConsistent, reachable, status),
     blockers,
   };
 }

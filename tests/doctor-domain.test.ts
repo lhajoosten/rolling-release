@@ -76,6 +76,10 @@ const providerMetadata: RepositoryMetadata = {
   branches: ["main", "release/next"],
 };
 
+function manifest(path: string, content?: string) {
+  return { path, content: content ?? (path.endsWith("package.json") ? "{}" : "") };
+}
+
 void test("Given invalid configuration, When parsed, Then the exact schema boundary fails closed", () => {
   assert.throws(() => parseReleaseConfig("{"), /Invalid JSON in \.rolling-release\/config\.json/u);
   assert.throws(() => parseReleaseConfig("[]"), /Expected an object/u);
@@ -348,7 +352,7 @@ void test("Given provider observations, When evaluated, Then branch, protection,
 
   const writeScopeContext = {
     repository,
-    actor: "release-bot",
+    headSha: "a".repeat(40),
     branches: ["main", "release/next"],
   };
   assert.equal(
@@ -391,41 +395,85 @@ void test("Given provider observations, When evaluated, Then branch, protection,
     ).blocker,
     null,
   );
-
   assert.equal(
-    evaluateCiIdentity({ ...ciIdentity, detected: false }, repository).blocker,
+    evaluateWriteScope(
+      { ...providerMetadata, branches: ["main", "release/next"] },
+      { ...ciIdentity, sourceRevision: "d".repeat(40), contextRevision: "d".repeat(40) },
+      writeScopeContext,
+    ).blocker,
+    "BRANCH_WRITE_SCOPE_MISSING",
+  );
+
+  const ciHeadSha = "a".repeat(40);
+  assert.equal(
+    evaluateCiIdentity({ ...ciIdentity, detected: false }, repository, ciHeadSha).blocker,
     "CI_IDENTITY_MISSING",
   );
   assert.equal(
-    evaluateCiIdentity({ ...ciIdentity, repository: "other" }, repository).blocker,
+    evaluateCiIdentity({ ...ciIdentity, repository: "other" }, repository, ciHeadSha).blocker,
     "CI_IDENTITY_REPOSITORY_MISMATCH",
   );
   assert.equal(
-    evaluateCiIdentity({ ...ciIdentity, trust: "unknown" }, repository).blocker,
+    evaluateCiIdentity({ ...ciIdentity, trust: "unknown" }, repository, ciHeadSha).blocker,
     "CI_IDENTITY_UNVERIFIED",
   );
-  assert.equal(evaluateCiIdentity(ciIdentity, repository).blocker, null);
+  assert.equal(evaluateCiIdentity(ciIdentity, repository, ciHeadSha).blocker, null);
+  assert.equal(
+    evaluateCiIdentity(
+      { ...ciIdentity, sourceRevision: "d".repeat(40), contextRevision: "d".repeat(40) },
+      repository,
+      ciHeadSha,
+    ).blocker,
+    "CI_IDENTITY_UNVERIFIED",
+  );
 
   assert.equal(evaluateManifests([], {}).blocker, "MANIFESTS_MISSING");
   assert.equal(
-    evaluateManifests(["b/package.json", "a/package.json", "a/package.json"], { node: "web" })
-      .blocker,
+    evaluateManifests(
+      [manifest("b/package.json"), manifest("a/package.json"), manifest("a/package.json")],
+      { node: "web" },
+    ).blocker,
     "MANIFESTS_MISSING",
   );
   assert.deepEqual(
-    evaluateManifests(["b/package.json", "a/package.json"], { node: "web" }).manifests.files,
+    evaluateManifests([manifest("b/package.json"), manifest("a/package.json")], { node: "web" })
+      .manifests.files,
     ["a/package.json", "b/package.json"],
   );
-  assert.equal(evaluateManifests(["web/package.json"], { node: "web" }).blocker, null);
+  assert.equal(evaluateManifests([manifest("web/package.json")], { node: "web" }).blocker, null);
   assert.equal(
-    evaluateManifests(["backend/api/pyproject.toml", "engine/Cargo.toml"], {
+    evaluateManifests([manifest("backend/api/pyproject.toml"), manifest("engine/Cargo.toml")], {
       python: "backend/api",
       cargo: "engine",
     }).blocker,
     null,
   );
   assert.equal(
-    evaluateManifests(["backend/api/pyproject.toml"], { cargo: "engine" }).blocker,
+    evaluateManifests([manifest("backend/api/pyproject.toml")], { cargo: "engine" }).blocker,
+    "MANIFESTS_MISSING",
+  );
+
+  // Content validation: a supported manifest is only accepted when it parses.
+  assert.equal(
+    evaluateManifests([manifest("package.json", "{not json")], {}).blocker,
+    "MANIFESTS_INVALID",
+  );
+  assert.equal(evaluateManifests([manifest("package.json", "")], {}).blocker, "MANIFESTS_INVALID");
+  assert.equal(
+    evaluateManifests([manifest("Cargo.toml", "this is not toml ===")], {}).blocker,
+    "MANIFESTS_INVALID",
+  );
+  assert.equal(
+    evaluateManifests([manifest("pyproject.toml", '[project]\nname = "x"\n')], {}).blocker,
+    null,
+  );
+  assert.equal(
+    evaluateManifests([manifest("web/package.json", "{broken")], { node: "web" }).blocker,
+    "MANIFESTS_INVALID",
+  );
+  // A valid manifest does not excuse a required one that is absent.
+  assert.equal(
+    evaluateManifests([manifest("package.json")], { node: "web" }).blocker,
     "MANIFESTS_MISSING",
   );
 });

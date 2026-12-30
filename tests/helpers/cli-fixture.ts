@@ -8,7 +8,7 @@ import { join } from "node:path";
 export const pin = "a".repeat(40);
 export const repository = "acme/widget";
 export const providerRepository = "lhajoosten/rolling-release";
-export const ciRevision = "f".repeat(40);
+const lockTree = "d".repeat(40);
 
 export async function fixtureRepository() {
   const root = await mkdtemp(join(tmpdir(), "rolling-release-cli-"));
@@ -35,7 +35,7 @@ export async function fixtureRepository() {
       imports: {
         [`${providerRepository}@${pin}`]: {
           commit: pin,
-          tree: "d".repeat(40),
+          tree: lockTree,
           hash: "sha256:" + "e".repeat(64),
         },
       },
@@ -45,9 +45,11 @@ export async function fixtureRepository() {
   git("add", ".");
   git("commit", "-m", "chore(fixture): seed release repository");
   git("tag", "v0.1.0");
+  const headSha = git("rev-parse", "HEAD");
 
   return {
     root,
+    headSha,
     cleanup: async () => {
       await rm(root, { recursive: true, force: true });
     },
@@ -106,8 +108,10 @@ export async function fixtureSourceServer() {
     if (path === `/api/v1/repos/${repository}/releases?limit=100`)
       return send({ releases: [], next: null });
 
-    if (path === `/api/v1/repos/${repository}/commits/${pin}`) return send({ sha: pin });
-    if (path === `/api/v1/repos/${providerRepository}/commits/${pin}`) return send({ sha: pin });
+    if (path === `/api/v1/repos/${repository}/commits/${pin}`)
+      return send({ sha: pin, tree: lockTree });
+    if (path === `/api/v1/repos/${providerRepository}/commits/${pin}`)
+      return send({ sha: pin, tree: lockTree });
 
     response.writeHead(404, { "content-type": "application/json" });
     response.end(JSON.stringify({ error: "not found" }));
@@ -129,7 +133,7 @@ export async function fixtureSourceServer() {
   };
 }
 
-export function sourceEnvironment(baseUrl: string): NodeJS.ProcessEnv {
+export function sourceEnvironment(baseUrl: string, headSha: string): NodeJS.ProcessEnv {
   return {
     TSS_FORGE_URL: baseUrl,
     TSS_TOKEN: "fixture-token",
@@ -138,7 +142,7 @@ export function sourceEnvironment(baseUrl: string): NodeJS.ProcessEnv {
     TANSTACK_SOURCE_JOB_ID: "fixture-job",
     TANSTACK_SOURCE_REPOSITORY: repository,
     TANSTACK_SOURCE_REF: "refs/heads/main",
-    TANSTACK_SOURCE_SHA: ciRevision,
+    TANSTACK_SOURCE_SHA: headSha,
     TANSTACK_SOURCE_EVENT: "push",
     ROLLING_RELEASE_SOURCE_CONTEXT_REF: "refs/heads/main",
     ROLLING_RELEASE_SOURCE_CONTEXT_TRUST: "protected",

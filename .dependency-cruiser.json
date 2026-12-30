@@ -29,7 +29,7 @@
       "severity": "error",
       "from": { "path": "^src/domain/" },
       "to": {
-        "path": "^(node:)?(fs|child_process|http|https|net|tls|os|path|worker_threads)(/|$)"
+        "path": "^(node:)?(fs|child_process|http|https|net|tls|os|path|worker_threads|dns|http2)(/|$)"
       }
     },
     {
