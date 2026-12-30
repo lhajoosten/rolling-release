@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-import { parseReleaseConfig } from "../domain/config/release-config.ts";
+import { parseReleaseConfig, releaseConfigPath } from "../domain/config/release-config.ts";
 import { parseGitCommitObject, type ParsedGitCommitObject } from "../domain/git/commit-object.ts";
 import { gitObjectFormat, type GitObjectFormat } from "../domain/git/object-id.ts";
 import { parseReleasePlanEvidence } from "../domain/release-plan/evidence.ts";
@@ -89,7 +89,6 @@ interface BlockerInput {
 type BlockerInputValue = ReleasePlanBlockerCode | BlockerInput;
 
 const stableTagName = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u;
-const configPath = ".rolling-release/config.json";
 const changelogPath = "CHANGELOG.md";
 
 function blockerInput(value: BlockerInputValue): BlockerInput {
@@ -760,7 +759,7 @@ async function planFromEvidence(
 
   let config: ReturnType<typeof parseReleaseConfig> | null = null;
   try {
-    const rawConfig = await ports.git.readTrackedFile(evidence.source, configPath);
+    const rawConfig = await ports.git.readTrackedFile(evidence.source, releaseConfigPath);
     config = parseReleaseConfig(rawConfig);
   } catch (error) {
     if (error instanceof ReleaseGitReadError) throw error;

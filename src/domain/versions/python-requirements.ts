@@ -40,7 +40,7 @@ export function updateUvRequirements(
     );
     if (!workspace.length) continue;
     if (!memberNames.has(name)) throw new Error(`Unknown uv workspace dependency: ${name}`);
-    const unconditional = workspace.some(
+    const unconditional = workspace.every(
       (entry: unknown) =>
         record(entry) && !("marker" in entry) && !("extra" in entry) && !("group" in entry),
     );

@@ -12,6 +12,7 @@ import {
   repository,
   sourceEnvironment,
 } from "../helpers/cli-fixture.ts";
+import { proposalFixture } from "../helpers/proposal-fixture.ts";
 
 const exec = promisify(execFile);
 const builtCli = fileURLToPath(new URL("../../dist/src/cli.js", import.meta.url));
@@ -203,6 +204,44 @@ void test("Given the built package, When plan runs, Then it is deterministic and
     assert.equal(plan.status, "planned");
     assert.equal(plan.version, "0.2.0");
     assert.match(plan.digest, /^sha256:[a-f0-9]{64}$/u);
+    assert.equal(fixture.git("status", "--porcelain"), before);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+void test("Given the built package and verified evidence, When propose runs twice, Then the exact tree is deterministic and read-only", async () => {
+  requireBuiltPackage();
+  const fixture = await proposalFixture();
+  try {
+    const before = fixture.git("status", "--porcelain");
+    const args = (output: string) => [
+      "propose",
+      "--json",
+      "--root",
+      fixture.root,
+      "--repository",
+      repository,
+      "--evidence",
+      fixture.evidencePath,
+      "--output",
+      output,
+    ];
+    const first = await runBuilt(args(join(fixture.outputParent, "first")), { ...process.env });
+    const second = await runBuilt(args(join(fixture.outputParent, "second")), { ...process.env });
+
+    assert.equal(first.exitCode, 0, first.stderr);
+    assert.equal(second.exitCode, 0, second.stderr);
+    assert.equal(first.stderr, "");
+    assert.equal(first.stdout, second.stdout);
+    const proposal = JSON.parse(first.stdout);
+    assert.equal(proposal.status, "proposed");
+    assert.equal(proposal.manifest.source, fixture.source);
+    assert.deepEqual(
+      proposal.manifest.files.map((file: { path: string }) => file.path),
+      [".rolling-release/review.json", "CHANGELOG.md", "package-lock.json", "package.json"],
+    );
+    assert.equal(proposal.manifest.tree.entries.length, proposal.manifest.inputs.length + 1);
     assert.equal(fixture.git("status", "--porcelain"), before);
   } finally {
     await fixture.cleanup();

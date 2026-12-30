@@ -13,12 +13,20 @@ export interface PlanOptions {
   readonly evidence: string | undefined;
 }
 
+export interface ProposeOptions extends PlanOptions {
+  readonly output: string | undefined;
+}
+
 export type ParsedDoctorArguments =
   | { readonly ok: true; readonly options: DoctorOptions }
   | { readonly ok: false; readonly error: string };
 
 export type ParsedPlanArguments =
   | { readonly ok: true; readonly options: PlanOptions }
+  | { readonly ok: false; readonly error: string };
+
+export type ParsedProposeArguments =
+  | { readonly ok: true; readonly options: ProposeOptions }
   | { readonly ok: false; readonly error: string };
 
 export function safeCliToken(value: string): string {
@@ -158,6 +166,42 @@ export function parsePlanArguments(args: readonly string[]): ParsedPlanArguments
     if (!applied.ok) return { ok: false, error: applied.error };
     state = applied.state;
     index = applied.next;
+  }
+  return { ok: true, options: state };
+}
+
+export function parseProposeArguments(args: readonly string[]): ParsedProposeArguments {
+  let state: ProposeOptions = {
+    json: false,
+    help: false,
+    root: undefined,
+    repository: undefined,
+    evidence: undefined,
+    output: undefined,
+  };
+  for (let index = 0; index < args.length; index++) {
+    const argument = args[index] ?? "";
+    if (argument === "--help" || argument === "-h") {
+      state = { ...state, help: true };
+      continue;
+    }
+    if (argument === "--json") {
+      state = { ...state, json: true };
+      continue;
+    }
+    if (
+      argument === "--root" ||
+      argument === "--repository" ||
+      argument === "--evidence" ||
+      argument === "--output"
+    ) {
+      const parsed = optionValue(args, index, argument);
+      if (!parsed.ok) return { ok: false, error: optionError(argument) };
+      state = { ...state, [argument.slice(2)]: parsed.value };
+      index = parsed.next;
+      continue;
+    }
+    return { ok: false, error: `Unknown propose option: ${safeCliToken(argument)}` };
   }
   return { ok: true, options: state };
 }

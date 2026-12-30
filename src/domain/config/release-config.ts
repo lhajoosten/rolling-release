@@ -1,3 +1,4 @@
+import { parseUniqueJson } from "./unique-json.ts";
 import { isFullGitObjectId } from "../git/object-id.ts";
 import { parseTargetMajor } from "../release/core.ts";
 import { parseVersionDirectories, type VersionDirectories } from "../versions/version-paths.ts";
@@ -10,7 +11,9 @@ export interface ReleaseConfig {
   publishImage?: boolean;
 }
 
-const path = ".rolling-release/config.json";
+export const releaseConfigPath = ".rolling-release/config.json";
+
+const path = releaseConfigPath;
 
 const settings = new Set<string>([
   "autoCorrectPrTitle",
@@ -24,7 +27,7 @@ function releaseSettings(contents: string | null): Record<string, unknown> {
   if (contents === null) return {};
   let parsed: unknown;
   try {
-    parsed = JSON.parse(contents);
+    parsed = parseUniqueJson(contents);
   } catch {
     throw new Error(`Invalid JSON in ${path}`);
   }

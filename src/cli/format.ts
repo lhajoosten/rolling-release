@@ -1,5 +1,6 @@
 import type { DoctorReport } from "../domain/doctor/model.ts";
 import type { ReleasePlanResult } from "../domain/release-plan/model.ts";
+import type { ReleaseProposalResult } from "../domain/proposal/model.ts";
 import { safeCliToken } from "./arguments.ts";
 
 function yesNo(value: boolean): string {
@@ -52,6 +53,35 @@ export function renderHumanPlan(plan: ReleasePlanResult): string {
         lines.push(`  Subject: ${safeCliToken(blocker.details.subject)}`);
       if (blocker.details?.normalizationRequired === true)
         lines.push("  Normalization required: yes");
+    }
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+export function renderHumanProposal(proposal: ReleaseProposalResult): string {
+  const lines = [
+    "Rolling Release proposal (local generation)",
+    `Status: ${proposal.status.toUpperCase()}`,
+  ];
+  if (proposal.status === "proposed") {
+    lines.push(
+      `Repository: ${proposal.manifest.repository}`,
+      `Source: ${proposal.manifest.source}`,
+      `Plan digest: ${proposal.manifest.plan.digest}`,
+      `Proposal digest: ${proposal.digest}`,
+      `Changed files: ${proposal.manifest.files.length}`,
+      `Tree entries: ${proposal.manifest.tree.entries.length}`,
+      `Validations: ${proposal.manifest.validation.length}`,
+    );
+  }
+  if (proposal.status === "blocked" && proposal.blockers.length > 0) {
+    lines.push("", "Blockers:");
+    for (const blocker of proposal.blockers) {
+      lines.push(`- ${blocker.code}: ${blocker.message}`);
+      if (blocker.details?.path !== undefined)
+        lines.push(`  Path: ${safeCliToken(blocker.details.path)}`);
+      if (blocker.details?.detail !== undefined)
+        lines.push(`  Detail: ${safeCliToken(blocker.details.detail)}`);
     }
   }
   return `${lines.join("\n")}\n`;
