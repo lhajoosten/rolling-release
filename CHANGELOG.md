@@ -1,5 +1,14 @@
 # Changelog
 
+## v2.0.0-rc.2
+
+Experimental prerelease for isolated canaries. V1.3.3 remains the stable release. Keep production consumers on V1.3.3.
+
+- Plan releases from GitHub and Azure Repos using native repository, ref and commit evidence. Reject stale snapshots, missing originals and contradictory trees.
+- Preserve verified Source commits with `capture-source` before a squash deletes the branch. Replay requires the independently reviewed receipt digest.
+- Validate proposals offline in the Linux amd64 image with pinned npm, pnpm, Bun, uv, Poetry and Cargo tooling. Dependency data must be available offline.
+- Hosted proposal and publication writes remain disabled pending provider qualification. RC2 does not authorize automatic publication or production migration.
+
 ## v2.0.0-rc.1
 
 Experimental prerelease candidate for isolated canaries. V1.3.3 remains the stable release. Keep production consumers and stable aliases on V1.3.3.
