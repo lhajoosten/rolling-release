@@ -40,7 +40,7 @@ export class ReleaseGitReadError extends Error {}
 
 export interface ReleasePlanGitPort {
   readSnapshot(): Promise<ReleaseGitSnapshot>;
-  readOriginRepository(): Promise<string | null>;
+  readOriginRepository(provider?: ReleasePlanProvider): Promise<string | null>;
   isAncestor(ancestor: string, descendant: string): Promise<boolean>;
   readFirstParentRange(from: string, to: string): Promise<readonly string[] | null>;
   readCommitRange(from: string, to: string): Promise<readonly string[] | null>;
@@ -54,5 +54,6 @@ export interface ReleasePlanPorts {
   readonly git: ReleasePlanGitPort;
   /** Identifies live collection at the caller boundary; both modes share range filtering. */
   readonly liveEvidence?: boolean;
+  readonly providerSelected?: boolean;
   readEvidence(): Promise<unknown>;
 }

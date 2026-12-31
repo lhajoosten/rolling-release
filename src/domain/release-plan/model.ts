@@ -1,6 +1,6 @@
 import type { GitObjectFormat } from "../git/object-id.ts";
 
-export type ReleasePlanProvider = "source" | "github";
+export type ReleasePlanProvider = "source" | "github" | "ado";
 export type ReleasePlanStatus = "planned" | "pending" | "no-release" | "blocked";
 export type ReleaseLandingKind = "squash" | "merge" | "stacked-squash" | "rebase";
 export type ReleaseChangeSection = "features" | "bugfixes" | "documentation" | "maintenance";
@@ -234,7 +234,7 @@ export interface FrozenSubject extends OriginalSubject {
   readonly schema: 1;
   readonly prompt: "rr-subject-v1";
   readonly repository: string;
-  readonly provider: "source" | "github";
+  readonly provider: ReleasePlanProvider;
   readonly model: string;
   readonly modelProvider: string;
   readonly result: {

@@ -1,3 +1,4 @@
+import type { ReleaseGitTag } from "./release-plan.ts";
 import type {
   ForgeCapabilities,
   ForgeCasDecision,
@@ -41,6 +42,7 @@ export interface ForgeContractPort {
   readonly kind: ForgeProvider;
   readonly supported: boolean;
   readonly capabilities: ForgeCapabilities;
+  verifySnapshot?(head: string, tags: readonly ReleaseGitTag[]): Promise<ForgeReadResult<boolean>>;
   readRepository(): Promise<ForgeReadResult<ForgeRepository>>;
   readPullRequestPage(
     query: ForgePullRequestPageQuery,

@@ -1,3 +1,5 @@
+import { attachOriginals } from "../adapters/source/originals.ts";
+import { createAzureForgePort } from "../adapters/ado/forge.ts";
 import { parseUniqueJson } from "../domain/config/unique-json.ts";
 import { readFile } from "node:fs/promises";
 
@@ -43,6 +45,7 @@ export function configuredRepository(
 ): string | undefined {
   const explicitRepository = nonEmpty(explicit) ?? nonEmpty(environment.ROLLING_RELEASE_REPOSITORY);
   if (explicitRepository !== undefined) return explicitRepository;
+  if (provider === "ado") return undefined;
   if (provider === "github") {
     return nonEmpty(environment.GITHUB_REPOSITORY);
   }
@@ -51,6 +54,7 @@ export function configuredRepository(
 
 export function configuredProvider(environment: NodeJS.ProcessEnv): ReleasePlanProvider | null {
   const explicit = nonEmpty(environment.ROLLING_RELEASE_PROVIDER);
+  if (explicit === "ado" || explicit === "azure") return "ado";
   if (explicit !== undefined) {
     if (explicit === "source" || explicit === "github") return explicit;
     return null;
@@ -76,7 +80,8 @@ export function createDoctorPorts(
   environment: NodeJS.ProcessEnv,
 ): DoctorPorts {
   const provider = configuredProvider(environment);
-  if (provider === null) throw new Error("Provider must be source or github");
+  if (provider === null || provider === "ado")
+    throw new Error("This command requires Source or GitHub");
   const forge =
     provider === "github"
       ? createGithubForgePort({
@@ -103,12 +108,20 @@ export function createPlanPorts(
   root: string,
   repository: string,
   evidencePath: string,
+  environment: NodeJS.ProcessEnv = {},
 ): ReleasePlanPorts {
   return {
     repository,
-    provider: "source",
+    provider: configuredProvider(environment) ?? "source",
+    providerSelected: Boolean(
+      environment.ROLLING_RELEASE_PROVIDER || environment.GITHUB_ACTIONS === "true",
+    ),
     git: createReleaseGitPort(root),
-    readEvidence: async () => parseUniqueJson(await readFile(evidencePath, "utf8")),
+    readEvidence: async () =>
+      attachOriginals(
+        parseUniqueJson(await readFile(evidencePath, "utf8")),
+        environment.ROLLING_RELEASE_SOURCE_CAPTURES,
+      ),
   };
 }
 
@@ -118,17 +131,21 @@ export interface LivePlanCompositionOptions {
   readonly provider?: ReleasePlanProvider;
 }
 
-export function createLivePlanPorts(
-  root: string,
+function planForge(
+  provider: ReleasePlanProvider,
   repository: string,
   environment: NodeJS.ProcessEnv,
-  options: LivePlanCompositionOptions = {},
-): ReleasePlanPorts {
-  const git = createReleaseGitPort(root);
-  const provider = options.provider ?? configuredProvider(environment);
-  if (provider === null) throw new Error("Provider must be source or github");
-  const forge =
-    provider === "github"
+  options: LivePlanCompositionOptions,
+) {
+  return provider === "ado"
+    ? createAzureForgePort({
+        repository,
+        projectId: environment.ROLLING_RELEASE_AZURE_PROJECT_ID ?? "",
+        repositoryId: environment.ROLLING_RELEASE_AZURE_REPOSITORY_ID ?? "",
+        token: nonEmpty(environment.SYSTEM_ACCESSTOKEN),
+        fetch: options.fetch,
+      })
+    : provider === "github"
       ? createGithubForgePort({
           ...githubOptions(repository, environment),
           ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
@@ -139,18 +156,33 @@ export function createLivePlanPorts(
           baseUrl: nonEmpty(environment.TSS_FORGE_URL),
           ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
         });
+}
+
+export function createLivePlanPorts(
+  root: string,
+  repository: string,
+  environment: NodeJS.ProcessEnv,
+  options: LivePlanCompositionOptions = {},
+): ReleasePlanPorts {
+  const git = createReleaseGitPort(root);
+  const provider = options.provider ?? configuredProvider(environment);
+  if (provider === null) throw new Error("Unknown provider");
+  const forge = planForge(provider, repository, environment, options);
   return {
     repository,
     provider,
     git,
     liveEvidence: true,
-    readEvidence: () =>
-      collectReleaseEvidence({
-        repository,
-        git,
-        forge,
-        clock: options.clock ?? systemClock,
-      }),
+    readEvidence: async () =>
+      attachOriginals(
+        await collectReleaseEvidence({
+          repository,
+          git,
+          forge,
+          clock: options.clock ?? systemClock,
+        }),
+        environment.ROLLING_RELEASE_SOURCE_CAPTURES,
+      ),
   };
 }
 
@@ -169,7 +201,8 @@ export function createMigrationPorts(
   options: MigrationCompositionOptions = {},
 ): MigrationPorts {
   const provider = configuredProvider(environment);
-  if (provider === null) throw new Error("Provider must be source or github");
+  if (provider === null || provider === "ado")
+    throw new Error("This command requires Source or GitHub");
   const { fetch: fetcher, ...migrationOptions } = options;
   const forge =
     provider === "github"
@@ -203,7 +236,7 @@ export function createProposalPorts(
   signal?: AbortSignal,
 ): ReleaseProposalPorts {
   return {
-    ...createPlanPorts(root, repository, evidencePath),
+    ...createPlanPorts(root, repository, evidencePath, environment),
     proposal: createProposalPort(root, { environment, signal }),
   };
 }

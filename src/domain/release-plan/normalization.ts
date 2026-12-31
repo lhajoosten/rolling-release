@@ -1,3 +1,4 @@
+import { repositoryIdentity } from "./identity.ts";
 import { gitObjectFormat } from "../git/object-id.ts";
 import { canonicalJson, parseConventionalSubject, isReleaseWrapper } from "./planner.ts";
 
@@ -54,9 +55,8 @@ function identity(raw: Record<string, unknown>) {
     !objectFormat ||
     typeof sha !== "string" ||
     typeof original !== "string" ||
-    typeof repository !== "string" ||
-    !/^[A-Za-z0-9][\w.-]*\/[A-Za-z0-9][\w.-]*$/u.test(repository) ||
-    (provider !== "source" && provider !== "github") ||
+    (provider !== "source" && provider !== "github" && provider !== "ado") ||
+    !repositoryIdentity(repository, provider) ||
     !identifier(model) ||
     !identifier(modelProvider)
   )

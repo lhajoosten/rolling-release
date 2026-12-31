@@ -31,8 +31,8 @@ Provider selection is explicit through `ROLLING_RELEASE_PROVIDER=source|github`.
 
 - Original ordinary commit subjects are collected from the verified PR footprint. PR titles, bodies, labels, timestamps, and branch names never define changes or required actions.
 - Open PR test-merge SHAs are not landings. Merge and squash mappings require native parent and tree evidence.
-- Rebase evidence, missing merge-method evidence, truncated commit lists, conflicting duplicates, partial responses, and unsafe pagination fail closed.
-- Release targets must be full Git object IDs; a mutable branch name is not silently accepted as a target OID.
+- Ambiguous rebase footprints, truncated commit lists, conflicting duplicates, partial responses, and unsafe pagination fail closed.
+- Release targets must resolve to full Git object IDs. [The post-RC1 planner](vendor-planning.md) reads exact Git tag refs when the release names a branch.
 - Source and GitHub use the same bounded monotonic HTTP retry policy, including Retry-After and transient body-read failures.
 
 ## Qualification boundaries

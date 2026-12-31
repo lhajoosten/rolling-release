@@ -173,7 +173,9 @@ function supportsReads(ports: ReleaseEvidenceCollectionPorts): boolean {
     !ports.forge.capabilities.readRepository ||
     !ports.forge.capabilities.readPullRequests ||
     !ports.forge.capabilities.readCommits ||
-    !ports.forge.capabilities.readReleases
+    (ports.forge.kind === "ado"
+      ? !ports.forge.verifySnapshot
+      : !ports.forge.capabilities.readReleases)
   );
 }
 
@@ -186,7 +188,7 @@ async function readSnapshot(ports: ReleaseEvidenceCollectionPorts) {
     throw new ReleaseEvidenceCollectionError("GIT_UNAVAILABLE", "Local HEAD is unavailable");
   if (snapshot.branch !== "main")
     throw new ReleaseEvidenceCollectionError("SNAPSHOT_MISMATCH", "Live planning requires main");
-  const origin = await ports.git.readOriginRepository();
+  const origin = await ports.git.readOriginRepository(ports.forge.kind);
   if (origin !== ports.repository)
     throw new ReleaseEvidenceCollectionError(
       "REPOSITORY_MISMATCH",
@@ -403,16 +405,12 @@ function collectionDate(ports: ReleaseEvidenceCollectionPorts) {
   return now;
 }
 
-export async function collectReleaseEvidence(
+async function resolveRange(
   ports: ReleaseEvidenceCollectionPorts,
-): Promise<ReleasePlanEvidence> {
-  if (ports.forge.kind !== "source" && ports.forge.kind !== "github")
-    throw new ReleaseEvidenceCollectionError("FORGE_UNAVAILABLE", "Forge provider is unsupported");
-  const pageLimit = positiveLimit(ports.limits?.pages, defaultMaximumPages);
-  const recordLimit = positiveLimit(ports.limits?.records, defaultMaximumRecords);
-  const { snapshot, source } = await readSnapshot(ports);
-  const publishedReleases = await collectPublishedReleases(ports, pageLimit, recordLimit);
-
+  source: string,
+  snapshot: Awaited<ReturnType<typeof readSnapshot>>["snapshot"],
+  publishedReleases: ReleasePlanEvidence["publishedReleases"],
+) {
   const config = await readConfig(ports, source);
   let resolution: ReleaseRangeResolution;
   try {
@@ -433,15 +431,38 @@ export async function collectReleaseEvidence(
     const code = resolution.blockers[0] ?? "EVIDENCE_INVALID";
     throw new ReleaseEvidenceCollectionError(code, "Release range could not be resolved");
   }
-  const range = resolution.range;
+  return resolution.range;
+}
 
+export async function collectReleaseEvidence(
+  ports: ReleaseEvidenceCollectionPorts,
+): Promise<ReleasePlanEvidence> {
+  if (ports.forge.kind !== "source" && ports.forge.kind !== "github" && ports.forge.kind !== "ado")
+    throw new ReleaseEvidenceCollectionError("FORGE_UNAVAILABLE", "Forge provider is unsupported");
+  const pageLimit = positiveLimit(ports.limits?.pages, defaultMaximumPages);
+  const recordLimit = positiveLimit(ports.limits?.records, defaultMaximumRecords);
+  const { snapshot, source } = await readSnapshot(ports);
+  const verify = async () => {
+    if (ports.forge.verifySnapshot) {
+      const verified = await ports.forge.verifySnapshot(source, snapshot.tags);
+      if (!verified.ok) throw forgeError(verified.reason);
+      if (!verified.value)
+        throw new ReleaseEvidenceCollectionError("SNAPSHOT_MISMATCH", "Native refs changed");
+    }
+  };
+  await verify();
+  const publishedReleases =
+    ports.forge.kind === "ado" ? [] : await collectPublishedReleases(ports, pageLimit, recordLimit);
+
+  const range = await resolveRange(ports, source, snapshot, publishedReleases);
   const pulls = await collectPulls(ports, { source, range }, pageLimit, recordLimit);
+  await verify();
   const now = collectionDate(ports);
   const pullRequests = [...pulls.values()].toSorted((left, right) => left.number - right.number);
   return {
     schema: 1,
     repository: ports.repository,
-    provider: ports.forge.kind === "github" ? "github" : "source",
+    provider: ports.forge.kind,
     releaseBranch: "main",
     producer: source,
     source,

@@ -74,6 +74,8 @@ for (const provider of ["source", "github"] as const) {
       try {
         const evidence = JSON.parse(await readFile(f.evidencePath, "utf8"));
         evidence.provider = provider;
+        if (provider === "github")
+          f.git("remote", "set-url", "origin", "https://github.com/" + repository + ".git");
         await writeFile(f.evidencePath, JSON.stringify(evidence));
         const ports = createPlanPorts(f.root, repository, f.evidencePath);
         const blocked = await planRelease(ports);

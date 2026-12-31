@@ -280,9 +280,9 @@ export function parseGithubReleaseFields(value: unknown): GithubReleaseFields {
   return {
     id: String(positiveInteger(data.id, "release.id")),
     tag: text(data.tag_name, "release.tag_name"),
-    name: text(data.name, "release.name"),
-    body: bodyText(data.body, "release.body"),
-    target: oid(data.target_commitish, "release.target_commitish"),
+    name: data.name === null ? "" : text(data.name, "release.name"),
+    body: data.body === null ? "" : bodyText(data.body, "release.body"),
+    target: text(data.target_commitish, "release.target_commitish"),
     draft: boolean(data.draft, "release.draft"),
     prerelease: boolean(data.prerelease, "release.prerelease"),
   };

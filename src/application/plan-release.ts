@@ -841,7 +841,9 @@ export async function planRelease(ports: ReleasePlanPorts): Promise<ReleasePlanR
     return blockedFacts(ports, "EVIDENCE_INVALID");
   }
   const effectivePorts =
-    ports.liveEvidence === true ? ports : { ...ports, provider: evidence.provider };
+    ports.liveEvidence === true || ports.providerSelected === true
+      ? ports
+      : { ...ports, provider: evidence.provider };
   try {
     return await planFromEvidence(effectivePorts, evidence);
   } catch (error) {
@@ -879,7 +881,7 @@ async function planFromEvidence(
   if (evidence.repository !== ports.repository || evidence.provider !== ports.provider)
     return blockedFacts(ports, "REPOSITORY_MISMATCH", observed);
 
-  const origin = await ports.git.readOriginRepository();
+  const origin = await ports.git.readOriginRepository(ports.provider);
   if (origin !== evidence.repository) return blockedFacts(ports, "REPOSITORY_MISMATCH", observed);
 
   const snapshot = await ports.git.readSnapshot();

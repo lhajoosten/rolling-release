@@ -58,10 +58,13 @@ async function readRefs(
   };
 }
 
-async function readOriginRepository(root: string): Promise<string | null> {
+async function readOriginRepository(
+  root: string,
+  provider: Parameters<typeof repositoryFromRemote>[1],
+): Promise<string | null> {
   const result = await runGit(root, ["remote", "get-url", "origin"]);
   if (!result.ok) return null;
-  return repositoryFromRemote(result.stdout);
+  return repositoryFromRemote(result.stdout, provider);
 }
 
 async function isAncestor(root: string, ancestor: string, descendant: string): Promise<boolean> {
@@ -155,7 +158,7 @@ async function readTrackedFile(
 export function createReleaseGitPort(root: string): ReleasePlanGitPort {
   return {
     readSnapshot: () => readSnapshot(root),
-    readOriginRepository: () => readOriginRepository(root),
+    readOriginRepository: (provider) => readOriginRepository(root, provider),
     isAncestor: (ancestor, descendant) => isAncestor(root, ancestor, descendant),
     readFirstParentRange: (from, to) => readRevisionRange(root, from, to, true),
     readCommitRange: (from, to) => readRevisionRange(root, from, to, false),

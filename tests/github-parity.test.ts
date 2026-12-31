@@ -57,6 +57,7 @@ void test("M7 captured GitHub evidence retains its provider through the public p
     const evidence: unknown = JSON.parse(await readFile(fixture.evidencePath, "utf8"));
     if (typeof evidence !== "object" || evidence === null || Array.isArray(evidence))
       throw new Error("fixture evidence is not an object");
+    fixture.git("remote", "set-url", "origin", "https://github.com/" + repository + ".git");
     const path = `${fixture.evidencePath}.github`;
     await writeFile(path, JSON.stringify({ ...evidence, provider: "github" }), "utf8");
     const output: string[] = [];
@@ -87,6 +88,7 @@ void test("M7 GitHub evidence cannot authorize hosted writes through Source comp
     const evidence: unknown = JSON.parse(await readFile(fixture.evidencePath, "utf8"));
     if (typeof evidence !== "object" || evidence === null || Array.isArray(evidence))
       throw new Error("fixture evidence is not an object");
+    fixture.git("remote", "set-url", "origin", "https://github.com/" + repository + ".git");
     const path = `${fixture.evidencePath}.github-write`;
     await writeFile(path, JSON.stringify({ ...evidence, provider: "github" }), "utf8");
     const commands = [
@@ -128,6 +130,7 @@ void test("M7 local proposal records retain the GitHub provider", async () => {
     const evidence: unknown = JSON.parse(await readFile(fixture.evidencePath, "utf8"));
     if (typeof evidence !== "object" || evidence === null || Array.isArray(evidence))
       throw new Error("fixture evidence is not an object");
+    fixture.git("remote", "set-url", "origin", "https://github.com/" + repository + ".git");
     const path = `${fixture.evidencePath}.github-proposal`;
     await writeFile(path, JSON.stringify({ ...evidence, provider: "github" }), "utf8");
 
@@ -148,5 +151,5 @@ void test("M7 provider selection is explicit and GitHub Actions cannot silently 
     "github",
   );
   assert.equal(configuredProvider({ ROLLING_RELEASE_PROVIDER: "source" }), "source");
-  assert.equal(configuredProvider({ ROLLING_RELEASE_PROVIDER: "ado" }), null);
+  assert.equal(configuredProvider({ ROLLING_RELEASE_PROVIDER: "ado" }), "ado");
 });

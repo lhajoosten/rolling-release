@@ -66,7 +66,7 @@ export function normalizationSession(
   const model = settings.model ?? "gpt-6-luna";
   async function request(
     input: OriginalSubject,
-    provider: "source" | "github",
+    provider: "source" | "github" | "ado",
     repository: string,
   ) {
     const controller = new AbortController();

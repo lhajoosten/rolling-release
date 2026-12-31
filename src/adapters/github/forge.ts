@@ -1,3 +1,4 @@
+import type { ReleaseGitTag } from "../../ports/release-plan.ts";
 import { decideForgeWrite } from "../../domain/forge/write-policy.ts";
 import { isFullGitObjectId } from "../../domain/git/object-id.ts";
 import type { GitObjectFormat } from "../../domain/git/object-id.ts";
@@ -263,6 +264,67 @@ function pullSummaries(items: readonly unknown[], state: ForgePullRequestPageQue
   return [...summaries.values()];
 }
 
+function isTagEntry(item: unknown): item is { ref: string; object?: unknown } {
+  return (
+    !!item &&
+    typeof item === "object" &&
+    "ref" in item &&
+    typeof item.ref === "string" &&
+    item.ref.startsWith("refs/tags/v")
+  );
+}
+
+function matchesTag(target: unknown, tag: ReleaseGitTag) {
+  return (
+    !!target &&
+    typeof target === "object" &&
+    "sha" in target &&
+    target.sha === tag.objectSha &&
+    "type" in target &&
+    target.type === (tag.peeled ? "tag" : "commit")
+  );
+}
+
+function compareTagRefs(
+  entries: readonly unknown[],
+  tags: readonly ReleaseGitTag[],
+): ForgeReadResult<boolean> {
+  const pending = new Map(
+    tags
+      .filter((t) => /^v[0-9]+\.[0-9]+\.[0-9]+$/u.test(t.name))
+      .map((t) => ["refs/tags/" + t.name, t]),
+  );
+  for (const item of entries) {
+    if (!isTagEntry(item)) return failure("invalid");
+    if (!/^refs\/tags\/v[0-9]+\.[0-9]+\.[0-9]+$/u.test(item.ref)) continue;
+    const tag = pending.get(item.ref);
+    if (!tag || !matchesTag(item.object, tag)) return { ok: true, value: false };
+    pending.delete(item.ref);
+  }
+  return { ok: true, value: pending.size === 0 };
+}
+
+function parseTagRef(value: unknown, ref: string | null, sha?: string) {
+  if (!value || typeof value !== "object" || !("object" in value))
+    throw new GithubRecordError("Missing tag");
+  if (
+    ref === null ? !("sha" in value) || value.sha !== sha : !("ref" in value) || value.ref !== ref
+  )
+    throw new GithubRecordError("Wrong tag");
+  return tagTarget(value.object);
+}
+function tagTarget(target: unknown) {
+  if (
+    !target ||
+    typeof target !== "object" ||
+    !("sha" in target) ||
+    !("type" in target) ||
+    !isFullGitObjectId(target.sha) ||
+    (target.type !== "tag" && target.type !== "commit")
+  )
+    throw new GithubRecordError("Invalid target");
+  return { sha: target.sha, type: target.type };
+}
 function releaseRecords(items: readonly unknown[]) {
   const byId = new Map<string, ForgeRelease>(),
     byTag = new Map<string, ForgeRelease>();
@@ -332,13 +394,18 @@ function canReadMerged(
     !(metadata.allowedMergeMethods.length === 1 && metadata.allowedMergeMethods.includes("rebase"))
   );
 }
-// Without independent policy, only a two-parent merge identifies the strategy.
+// A single landing must collapse the entire original graph onto the exact base.
+// A one-commit rebase is indistinguishable from a one-commit squash here.
 function verifiedMethod(metadata: GithubPullMetadata, landing: ForgeCommit) {
   const { parents } = landing;
   const methods = metadata.allowedMergeMethods;
   if (parents.length === 2 && parents[1] === metadata.headSha)
     return methods.length === 0 || methods.includes("merge");
-  return parents.length === 1 && methods.includes("squash") && !methods.includes("rebase");
+  return (
+    parents.length === 1 &&
+    parents[0] === metadata.baseSha &&
+    (methods.length === 0 || methods.includes("squash"))
+  );
 }
 
 function mergedPull(
@@ -581,21 +648,67 @@ export function createGithubForgePort(options: GithubForgeOptions): GithubForgeP
     if (!commitsResult.ok) return failure(commitsResult.reason);
     return mergedPull(metadata, headCommit, landingCommit, commitsResult.value);
   };
+  async function resolveRelease(
+    repository: string,
+    release: ForgeRelease,
+  ): Promise<ForgeReadResult<ForgeRelease>> {
+    if (isFullGitObjectId(release.targetOid)) return { ok: true, value: release };
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/u.test(release.tag)) return failure("invalid");
+    const prefix = repositoryPath(repository) + "/git/";
+    const ref = await readParsed(prefix + "ref/tags/" + release.tag, (value) =>
+      parseTagRef(value, "refs/tags/" + release.tag),
+    );
+    if (!ref.ok) return ref;
+    let target = ref.value;
+    if (target.type === "tag") {
+      const peeled = await readParsed(prefix + "tags/" + target.sha, (value) =>
+        parseTagRef(value, null, target.sha),
+      );
+      if (!peeled.ok) return peeled;
+      target = peeled.value;
+    }
+    if (target.type !== "commit") return failure("invalid");
+    return { ok: true, value: { ...release, targetOid: target.sha } };
+  }
+
   const readReleasePage = async (
     query: ForgeReleasePageQuery,
   ): Promise<ForgeReadResult<ForgePage<ForgeRelease>>> => {
     const page = initialPage(query.cursor, "releasePage.cursor");
     if (!validRepository(query.repository) || !page) return failure("invalid");
-    return readPage(
+    const batch = await readPage(
       repositoryPath(query.repository) + "/releases?per_page=" + String(pageSize) + "&page=" + page,
       releaseRecords,
     );
+    if (!batch.ok) return batch;
+    const items: ForgeRelease[] = [];
+    for (const release of batch.value.items) {
+      const resolved = await resolveRelease(query.repository, release);
+      if (!resolved.ok) return resolved;
+      items.push(resolved.value);
+    }
+    return { ok: true, value: { items, next: batch.value.next } };
   };
   return {
     kind: "github",
     supported: true,
     capabilities: readOnlyCapabilities,
     readRepository,
+    verifySnapshot: async (head, tags) => {
+      const branchRef = await readParsed(
+        repositoryPath(options.repository) + "/git/ref/heads/main",
+        (value) => parseTagRef(value, "refs/heads/main"),
+      );
+      if (!branchRef.ok) return branchRef;
+      if (branchRef.value.type !== "commit" || branchRef.value.sha !== head)
+        return { ok: true, value: false };
+      const prefix = repositoryPath(options.repository) + "/git/matching-refs/tags/v";
+      const refs = await readRaw(prefix);
+      if (!refs.ok) return refs;
+      const entries = refs.value.value;
+      if (!Array.isArray(entries) || refs.value.headers.has("link")) return failure("invalid");
+      return compareTagRefs(entries, tags);
+    },
     readPullRequestPage,
     readPullRequest,
     readPullRequestCommits,

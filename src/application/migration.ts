@@ -699,7 +699,7 @@ export async function collectMigration(ports: MigrationPorts): Promise<Migration
   const source = snapshot.headSha;
   if (source === null) return blocked(ports.repository, "GIT_UNAVAILABLE");
   if (snapshot.branch !== "main") return blocked(ports.repository, "SNAPSHOT_MISMATCH");
-  const origin = await ports.git.readOriginRepository();
+  const origin = await ports.git.readOriginRepository(ports.provider);
   if (origin !== ports.repository) return blocked(ports.repository, "REPOSITORY_MISMATCH");
   const format = snapshot.objectFormat;
 

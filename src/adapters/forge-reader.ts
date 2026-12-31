@@ -3,7 +3,7 @@ import type { ForgeReadResult } from "../ports/forge.ts";
 import { createMonotonicClock, HttpReadBudgetError, readHttpResponse } from "./http.ts";
 
 interface TransportOptions {
-  readonly fetch?: typeof fetch;
+  readonly fetch?: typeof fetch | undefined;
   readonly pause?: (milliseconds: number) => Promise<unknown>;
   readonly budgetMs?: number;
   readonly timeoutMs?: number;
@@ -31,7 +31,7 @@ export function sameCommit(left: ForgeCommit, right: ForgeCommit): boolean {
 export function forgeReader(
   options: TransportOptions,
   base: string,
-  provider: "Source" | "GitHub",
+  provider: "Source" | "GitHub" | "Azure Repos",
   headers: Readonly<Record<string, string>>,
 ) {
   const fetcher = options.fetch ?? fetch;

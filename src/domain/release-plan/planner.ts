@@ -126,6 +126,19 @@ export function escapeLiteral(value: string): string {
 }
 
 function pullRequestUrl(repository: string, number: number, provider: ReleasePlanProvider): string {
+  if (provider === "ado") {
+    const [org, project, repo] = repository.split("/");
+    return (
+      "https://dev.azure.com/" +
+      org +
+      "/" +
+      project +
+      "/_git/" +
+      repo +
+      "/pullrequest/" +
+      String(number)
+    );
+  }
   if (provider === "github") return `https://github.com/${repository}/pull/${String(number)}`;
   return `https://source.tanstack.com/@${repository}/pull/${String(number)}`;
 }
@@ -148,6 +161,18 @@ function entry(
   change: ReleasePlanChange,
   provider: ReleasePlanProvider,
 ): string {
+  if (provider === "ado")
+    return (
+      "- " +
+      escapeLiteral(change.subject) +
+      " ([#" +
+      String(change.pullRequest) +
+      "](" +
+      pullRequestUrl(repository, change.pullRequest, provider) +
+      "), by " +
+      escapeLiteral(change.author) +
+      ")"
+    );
   return `- ${escapeLiteral(change.subject)} ([#${String(change.pullRequest)}](${pullRequestUrl(
     repository,
     change.pullRequest,

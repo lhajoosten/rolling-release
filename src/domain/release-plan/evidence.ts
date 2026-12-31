@@ -1,3 +1,4 @@
+import { repositoryIdentity, branchIdentity } from "./identity.ts";
 import { decodeNormalizations } from "./normalization.ts";
 import { isFullGitObjectId } from "../git/object-id.ts";
 import { canonicalJson } from "./planner.ts";
@@ -28,7 +29,6 @@ export class ReleaseEvidenceCollectionError extends Error {
   }
 }
 
-const repositoryPattern = /^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.-]*$/u;
 const landingKinds = new Set<string>(["squash", "merge", "stacked-squash", "rebase"]);
 const commitObjectPattern = /^(?:[a-f0-9]{2})+$/u;
 const maxCommitObjectBytes = 1024 * 1024;
@@ -73,8 +73,8 @@ function oid(value: unknown, path: string): string {
 
 function repository(value: unknown, path: string): string {
   const result = text(value, path);
-  if (!repositoryPattern.test(result) || /[\r\n]/u.test(result))
-    invalid(`${path} must be an exact owner/name repository`);
+  if (!repositoryIdentity(result, "source") && !repositoryIdentity(result, "ado"))
+    invalid(path + " must be an exact provider repository");
   return result;
 }
 
@@ -230,6 +230,12 @@ function pullRequest(value: unknown, index: number): NativePullRequestEvidence {
   };
 }
 
+function evidenceProvider(provider: unknown) {
+  if (provider !== "source" && provider !== "github" && provider !== "ado")
+    invalid("evidence provider must be source, github or ado");
+  return provider;
+}
+
 export function parseReleasePlanEvidence(value: unknown): ReleasePlanEvidence {
   const hasRecords = Object.hasOwn(record(value, "evidence"), "normalizations");
   const data = exact(value, "evidence", [
@@ -245,8 +251,8 @@ export function parseReleasePlanEvidence(value: unknown): ReleasePlanEvidence {
     "pullRequests",
   ]);
   if (data.schema !== 1) invalid("evidence schema must be 1");
-  if (data.provider !== "source" && data.provider !== "github")
-    invalid("evidence provider must be source or github");
+  const provider = evidenceProvider(data.provider);
+  if (!repositoryIdentity(data.repository, provider)) invalid("repository does not match provider");
   if (data.releaseBranch !== "main") invalid("evidence releaseBranch must be main");
   if (!Array.isArray(data.publishedReleases)) invalid("publishedReleases must be an array");
   if (!Array.isArray(data.pullRequests)) invalid("pullRequests must be an array");
@@ -256,6 +262,13 @@ export function parseReleasePlanEvidence(value: unknown): ReleasePlanEvidence {
   const pullRequests = data.pullRequests
     .map((item, index) => {
       const pull = pullRequest(item, index);
+      if (
+        !repositoryIdentity(pull.base.repository, provider) ||
+        !repositoryIdentity(pull.head.repository, provider) ||
+        !branchIdentity(pull.base.ref) ||
+        !branchIdentity(pull.head.ref)
+      )
+        invalid("Invalid native reference");
       const existing = byNumber.get(pull.number);
       if (existing !== undefined) {
         if (canonicalJson(existing) !== canonicalJson(pull))
@@ -271,7 +284,7 @@ export function parseReleasePlanEvidence(value: unknown): ReleasePlanEvidence {
     schema: 1,
     ...(hasRecords ? { normalizations: decodeNormalizations(data.normalizations) } : {}),
     repository: repository(data.repository, "repository"),
-    provider: data.provider,
+    provider,
     releaseBranch: "main",
     producer: oid(data.producer, "producer"),
     source: oid(data.source, "source"),

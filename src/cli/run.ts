@@ -1,3 +1,6 @@
+import { repositoryIdentity } from "../domain/release-plan/identity.ts";
+import { captureOriginals } from "../adapters/source/originals.ts";
+import { createSourceForgePort } from "../adapters/source/forge.ts";
 import { operatorStatus } from "./status.ts";
 import type { MigrateOptions, PublishOptions } from "./arguments.ts";
 import { findPackageJSON } from "node:module";
@@ -73,6 +76,7 @@ Usage:
   release-log <command> [options]
 
 Commands:
+  capture-source <owner/repo> <pr> <base-oid> <head-oid>  Emit private pre-merge evidence
   doctor    Inspect local and Source release readiness without writing
   plan      Compute a read-only deterministic release plan from captured or live evidence
   propose   Generate an exact tree or reconcile an immutable hosted proposal
@@ -95,7 +99,7 @@ read-only and never mutates Git, Source or the registry.
 
 Options:
   --root <path>          Repository checkout to inspect (default: current directory)
-  --repository <owner/name>  Exact Source repository to inspect
+  --repository <owner/name>  Exact provider repository to inspect
   --json                 Print the versioned machine-readable report
   --help                 Show this help
 `;
@@ -109,7 +113,7 @@ Source or a registry.
 
 Options:
   --root <path>          Repository checkout to inspect (default: current directory)
-  --repository <owner/name>  Exact Source repository to inspect
+  --repository <owner/name>  Exact provider repository to inspect
   --evidence <path>      Captured release-plan evidence JSON (required without --live)
   --live                 Collect Source evidence read-only; never use writer credentials
   --json                 Print the versioned machine-readable plan
@@ -125,7 +129,7 @@ refs, tags, releases, or registry state are written.
 
 Options:
   --root <path>          Repository checkout to inspect (default: current directory)
-  --repository <owner/name>  Exact Source repository to inspect
+  --repository <owner/name>  Exact provider repository to inspect
   --evidence <path>      Captured release-plan evidence JSON (required)
   --output <path>        New directory for local generation (required without --write)
   --write                Reconcile a hosted immutable proposal; no local output is published
@@ -143,7 +147,7 @@ written unless writes are explicitly enabled and provider guarantees are qualifi
 
 Options:
   --root <path>          Repository checkout to inspect (default: current directory)
-  --repository <owner/name>  Exact Source repository to inspect
+  --repository <owner/name>  Exact provider repository to inspect
   --evidence <path>      Captured release-plan evidence JSON (required)
   --input <path>         Immutable proposal and native landing evidence JSON (required)
   --enable-writes        Explicit protected authorization for tag/release writes
@@ -160,7 +164,7 @@ performed when publishImage is false or a required guarantee is unproven.
 
 Options:
   --root <path>          Repository checkout to inspect (default: current directory)
-  --repository <owner/name>  Exact Source repository to inspect
+  --repository <owner/name>  Exact provider repository to inspect
   --evidence <path>      Captured release-plan evidence JSON (required)
   --input <path>         Immutable M5 release record and image build input JSON
   --enable-writes        Explicit protected authorization for registry writes
@@ -250,8 +254,12 @@ function commandRepository(
     runtime.stderr("Repository is required (use --repository owner/name or set TSS_REPO).\n");
     return undefined;
   }
-  if (!validRepository(repository)) {
-    runtime.stderr("Repository must be an exact owner/name value.\n");
+  if (!repositoryIdentity(repository, configuredProvider(environment) ?? "source")) {
+    runtime.stderr(
+      configuredProvider(environment) === "ado"
+        ? "Azure Repos requires organization/project/repository.\n"
+        : "Repository must be an exact owner/name value.\n",
+    );
     return undefined;
   }
   return repository;
@@ -263,7 +271,7 @@ function validRepository(repository: string): boolean {
 
 function checkedProvider(environment: NodeJS.ProcessEnv, runtime: CliRuntime) {
   const provider = configuredProvider(environment);
-  if (!provider) runtime.stderr("Provider must be source or github.\n");
+  if (!provider) runtime.stderr("Select a supported provider for this command.\n");
   return provider;
 }
 
@@ -339,8 +347,8 @@ async function runDoctorCommand(args: readonly string[], runtime: CliRuntime): P
 
 function runDoctorAt(options: DoctorOptions, runtime: CliRuntime): Promise<number> | number {
   const environment = runtime.env ?? process.env;
-  if (configuredProvider(environment) === null) {
-    runtime.stderr("Provider must be source or github.\n");
+  if (configuredProvider(environment) === null || configuredProvider(environment) === "ado") {
+    runtime.stderr("Select a supported provider for this command.\n");
     return 1;
   }
   const { root, repository } = commandLocation(options, environment, runtime);
@@ -361,6 +369,28 @@ function selectEvidence(options: PlanOptions, runtime: CliRuntime) {
   return { live: false, path: options.evidence } as const;
 }
 
+function validAzureSettings(environment: NodeJS.ProcessEnv, runtime: CliRuntime) {
+  if (
+    ![
+      environment.ROLLING_RELEASE_AZURE_PROJECT_ID,
+      environment.ROLLING_RELEASE_AZURE_REPOSITORY_ID,
+    ].every((x) => x && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/u.test(x))
+  ) {
+    runtime.stderr(
+      "Azure Repos requires exact ROLLING_RELEASE_AZURE_PROJECT_ID and ROLLING_RELEASE_AZURE_REPOSITORY_ID.\n",
+    );
+    return false;
+  }
+  return true;
+}
+
+function planOverrides(runtime: CliRuntime) {
+  return {
+    ...(runtime.fetch === undefined ? {} : { fetch: runtime.fetch }),
+    ...(runtime.clock === undefined ? {} : { clock: runtime.clock }),
+  };
+}
+
 async function runPlanCommand(args: readonly string[], runtime: CliRuntime): Promise<number> {
   const parsed = readCommand(parsePlanArguments(args), planHelp, runtime);
   if (!parsed.ok) return parsed.code;
@@ -373,13 +403,13 @@ async function runPlanCommand(args: readonly string[], runtime: CliRuntime): Pro
   if (!evidence) return 1;
   let ports: ReleasePlanPorts;
   if (evidence.live) {
+    if (provider === "ado" && !validAzureSettings(environment, runtime)) return 1;
     ports = createLivePlanPorts(root, repository, environment, {
       provider,
-      ...(runtime.fetch === undefined ? {} : { fetch: runtime.fetch }),
-      ...(runtime.clock === undefined ? {} : { clock: runtime.clock }),
+      ...planOverrides(runtime),
     });
   } else {
-    ports = createPlanPorts(root, repository, resolve(root, evidence.path));
+    ports = createPlanPorts(root, repository, resolve(root, evidence.path), environment);
   }
   return emitPlan(ports, parsed.options.json, runtime);
 }
@@ -488,6 +518,10 @@ async function proposalLocation(
       runtime.stderr("Evidence is invalid; hosted proposal writes are blocked.\n");
       return null;
     }
+    if (provider === "ado" || captured.provider === "ado") {
+      runtime.stderr("Azure Repos hosted writes are unsupported.\n");
+      return null;
+    }
     if (provider === "github" || captured.provider === "github") {
       runtime.stderr("GitHub proposal writes are unsupported until qualified.\n");
       return null;
@@ -582,6 +616,10 @@ async function publicationAllowed(
         ? "Evidence is invalid; hosted publication is blocked.\n"
         : "Evidence is invalid; hosted image publication is blocked.\n",
     );
+    return false;
+  }
+  if (provider === "ado" || captured.provider === "ado") {
+    runtime.stderr("Azure Repos hosted writes are unsupported.\n");
     return false;
   }
   if (provider === "github" || captured.provider === "github") {
@@ -749,8 +787,8 @@ async function readMigrationInputs(options: MigrateOptions, root: string, runtim
 function migrationLocation(options: MigrateOptions, runtime: CliRuntime) {
   const environment = runtime.env ?? process.env;
   const provider = configuredProvider(environment);
-  if (provider === null) {
-    runtime.stderr("Provider must be source or github.\n");
+  if (provider === null || provider === "ado") {
+    runtime.stderr("Select a supported provider for this command.\n");
     return null;
   }
   const root = resolve(runtime.cwd ?? process.cwd(), options.root ?? ".");
@@ -759,8 +797,12 @@ function migrationLocation(options: MigrateOptions, runtime: CliRuntime) {
     runtime.stderr("Repository is required (use --repository owner/name).\n");
     return null;
   }
-  if (!validRepository(repository)) {
-    runtime.stderr("Repository must be an exact owner/name value.\n");
+  if (!repositoryIdentity(repository, configuredProvider(environment) ?? "source")) {
+    runtime.stderr(
+      configuredProvider(environment) === "ado"
+        ? "Azure Repos requires organization/project/repository.\n"
+        : "Repository must be an exact owner/name value.\n",
+    );
     return null;
   }
 
@@ -841,6 +883,60 @@ async function executeMigration(
   }
 }
 
+function captureIdentity(args: readonly string[]) {
+  const [repository, number, base, head] = args;
+  if (
+    args.length !== 4 ||
+    !repository ||
+    !validRepository(repository) ||
+    !number ||
+    !/^[1-9][0-9]*$/u.test(number) ||
+    !base ||
+    !head
+  )
+    return null;
+  return { repository, number: Number(number), base, head };
+}
+
+async function captureCommand(args: readonly string[], runtime: CliRuntime) {
+  const env = runtime.env ?? process.env;
+  const identity = captureIdentity(args);
+  if (!identity || configuredProvider(env) !== "source") return 1;
+  const { repository } = identity;
+  try {
+    const forge = createSourceForgePort({
+      repository,
+      token: env.TSS_READ_TOKEN,
+      ...(runtime.fetch ? { fetch: runtime.fetch } : {}),
+    });
+    const result = await captureOriginals({
+      ...identity,
+      root: runtime.cwd ?? process.cwd(),
+      forge,
+      now: () => runtime.clock?.now() ?? new Date(),
+    });
+    runtime.stdout(JSON.stringify(result) + "\n");
+    return 0;
+  } catch {
+    runtime.stderr(
+      "Source capture failed. Check open pull, exact base and checked-out head, complete native and local history.\n",
+    );
+    return 1;
+  }
+}
+
+const commands = new Map<string, (args: readonly string[], runtime: CliRuntime) => Promise<number>>(
+  [
+    ["capture-source", captureCommand],
+    ["doctor", runDoctorCommand],
+    ["plan", runPlanCommand],
+    ["propose", runProposeCommand],
+    ["publish", runPublishCommand],
+    ["image", runImageCommand],
+    ["migrate", runMigrateCommand],
+  ],
+);
+
 async function dispatch(args: readonly string[], runtime: CliRuntime): Promise<number> {
   const command = args[0];
   if (command === undefined || ["--help", "-h"].includes(command)) {
@@ -848,12 +944,8 @@ async function dispatch(args: readonly string[], runtime: CliRuntime): Promise<n
     return 0;
   }
   if (command === "--version") return printVersion(runtime);
-  if (command === "doctor") return runDoctorCommand(args.slice(1), runtime);
-  if (command === "plan") return runPlanCommand(args.slice(1), runtime);
-  if (command === "propose") return runProposeCommand(args.slice(1), runtime);
-  if (command === "publish") return runPublishCommand(args.slice(1), runtime);
-  if (command === "image") return runImageCommand(args.slice(1), runtime);
-  if (command === "migrate") return runMigrateCommand(args.slice(1), runtime);
+  const handler = commands.get(command);
+  if (handler) return handler(args.slice(1), runtime);
   runtime.stderr(`Unknown command: ${redactArgument(command)}\n`);
   return 1;
 }
