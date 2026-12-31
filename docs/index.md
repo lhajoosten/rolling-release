@@ -31,3 +31,5 @@ The V1 guides below remain historical references for the published V1.3.3 lifecy
 - [Release contract and examples](./spec/186-release-cycle.md)
 
 [Operations and qualification](./v2/m9-operations.md)
+
+[Optional extension contracts](./v2/m10-extensions.md)
