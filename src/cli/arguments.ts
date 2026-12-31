@@ -32,6 +32,20 @@ export type ParsedProposeArguments =
   | { readonly ok: true; readonly options: ProposeOptions }
   | { readonly ok: false; readonly error: string };
 
+export interface PublishOptions {
+  readonly json: boolean;
+  readonly help: boolean;
+  readonly root: string | undefined;
+  readonly repository: string | undefined;
+  readonly evidence: string | undefined;
+  readonly input: string | undefined;
+  readonly enableWrites: boolean;
+}
+
+export type ParsedPublishArguments =
+  | { readonly ok: true; readonly options: PublishOptions }
+  | { readonly ok: false; readonly error: string };
+
 export function safeCliToken(value: string): string {
   const normalized = value.replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, "?");
   return normalized.length > 64 ? `${normalized.slice(0, 61)}...` : normalized;
@@ -200,6 +214,49 @@ export function parseProposeArguments(args: readonly string[]): ParsedProposeArg
       continue;
     }
     return { ok: false, error: `Unknown propose option: ${safeCliToken(argument)}` };
+  }
+  return { ok: true, options: state };
+}
+
+const publicationValues = new Set(["--root", "--repository", "--evidence", "--input"]);
+function publicationFlag(value: string) {
+  switch (value) {
+    case "--help":
+    case "-h":
+      return "help";
+    case "--json":
+      return "json";
+    case "--enable-writes":
+      return "enableWrites";
+    default:
+      return null;
+  }
+}
+export function parsePublishArguments(args: readonly string[]): ParsedPublishArguments {
+  let state: PublishOptions = {
+    json: false,
+    help: false,
+    root: undefined,
+    repository: undefined,
+    evidence: undefined,
+    input: undefined,
+    enableWrites: false,
+  };
+  for (let index = 0; index < args.length; index++) {
+    const argument = args[index] ?? "";
+    const flag = publicationFlag(argument);
+    if (flag) {
+      state = { ...state, [flag]: true };
+      continue;
+    }
+    if (publicationValues.has(argument)) {
+      const value = optionValue(args, index, argument);
+      if (!value.ok) return { ok: false, error: optionError(argument) };
+      state = { ...state, [argument.slice(2)]: value.value };
+      index = value.next;
+      continue;
+    }
+    return { ok: false, error: `Unknown publish option: ${safeCliToken(argument)}` };
   }
   return { ok: true, options: state };
 }

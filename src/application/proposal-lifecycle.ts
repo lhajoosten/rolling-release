@@ -17,7 +17,7 @@ import type {
   ProposalLifecyclePort,
   ReleaseLifecyclePorts,
 } from "../ports/lifecycle.ts";
-import { prepareProposal } from "./propose-release.ts";
+import { generatePrepared, prepareProposal } from "./propose-release.ts";
 
 function blocked(
   code: ProposalLifecycleBlockerCode,
@@ -60,6 +60,30 @@ async function source(currentSource: () => Promise<string | null>): Promise<stri
   }
 }
 
+function canCreate(port: ProposalLifecyclePort) {
+  const capabilities = port.capabilities;
+  return capabilities.createDraft && capabilities.atomicCreate && capabilities.immutableRefs;
+}
+
+async function pendingPublication(
+  port: ProposalLifecyclePort,
+  desired: ImmutableProposalRecord,
+): Promise<BlockedProposalLifecycle | null> {
+  if (port.observePublication === undefined) return blocked("PROPOSAL_UNKNOWN");
+  try {
+    const publication = await port.observePublication({
+      repository: desired.repository,
+      stream: desired.stream,
+    });
+    if (publication.pending) return blocked("PUBLICATION_PENDING", undefined, publication.detail);
+    if (typeof publication.pending !== "boolean") return blocked("PROPOSAL_UNKNOWN");
+  } catch {
+    return blocked("PROPOSAL_UNKNOWN", undefined, "Publication status could not be read.");
+  }
+
+  return null;
+}
+
 /**
  * Reconciles one immutable identity. A lost write is never followed by another create in this call.
  */
@@ -68,13 +92,9 @@ export async function reconcileProposalLifecycle(
   currentSource: () => Promise<string | null>,
   port: ProposalLifecyclePort,
 ): Promise<ProposalLifecycleResult> {
-  if (
-    !port.capabilities.createDraft ||
-    !port.capabilities.atomicCreate ||
-    !port.capabilities.immutableRefs
-  )
-    return blocked("PROPOSAL_WRITE_UNSUPPORTED");
-
+  if (!canCreate(port)) return blocked("PROPOSAL_WRITE_UNSUPPORTED");
+  const pending = await pendingPublication(port, desired);
+  if (pending) return pending;
   const initial = await observe(port, desired);
   const initialSource = await source(currentSource);
   const decision = reconcileProposalObservation(desired, initial, initialSource, port.capabilities);
@@ -155,12 +175,7 @@ export async function proposeHostedRelease(
   const prepared = await prepareProposal(ports);
   if (!prepared.ok) return prepared.result;
 
-  const generated = await ports.proposal.generate({
-    plan: prepared.plan,
-    evidence: prepared.evidence,
-    config: prepared.config,
-    output: null,
-  });
+  const generated = await generatePrepared(ports, prepared, null);
   if (generated.status === "blocked") return generated;
 
   let desired: ImmutableProposalRecord;

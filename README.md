@@ -2,7 +2,7 @@
 
 Rolling Release is a deterministic, PR-based release tool. Its V2 work begins from the frozen, published V1.3.3 behavior and rebuilds the release lifecycle as a strict TypeScript modular monolith.
 
-> **V2 M4 status:** this branch provides the V1.3.3 evidence baseline, strict domain/application/ports/adapters/CLI boundaries, read-only `doctor` and deterministic `plan` commands, transactional local proposal generation, and a fail-closed immutable hosted-proposal reconciliation use case. Hosted Source writes remain unqualified; tagging, publication and OCI publication remain later milestones.
+> **V2 M5 status:** this branch provides the V1.3.3 evidence baseline, strict domain/application/ports/adapters/CLI boundaries, read-only `doctor` and deterministic `plan` commands, transactional local proposal generation, fail-closed immutable proposal reconciliation, and verified merge-to-tag/vendor-release reconciliation. Hosted Source writes and publication remain unqualified; OCI publication is a later milestone.
 
 ![Rolling Release prepares a release PR with a changelog and tags the merged commit.](docs/assets/rolling-release-header.webp)
 
@@ -23,6 +23,7 @@ node src/cli.ts plan --repository lhajoosten/rolling-release --evidence ./plan-e
 node src/cli.ts plan --repository lhajoosten/rolling-release --live --json
 node src/cli.ts propose --repository lhajoosten/rolling-release --evidence ./plan-evidence.json --output ./proposal-output --json
 node src/cli.ts propose --repository lhajoosten/rolling-release --evidence ./plan-evidence.json --write --enable-writes --json
+node src/cli.ts publish --repository lhajoosten/rolling-release --evidence ./plan-evidence.json --input ./publication-input.json --enable-writes --json
 ```
 
 `doctor` reports provider capabilities, `main` and `v*` policy, proposal-branch write scope, CI identity, source-pin reachability, release baseline, manifests, registry readiness and legacy review state. It exits `0` when the report is ready and `1` when it is blocked. It never writes to Git, the forge or a registry, and it never prints credential values.

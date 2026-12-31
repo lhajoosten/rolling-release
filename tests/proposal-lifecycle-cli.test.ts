@@ -34,6 +34,7 @@ function controlledPort(): {
     current: () => current,
     port: {
       capabilities: qualified,
+      observePublication: async () => ({ pending: false }),
       observe: async (): Promise<ProposalObservation> =>
         current === null ? { state: "absent" } : { state: "present", proposal: current },
       create: async (request): Promise<ProposalCreateResult> => {

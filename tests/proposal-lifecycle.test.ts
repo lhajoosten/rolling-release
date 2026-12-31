@@ -133,6 +133,7 @@ function port(
     creates,
     port: {
       capabilities,
+      observePublication: async () => ({ pending: false }),
       observe: async () =>
         observations[Math.min(index++, observations.length - 1)] ??
         observation({ state: "unknown" }),
@@ -312,6 +313,7 @@ void test("M4 concurrent owners produce one transition and the other fails close
   let observationsIndex = 0;
   const candidate: ProposalLifecyclePort = {
     capabilities: qualified,
+    observePublication: async () => ({ pending: false }),
     observe: async () =>
       observations[Math.min(observationsIndex++, observations.length - 1)] ??
       observation({ state: "unknown" }),
@@ -395,6 +397,36 @@ void test("M4 a post-write source change reports the existing proposal as stale"
   assert.equal(result.status, "blocked");
   assert.equal(result.blockers[0]?.code, "STALE_PROPOSAL");
   assert.equal(result.blockers[0]?.details?.proposal?.id, record.id);
+});
+
+void test("M5 missing publication visibility cannot grant another version", async () => {
+  const candidate = port([{ state: "absent" }], () => ({ status: "lost" }));
+  const result = await reconcileProposalLifecycle(desired(), async () => source, {
+    capabilities: qualified,
+    observe: (request) => candidate.port.observe(request),
+    create: (request) => candidate.port.create(request),
+  });
+  assert.equal(result.status, "blocked");
+  assert.equal(result.blockers[0]?.code, "PROPOSAL_UNKNOWN");
+  assert.equal(candidate.creates.length, 0);
+});
+
+void test("M5 a merged release awaiting completion blocks a competing proposal", async () => {
+  const record = desired();
+  const candidate = port([observation({ state: "absent" })], () => ({
+    status: "created",
+    proposal: record,
+  }));
+  const pendingPort = {
+    ...candidate.port,
+    observePublication: async () => ({ pending: true, detail: "tag is missing" }),
+  };
+
+  const result = await reconcileProposalLifecycle(record, async () => source, pendingPort);
+
+  assert.equal(result.status, "blocked");
+  assert.equal(result.blockers[0]?.code, "PUBLICATION_PENDING");
+  assert.equal(candidate.creates.length, 0);
 });
 
 void test("M4 Source lifecycle adapter exposes only explicit fail-closed outcomes", async () => {

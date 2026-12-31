@@ -2,6 +2,7 @@ import type { DoctorReport } from "../domain/doctor/model.ts";
 import type { ReleasePlanResult } from "../domain/release-plan/model.ts";
 import type { ProposalLifecycleResult } from "../domain/proposal/lifecycle.ts";
 import type { ReleaseProposalResult } from "../domain/proposal/model.ts";
+import type { ReleasePublicationResult } from "../domain/release/publication.ts";
 import { safeCliToken } from "./arguments.ts";
 
 function yesNo(value: boolean): string {
@@ -84,6 +85,40 @@ export function renderHumanLifecycleProposal(
     );
   }
   if (proposal.status === "blocked") appendProposalBlockers(lines, proposal, "hosted");
+  return `${lines.join("\n")}\n`;
+}
+
+function appendPublicationBlockers(
+  lines: string[],
+  result: ReleaseProposalResult | ReleasePublicationResult,
+): void {
+  if (result.status === "blocked" && result.blockers.length > 0) {
+    lines.push("", "Blockers:");
+    for (const blocker of result.blockers) {
+      lines.push(`- ${blocker.code}: ${blocker.message}`);
+      if ("retryable" in blocker)
+        lines.push(`  Retryable: ${yesNo(blocker.retryable)}; ${blocker.safeAction}`);
+      if (blocker.details?.detail !== undefined)
+        lines.push(`  Detail: ${safeCliToken(blocker.details.detail)}`);
+    }
+  }
+}
+
+export function renderHumanPublication(
+  result: ReleaseProposalResult | ReleasePublicationResult,
+): string {
+  if (result.status === "proposed" && "manifest" in result) return renderHumanProposal(result);
+
+  const lines = ["Rolling Release publication", `Status: ${result.status.toUpperCase()}`];
+  if (result.status === "published") {
+    lines.push(
+      `Repository: ${result.release.repository}`,
+      `Tag: ${result.tag.tag} (${result.tag.commitSha})`,
+      `Release: ${result.release.id}`,
+      `Action: ${result.action}`,
+    );
+  }
+  appendPublicationBlockers(lines, result);
   return `${lines.join("\n")}\n`;
 }
 

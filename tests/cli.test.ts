@@ -39,8 +39,8 @@ void test("unknown commands and malformed options fail with safe messages", asyn
     env: {},
   };
 
-  assert.equal(await runCli(["publish"], runtime), 1);
-  assert.match(errors.join(""), /Unknown command: publish/u);
+  assert.equal(await runCli(["not-a-command"], runtime), 1);
+  assert.match(errors.join(""), /Unknown command: not-a-command/u);
   errors.length = 0;
   assert.equal(await runCli(["doctor", "--unknown"], runtime), 1);
   assert.match(errors.join(""), /Unknown doctor option/u);

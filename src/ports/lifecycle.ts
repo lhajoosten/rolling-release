@@ -16,6 +16,11 @@ export interface ProposalCreateRequest {
   readonly idempotencyKey: string;
 }
 
+export interface ProposalPublicationObservation {
+  readonly pending: boolean;
+  readonly detail?: string;
+}
+
 export type ProposalCreateResult =
   | { readonly status: "created"; readonly proposal: ImmutableProposalRecord }
   | { readonly status: "existing"; readonly proposal: ImmutableProposalRecord }
@@ -27,6 +32,7 @@ export type ProposalCreateResult =
 export interface ProposalLifecyclePort {
   readonly capabilities: ProposalLifecycleCapabilities;
   observe(request: ProposalObservationRequest): Promise<ProposalObservation>;
+  observePublication?(request: ProposalObservationRequest): Promise<ProposalPublicationObservation>;
   create(request: ProposalCreateRequest): Promise<ProposalCreateResult>;
 }
 

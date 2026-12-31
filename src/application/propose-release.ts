@@ -104,6 +104,14 @@ export async function proposeRelease(
 ): Promise<ReleaseProposalResult> {
   const prepared = await prepareProposal(ports);
   if (!prepared.ok) return prepared.result;
+  return generatePrepared(ports, prepared, output);
+}
+
+export function generatePrepared(
+  ports: ReleaseProposalPorts,
+  prepared: PreparedProposal,
+  output: string | null,
+) {
   return ports.proposal.generate({
     plan: prepared.plan,
     evidence: prepared.evidence,

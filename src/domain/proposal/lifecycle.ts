@@ -22,6 +22,11 @@ export const PROPOSAL_LIFECYCLE_BLOCKER_DEFINITIONS = {
     retryable: false,
     safeAction: "Use read-only propose or explicitly enable a qualified writer.",
   },
+  PUBLICATION_PENDING: {
+    message: "A merged release is awaiting tag or release completion.",
+    retryable: false,
+    safeAction: "Finish the original publication before allocating another proposal version.",
+  },
   PROPOSAL_WRITE_UNSUPPORTED: {
     message: "The provider has not proven immutable, atomic proposal writes.",
     retryable: false,
@@ -178,7 +183,10 @@ export function proposalIdempotencyKey(record: ImmutableProposalRecord): string 
   return digest(identity(record));
 }
 
-function sameContent(left: ImmutableProposalRecord, right: ImmutableProposalRecord): boolean {
+export function proposalContentEquals(
+  left: ImmutableProposalRecord,
+  right: ImmutableProposalRecord,
+): boolean {
   return (
     canonicalJson({ ...left, state: undefined }) === canonicalJson({ ...right, state: undefined })
   );
@@ -307,7 +315,7 @@ function decideAvailable(
     const observed = observation.proposal;
     if (observed.state === "closed") return blocked("PROPOSAL_RETIREMENT_REQUIRED", observed);
     if (observed.state === "merged") return blocked("PROPOSAL_CONFLICT", observed);
-    if (!sameContent(desired, observed)) return blocked("PROPOSAL_CONFLICT", observed);
+    if (!proposalContentEquals(desired, observed)) return blocked("PROPOSAL_CONFLICT", observed);
     return { action: "noop", proposal: observed };
   }
 
