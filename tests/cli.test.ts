@@ -1,3 +1,4 @@
+import { assertPackageVersion } from "./helpers/package-version.ts";
 import assert from "node:assert/strict";
 import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -27,7 +28,7 @@ void test("help and version are available without a repository", async () => {
   assert.match(output.join(""), /--json/u);
   output.length = 0;
   assert.equal(await runCli(["--version"], runtime), 0);
-  assert.match(output.join(""), /^\d+\.\d+\.\d+\n$/u);
+  assertPackageVersion(output.join(""));
   assert.deepEqual(errors, []);
 });
 

@@ -1,3 +1,4 @@
+import { assertPackageVersion } from "../helpers/package-version.ts";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -65,7 +66,7 @@ void test("Given the built package, When the entrypoint runs, Then version and h
   requireBuiltPackage();
   const version = await runBuilt(["--version"], { ...process.env });
   assert.equal(version.exitCode, 0, version.stderr);
-  assert.match(version.stdout, /^\d+\.\d+\.\d+\n$/u);
+  assertPackageVersion(version.stdout);
 
   const help = await runBuilt(["--help"], { ...process.env });
   assert.equal(help.exitCode, 0, help.stderr);

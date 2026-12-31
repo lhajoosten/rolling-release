@@ -1,5 +1,14 @@
 # Changelog
 
+## v2.0.0-rc.1
+
+Experimental prerelease candidate for isolated canaries. V1.3.3 remains the stable release. Keep production consumers and stable aliases on V1.3.3.
+
+- Inspect release readiness and legacy adoption with the read-only doctor and migration commands.
+- Plan releases from verified Git objects and original commit subjects, and prepare transactional version and lockfile updates.
+- Exercise immutable proposal, publication and image reconciliation with controlled evidence. Missing originals, uncertain authority and unsupported operations block the release.
+- Hosted writers, self-release parity, registry immutability, consumer rollback and Azure Repos remain unqualified. Optional subject normalization stays off by default.
+
 ## v1.3.3
 
 ### 🐛 Fixes
