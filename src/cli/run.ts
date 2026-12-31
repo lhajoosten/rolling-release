@@ -1,8 +1,9 @@
-import type { PublishOptions } from "./arguments.ts";
+import type { MigrateOptions, PublishOptions } from "./arguments.ts";
 import { findPackageJSON } from "node:module";
 import { readFile } from "node:fs/promises";
 import { isAbsolute, resolve, sep } from "node:path";
 import { runDoctor } from "../application/doctor.ts";
+import { collectMigration } from "../application/migration.ts";
 import { planRelease } from "../application/plan-release.ts";
 import { proposeRelease } from "../application/propose-release.ts";
 import { proposeHostedRelease } from "../application/proposal-lifecycle.ts";
@@ -14,6 +15,11 @@ import { parseReleasePublicationInput } from "../domain/release/publication-pars
 import { parseReleasePlanEvidence } from "../domain/release-plan/evidence.ts";
 import type { ReleasePlanProvider } from "../domain/release-plan/model.ts";
 import type { ImagePublicationResult } from "../domain/image/publication.ts";
+import type { MigrationReport } from "../domain/migration/model.ts";
+import {
+  qualifyCapturedConsumers,
+  type ConsumerCollection,
+} from "../domain/migration/consumers.ts";
 import type { ReleaseProposalResult } from "../domain/proposal/model.ts";
 import type { ReleasePublicationInput } from "../domain/release/publication.ts";
 import type { Clock } from "../ports/doctor.ts";
@@ -31,6 +37,7 @@ import {
   type ProposeOptions,
   parseDoctorArguments,
   parseImageArguments,
+  parseMigrateArguments,
   parsePlanArguments,
   parseProposeArguments,
   parsePublishArguments,
@@ -42,6 +49,7 @@ import {
   createDoctorPorts,
   createImageUseCasePorts,
   createLivePlanPorts,
+  createMigrationPorts,
   createPlanPorts,
   createProposalLifecyclePorts,
   createPublicationUseCasePorts,
@@ -69,6 +77,7 @@ Commands:
   propose   Generate an exact tree or reconcile an immutable hosted proposal
   publish   Verify an exact landing and reconcile tag/release publication
   image     Reconcile the optional image archive, registry and runtime stages
+  migrate   Inspect legacy adoption and historical migration without writing
 
 Options:
   --help    Show this help
@@ -154,6 +163,25 @@ Options:
   --input <path>         Immutable M5 release record and image build input JSON
   --enable-writes        Explicit protected authorization for registry writes
   --json                 Print the versioned machine-readable result
+  --help                 Show this help
+`;
+
+const migrateHelp = `Usage:
+  release-log migrate --dry-run [options]
+
+Inspect legacy proposal adoption and historical migration without writing.
+A reviewed mapping or exclusive start SHA is required for untagged history.
+
+Options:
+  --root <path>          Repository checkout to inspect (default: current directory)
+  --repository <owner/name>  Exact provider repository to inspect
+  --start-sha <oid>      Reviewed exclusive starting commit
+  --mapping <path>       Reviewed legacy landing-map JSON
+  --observation <path>   Captured legacy proposal observation JSON
+  --consumers <path>     Captured consumer pin/lock qualification JSON
+  --proposal <number>    Native legacy proposal number
+  --dry-run              Required; performs no mutations
+  --json                 Print the versioned machine-readable report
   --help                 Show this help
 `;
 
@@ -659,9 +687,161 @@ async function runImageCommand(args: readonly string[], runtime: CliRuntime): Pr
   }
 }
 
+function renderHumanMigration(report: MigrationReport): string {
+  const baseline = report.baseline;
+  const reference = baseline === null ? "none" : `${baseline.kind}:${baseline.reference}`;
+  const blockers =
+    report.blockers.length === 0
+      ? "none"
+      : report.blockers.map((blocker) => blocker.code).join(", ");
+  return `Migration: ${report.status}\nRepository: ${report.repository}\nBaseline: ${reference}\nBlockers: ${blockers}\nSafe action: ${report.safeAction}\n`;
+}
+
+function renderHumanConsumers(collection: ConsumerCollection): string {
+  return collection.consumers
+    .map(
+      (consumer) =>
+        `${consumer.repository}: ${consumer.status}${consumer.blockers.length > 0 ? ` (${consumer.blockers.join(", ")})` : ""}`,
+    )
+    .join("\n");
+}
+
+async function inspectConsumers(root: string, path: string, json: boolean, runtime: CliRuntime) {
+  let value: unknown;
+  try {
+    value = parseUniqueJson(await readFile(resolve(root, path), "utf8"));
+  } catch {
+    runtime.stderr("Consumers are invalid JSON.\n");
+    return 1;
+  }
+  const collection = qualifyCapturedConsumers(value);
+  if (collection === null) {
+    runtime.stderr("Consumers are invalid.\n");
+    return 1;
+  }
+  runtime.stdout(
+    json ? `${JSON.stringify(collection, null, 2)}\n` : renderHumanConsumers(collection),
+  );
+  return collection.consumers.every((consumer) => consumer.status === "green") ? 0 : 1;
+}
+
+async function readMigrationInputs(options: MigrateOptions, root: string, runtime: CliRuntime) {
+  let kind = "Mapping";
+  try {
+    const mappings =
+      options.mapping === undefined
+        ? undefined
+        : parseUniqueJson(await readFile(resolve(root, options.mapping), "utf8"));
+    kind = "Observation";
+    const observation =
+      options.observation === undefined
+        ? undefined
+        : parseUniqueJson(await readFile(resolve(root, options.observation), "utf8"));
+    return { mappings, observation };
+  } catch {
+    runtime.stderr(kind + " is invalid JSON.\n");
+    return null;
+  }
+}
+
+function migrationLocation(options: MigrateOptions, runtime: CliRuntime) {
+  const environment = runtime.env ?? process.env;
+  const provider = configuredProvider(environment);
+  if (provider === null) {
+    runtime.stderr("Provider must be source or github.\n");
+    return null;
+  }
+  const root = resolve(runtime.cwd ?? process.cwd(), options.root ?? ".");
+  const repository = configuredRepository(options.repository, environment, provider);
+  if (repository === undefined) {
+    runtime.stderr("Repository is required (use --repository owner/name).\n");
+    return null;
+  }
+  if (!validRepository(repository)) {
+    runtime.stderr("Repository must be an exact owner/name value.\n");
+    return null;
+  }
+
+  return { root, repository, environment };
+}
+
+function readProposalNumber(options: MigrateOptions, runtime: CliRuntime) {
+  let proposalNumber: number | undefined;
+  if (options.proposal !== undefined) {
+    const value = options.proposal;
+    if (!/^[1-9]\d*$/u.test(value) || !Number.isSafeInteger(Number(value))) {
+      runtime.stderr("Proposal must be a positive integer.\n");
+      return null;
+    }
+    proposalNumber = Number(value);
+  }
+
+  return proposalNumber;
+}
+
+function migrationPorts(
+  { root, repository, environment }: NonNullable<ReturnType<typeof migrationLocation>>,
+  options: MigrateOptions,
+  runtime: CliRuntime,
+  {
+    mappings,
+    observation,
+    proposalNumber,
+  }: { mappings: unknown; observation: unknown; proposalNumber: number | undefined },
+) {
+  return createMigrationPorts(root, repository, environment, {
+    ...(options.startSha === undefined ? {} : { startSha: options.startSha }),
+    ...(mappings === undefined ? {} : { mappings }),
+    ...(observation === undefined ? {} : { observation }),
+    ...(proposalNumber === undefined ? {} : { proposalNumber }),
+    ...(runtime.fetch === undefined ? {} : { fetch: runtime.fetch }),
+  });
+}
+
+async function runMigrateCommand(args: readonly string[], runtime: CliRuntime): Promise<number> {
+  const parsed = readCommand(parseMigrateArguments(args), migrateHelp, runtime);
+  if (!parsed.ok) return parsed.code;
+  if (!parsed.options.dryRun) {
+    runtime.stderr("migrate is read-only; use --dry-run.\n");
+    return 1;
+  }
+  const location = migrationLocation(parsed.options, runtime);
+  if (!location) return 1;
+  const { root } = location;
+  if (parsed.options.consumers !== undefined)
+    return inspectConsumers(root, parsed.options.consumers, parsed.options.json, runtime);
+  const evidence = await readMigrationInputs(parsed.options, root, runtime);
+  if (!evidence) return 1;
+  const { mappings, observation } = evidence;
+  const proposalNumber = readProposalNumber(parsed.options, runtime);
+  if (proposalNumber === null) return 1;
+  const ports = migrationPorts(location, parsed.options, runtime, {
+    mappings,
+    observation,
+    proposalNumber,
+  });
+  return executeMigration(ports, parsed.options.json, runtime);
+}
+
+async function executeMigration(
+  ports: ReturnType<typeof createMigrationPorts>,
+  json: boolean,
+  runtime: CliRuntime,
+) {
+  try {
+    const report = await collectMigration(ports);
+    runtime.stdout(json ? `${JSON.stringify(report, null, 2)}\n` : renderHumanMigration(report));
+    return report.status === "ready" || report.status === "retired" ? 0 : 1;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "unknown error";
+    runtime.stderr(`migrate: ${safeCliToken(message)}\n`);
+    return 1;
+  }
+}
+
 export async function runCli(args: readonly string[], runtime: CliRuntime): Promise<number> {
   const command = args[0];
-  if (command === undefined || command === "--help" || command === "-h") {
+  if (command === undefined || ["--help", "-h"].includes(command)) {
     runtime.stdout(topLevelHelp);
     return 0;
   }
@@ -671,6 +851,7 @@ export async function runCli(args: readonly string[], runtime: CliRuntime): Prom
   if (command === "propose") return runProposeCommand(args.slice(1), runtime);
   if (command === "publish") return runPublishCommand(args.slice(1), runtime);
   if (command === "image") return runImageCommand(args.slice(1), runtime);
+  if (command === "migrate") return runMigrateCommand(args.slice(1), runtime);
   runtime.stderr(`Unknown command: ${safeCliToken(command)}\n`);
   return 1;
 }

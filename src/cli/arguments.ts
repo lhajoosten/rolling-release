@@ -56,6 +56,23 @@ export interface ImageOptions {
   readonly enableWrites: boolean;
 }
 
+export interface MigrateOptions {
+  readonly json: boolean;
+  readonly help: boolean;
+  readonly root: string | undefined;
+  readonly repository: string | undefined;
+  readonly startSha: string | undefined;
+  readonly mapping: string | undefined;
+  readonly observation: string | undefined;
+  readonly consumers: string | undefined;
+  readonly proposal: string | undefined;
+  readonly dryRun: boolean;
+}
+
+export type ParsedMigrateArguments =
+  | { readonly ok: true; readonly options: MigrateOptions }
+  | { readonly ok: false; readonly error: string };
+
 export type ParsedImageArguments =
   | { readonly ok: true; readonly options: ImageOptions }
   | { readonly ok: false; readonly error: string };
@@ -248,6 +265,56 @@ function publicationFlag(value: string) {
 }
 export function parseImageArguments(args: readonly string[]): ParsedImageArguments {
   return publicationArguments(args, "image");
+}
+
+const migrateValueOptions = new Map([
+  ["--root", "root"],
+  ["--repository", "repository"],
+  ["--start-sha", "startSha"],
+  ["--mapping", "mapping"],
+  ["--observation", "observation"],
+  ["--consumers", "consumers"],
+  ["--proposal", "proposal"],
+] satisfies [string, keyof Omit<MigrateOptions, "json" | "help" | "dryRun">][]);
+
+export function parseMigrateArguments(args: readonly string[]): ParsedMigrateArguments {
+  let state: MigrateOptions = {
+    json: false,
+    help: false,
+    root: undefined,
+    repository: undefined,
+    startSha: undefined,
+    mapping: undefined,
+    observation: undefined,
+    consumers: undefined,
+    proposal: undefined,
+    dryRun: false,
+  };
+  for (let index = 0; index < args.length; index++) {
+    const argument = args[index] ?? "";
+    switch (argument) {
+      case "--help":
+      case "-h":
+        state = { ...state, help: true };
+        continue;
+      case "--json":
+        state = { ...state, json: true };
+        continue;
+      case "--dry-run":
+        state = { ...state, dryRun: true };
+        continue;
+    }
+
+    const key = migrateValueOptions.get(argument);
+    if (key === undefined) {
+      return { ok: false, error: `Unknown migrate option: ${safeCliToken(argument)}` };
+    }
+    const parsed = optionValue(args, index, argument);
+    if (!parsed.ok) return { ok: false, error: optionError(argument) };
+    state = { ...state, [key]: parsed.value };
+    index = parsed.next;
+  }
+  return { ok: true, options: state };
 }
 
 export function parsePublishArguments(args: readonly string[]): ParsedPublishArguments {

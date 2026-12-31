@@ -26,6 +26,8 @@ export interface SourceEvidence {
 export interface WorkspacePort {
   readConfig(): Promise<string | null>;
   readSourceEvidence(): Promise<SourceEvidence>;
+  readLegacyReview?(): Promise<string | null>;
+  readLegacyInputs?(): Promise<string | null>;
   hasLegacyReview(): Promise<boolean>;
   readManifests(): Promise<readonly ManifestFile[]>;
 }

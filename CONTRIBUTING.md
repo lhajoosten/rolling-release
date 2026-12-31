@@ -44,4 +44,10 @@ The pure V1.3.3 release and version transforms live in `src/domain/release/` and
 
 Tests use temporary Git repositories, controlled loopback HTTP responses, captured credential-free fixtures and synthetic registry data. Never use production credentials or perform hosted writes to exercise local tests.
 
+## Historical migration scope
+
+`release-log migrate --dry-run` is read-only. It verifies legacy review and proposal evidence, exact historical landing mappings, an explicit baseline, and changelog digests without mutating refs, tags, releases, or historical files. The `--consumers` mode evaluates captured pin/lock evidence and always reports `live: "not-performed"`.
+
+Live consumer qualification, hosted migration writes, canary rollout, and rollback rehearsal remain outside the current implementation. See [the M8 historical adoption contract](docs/v2/m8-historical-adoption.md) for commands, schemas, states, and acceptance coverage.
+
 Open development pull requests in TanStack Source with `src`. Use the scoped Conventional Commit title required by [AGENTS.md](AGENTS.md). Add a `Required action:` line to the description when release readers need to act.

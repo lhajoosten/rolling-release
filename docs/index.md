@@ -2,22 +2,24 @@
 
 Rolling Release turns merged pull requests into one reviewable stable release. V2 starts from the frozen V1.3.3 behavior and rebuilds the lifecycle as a strict TypeScript modular monolith.
 
-## V2 M1 baseline
+## V2 M8 status
 
-M1 provides the captured V1.3.3 evidence, strict domain/application/ports/adapters/CLI boundaries, a read-only doctor and a read-only deterministic release planner:
+M8 adds read-only historical adoption and migration dry-runs to the existing V2 lifecycle:
 
 ```sh
 node src/cli.ts doctor --repository <owner/name>
 node src/cli.ts plan --repository <owner/name> --evidence <path> --json
+node src/cli.ts migrate --dry-run --repository <owner/name> --mapping <path> --observation <path> --json
 ```
 
 - [V1.3.3 baseline evidence](./v2/baseline-evidence.md)
 - [Whole-codebase inventory](./v2/v1-inventory.md)
 - [M1 release-plan contract](./v2/m1-release-plan.md)
 - [M7 GitHub parity and provider conformance](./v2/m7-github-parity.md)
+- [M8 historical adoption and migration](./v2/m8-historical-adoption.md)
 - Captured regression fixtures: `tests/fixtures/captured/`
 
-Proposal writes, tagging and publication are later milestones. The V1 guides below remain historical references for the published V1.3.3 lifecycle; their workflows and commands are not present on this branch.
+The V1 guides below remain historical references for the published V1.3.3 lifecycle; their workflows and commands are not present on this branch.
 
 ## Historical V1 references
 

@@ -133,6 +133,8 @@ async function collectManifests(
 export function createWorkspacePort(root: string): WorkspacePort {
   return {
     readConfig: () => readWorkspaceFile(root, [".rolling-release", "config.json"]),
+    readLegacyReview: () => readWorkspaceFile(root, [".rolling-release", "review.json"]),
+    readLegacyInputs: () => readWorkspaceFile(root, [".rolling-release", "inputs.json"]),
     async readSourceEvidence(): Promise<SourceEvidence> {
       const [workflows, lock] = await Promise.all([
         workflowEvidence(root),

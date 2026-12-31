@@ -2,6 +2,7 @@ import { parseUniqueJson } from "../domain/config/unique-json.ts";
 import { readFile } from "node:fs/promises";
 
 import { collectReleaseEvidence } from "../application/collect-release-evidence.ts";
+import type { MigrationPorts } from "../application/migration.ts";
 import { createCiPort } from "../adapters/ci.ts";
 import { systemClock } from "../adapters/clock.ts";
 import { createGitPort } from "../adapters/git.ts";
@@ -150,6 +151,47 @@ export function createLivePlanPorts(
         forge,
         clock: options.clock ?? systemClock,
       }),
+  };
+}
+
+export interface MigrationCompositionOptions {
+  readonly startSha?: string | undefined;
+  readonly mappings?: unknown;
+  readonly observation?: unknown;
+  readonly proposalNumber?: number | undefined;
+  readonly fetch?: typeof fetch;
+}
+
+export function createMigrationPorts(
+  root: string,
+  repository: string,
+  environment: NodeJS.ProcessEnv,
+  options: MigrationCompositionOptions = {},
+): MigrationPorts {
+  const provider = configuredProvider(environment);
+  if (provider === null) throw new Error("Provider must be source or github");
+  const { fetch: fetcher, ...migrationOptions } = options;
+  const forge =
+    provider === "github"
+      ? createGithubForgePort({
+          repository,
+          token: nonEmpty(environment.GITHUB_TOKEN) ?? nonEmpty(environment.GH_TOKEN),
+          baseUrl: nonEmpty(environment.GITHUB_API_URL),
+          ...(fetcher === undefined ? {} : { fetch: fetcher }),
+        })
+      : createSourceForgePort({
+          repository,
+          token: nonEmpty(environment.TSS_TOKEN),
+          baseUrl: nonEmpty(environment.TSS_FORGE_URL),
+          ...(fetcher === undefined ? {} : { fetch: fetcher }),
+        });
+  return {
+    repository,
+    provider,
+    git: createReleaseGitPort(root),
+    workspace: createWorkspacePort(root),
+    forge,
+    ...migrationOptions,
   };
 }
 
