@@ -14,6 +14,8 @@
       "path": "^node_modules"
     },
     "enhancedResolveOptions": {
+      "conditionNames": ["import", "node", "default"],
+      "exportsFields": ["exports"],
       "extensions": [".ts", ".js"]
     }
   },

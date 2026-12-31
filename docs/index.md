@@ -33,3 +33,5 @@ The V1 guides below remain historical references for the published V1.3.3 lifecy
 [Operations and qualification](./v2/m9-operations.md)
 
 [Optional extension contracts](./v2/m10-extensions.md)
+
+[Optional subject normalization](./v2/optional-normalization.md)

@@ -1,0 +1,43 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: rolling-release-preview
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: plan
+          # Replace locally with the verified digest of your own V2 image before applying.
+          image: registry.invalid/rolling-release:replace-with-verified-digest
+          args:
+            - plan
+            - --root
+            - /input/repo
+            - --repository
+            - lhajoosten/rolling-release
+            - --evidence
+            - /input/evidence.json
+            - --status-json
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: input
+              mountPath: /input
+              readOnly: true
+      volumes:
+        - name: input
+          persistentVolumeClaim:
+            claimName: rolling-release-input
+            readOnly: true

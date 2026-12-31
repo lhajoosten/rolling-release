@@ -2,7 +2,7 @@
 
 Rolling Release is a deterministic, PR-based release tool. Its V2 work begins from the frozen, published V1.3.3 behavior and rebuilds the release lifecycle as a strict TypeScript modular monolith.
 
-> **V2 M8 status:** this branch provides the V1.3.3 evidence baseline, strict modular boundaries, read-only `doctor`, `plan`, and `migrate` commands, proposal/publication/image reconciliation, and Source/GitHub provider parity. M8 verifies historical adoption without changing existing refs or changelog bytes. Hosted writes, publication, OCI and hosted SHA-256 guarantees, live consumer qualification, hosted migration writes, canary rollout, and rollback rehearsal remain unqualified.
+> **V2 review status:** this branch provides the V1.3.3 evidence baseline, strict modular boundaries, read-only `doctor`, `plan`, and `migrate` commands, proposal/publication/image reconciliation, and Source/GitHub read adapters. M8 verifies historical adoption without changing existing refs or changelog bytes. Hosted writes, publication, OCI and hosted SHA-256 guarantees, live consumer qualification, hosted migration writes, canary rollout, and rollback rehearsal remain unqualified.
 
 ![Rolling Release prepares a release PR with a changelog and tags the merged commit.](docs/assets/rolling-release-header.webp)
 
@@ -36,28 +36,70 @@ node src/cli.ts image --repository lhajoosten/rolling-release --evidence ./plan-
 
 `migrate --dry-run` verifies legacy proposal state, exact historical mappings, an explicit baseline and historical changelog identities without writing. The `--consumers` mode evaluates captured pin/lock evidence only and reports `live: "not-performed"`. See [M8 historical adoption and migration](docs/v2/m8-historical-adoption.md) for evidence schemas, states and operational limits.
 
-Repository resolution is explicit-first:
+## Configure a read-only V2 preview
 
-1. `--repository <owner/name>`
-2. `ROLLING_RELEASE_REPOSITORY`
-3. `TSS_REPO`
-4. `ROLLING_RELEASE_SOURCE_REPOSITORY`
-5. `GITHUB_REPOSITORY` (GitHub provider only)
+Use the V2 checkout with Node 26.15.1, pnpm 12.31.0 and Git. The published v1.3.3 image runs the old CLI. V2 has no published image or package in this guide. Use a trusted full checkout of the actual repository with tags, original commits and matching origin. Live planning requires a local branch named `main`. Fetch missing originals from the trusted forge before planning. A shallow clone, detached branch, inconsistent history or missing capability should block the job.
 
-Set `ROLLING_RELEASE_PROVIDER=source|github` explicitly, or let GitHub Actions select GitHub from `GITHUB_ACTIONS=true` and `GITHUB_REPOSITORY`. The Source adapter is read-only. Doctor uses `TSS_TOKEN` only when present; live planning uses the separate optional `TSS_READ_TOKEN` and never the writer token. GitHub reads use `GITHUB_TOKEN` or `GH_TOKEN` only for GET requests. Both providers accept alternate API roots through `TSS_FORGE_URL` and `GITHUB_API_URL` for controlled testing. Image probing is skipped unless `.rolling-release/config.json` sets `publishImage: true`; configured destinations and authorization then come from `ROLLING_RELEASE_REGISTRY_REPOSITORY` and `ROLLING_RELEASE_REGISTRY_AUTHORIZATION`, with the legacy Source OCI variables as fallbacks.
+A full main checkout alone can lack deleted squash heads. If the result is `MISSING_ORIGINAL_EVIDENCE`, inspect the private plan JSON for `details.commitSha`. Obtain that exact object from a trusted retained clone or a verified captured commit object in the evidence bundle. Check the full object identity before replay. A forge summary, title or patch is insufficient. If the original is unavailable, keep the result blocked.
+
+For captured replay, keep the reviewed evidence outside the checkout. Match its repository, source commit, Git format and provider to the checkout. No token is needed.
+
+```sh
+pnpm install --frozen-lockfile --ignore-scripts
+pnpm build
+node dist/src/cli.js plan --root /input/repo --repository lhajoosten/rolling-release --evidence /input/evidence.json --status-json
+```
+
+For a live public Source preview from the consumer repository, point `RR_CLI` at the absolute path of the built `dist/src/cli.js`. This is a shell variable in this example. The CLI does not read it.
+
+```sh
+ROLLING_RELEASE_PROVIDER=source node "$RR_CLI" plan --repository lhajoosten/lint-gate --live --status-json
+```
+
+Use `--status-json` as the final argument for the redacted status. Exit 0 can mean planned, pending or no release. Exit 1 means blocked. Inspect the code before retrying with the same inputs. Full `--json` may contain private subjects and evidence. Keep it out of public logs.
+
+### Workflow files
+
+For the first three examples, copy [plan.sh](examples/integrations/plan.sh) to `examples/integrations/plan.sh` in the workflow repository. Run on a dedicated Linux runner with Bash, Git, Node and npm. The helper verifies the checkout SHA and fetches a specific public V2 review commit into scratch space. It installs only production dependencies from the frozen lock with scripts disabled and runs the TypeScript CLI. Its pin identifies the review snapshot used to test these examples. Review and replace the pin with a reachable, qualified V2 revision before rollout. Allow outbound HTTPS to Source, npm and the selected forge API. The runner setup also needs access to its Node distribution. No example proposes, tags, pushes or publishes.
+
+| File and destination                                                                                          | Required inputs and minimum access                                                                                                                                                                                                                                                                                                | Qualification                                                                                                                                                                                             |
+| ------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Source](examples/integrations/source.ts) to `.source/workflows/rolling-release-preview.ts`                   | Manual on protected main. Source supplies the checkout, repository and head. Allow checkout and tag reads. Public API reads use no secret.                                                                                                                                                                                        | Validate with `src ci plan --json`. The example grants no push or PR creation permission.                                                                                                                 |
+| [GitHub Actions](examples/integrations/github-actions.yml) to `.github/workflows/rolling-release-preview.yml` | Run manually on main. Allow only contents and pull requests read access. The built-in job token is mapped only to the plan step.                                                                                                                                                                                                  | Native GitHub read path. No write jobs or personal access token required.                                                                                                                                 |
+| [Azure Pipelines](examples/integrations/azure-pipelines.yml) as a manually selected pipeline file             | The agent needs read access to its workflow checkout and a public Source repository selected by `sourceRepository`. No Azure service connection or system token passed to the script.                                                                                                                                             | Azure runs the preview. The example clones public Source main. Azure Repos evidence, tag creation and Azure releases are unsupported.                                                                     |
+| [Kubernetes Job](examples/integrations/kubernetes-job.yml) as a local manifest                                | Replace the deliberately invalid image with a verified V2 digest built from [the container recipe](container/Dockerfile). Mount a prepared read-only PVC at `/input` containing the full `repo/` including .git and reviewed `evidence.json`. Match the repository argument. UID 1000 must own the checkout and have read access. | Offline replay. The workload needs no service account token, registry push rights or forge network access. Configure a pull-only image secret externally if required. No cluster was used for validation. |
+
+The workflow helper requires `RR_EXPECTED_SHA` from the trusted checkout and the matching provider repository variable. These workflows set them automatically. Use a protected workflow definition and trusted code only. Never pass secrets to fork or untrusted PR jobs. Hosted execution and provider writes remain unqualified.
+
+### Environment and minimum permissions
+
+| Input                                        | When required                                                                                                                                                                                                      | Scope                                                                                                                                                        |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `ROLLING_RELEASE_PROVIDER`                   | Optional `source` or `github`. Default Source unless `GITHUB_ACTIONS=true` and `GITHUB_REPOSITORY` is set.                                                                                                         | Live provider selection only. Captured evidence retains its provider.                                                                                        |
+| `--repository`, `ROLLING_RELEASE_REPOSITORY` | Supply one exact `owner/name` identity. The flag wins, then the environment override, then provider defaults.                                                                                                      | Source falls back to `TSS_REPO` then `ROLLING_RELEASE_SOURCE_REPOSITORY`. GitHub falls back only to `GITHUB_REPOSITORY`.                                     |
+| `TSS_READ_TOKEN`                             | Optional Source live plan secret for authorized non-public reads.                                                                                                                                                  | Read only repository metadata, PRs, commits and releases. The planner never falls back to `TSS_TOKEN`.                                                       |
+| `TSS_TOKEN`                                  | Source doctor and migration reads when authentication is necessary.                                                                                                                                                | Use a read-only identity. Inspect policy and ref metadata only when needed. Token presence does not prove a protected invocation or write scope.             |
+| `GITHUB_TOKEN`, fallback `GH_TOKEN`          | Optional GitHub GET authentication for doctor, plan or migration.                                                                                                                                                  | Read repository metadata, contents, PRs and releases. A missing policy read must remain unverified.                                                          |
+| `TSS_FORGE_URL`, `GITHUB_API_URL`            | Optional trusted API root overrides.                                                                                                                                                                               | Keep provider defaults unless using a verified host. Never route a token to an endpoint supplied by a PR.                                                    |
+| `ROLLING_RELEASE_REGISTRY_REPOSITORY`        | Optional HTTPS destination such as `https://registry.example.org/team/tool` with `publishImage: true`. Legacy fallback is `ROLLING_RELEASE_SOURCE_OCI_REPOSITORY`.                                                 | No registry secret or permission is needed by `doctor`. It validates the destination locally and reports `unverified` without contacting the registry.       |
+| `ROLLING_RELEASE_REGISTRY_AUTHORIZATION`     | Only a caller explicitly invoking the registry adapter in authenticated mode passes a complete authorization header as a secret. Pair the legacy destination only with `ROLLING_RELEASE_SOURCE_OCI_AUTHORIZATION`. | Registry read only. An authenticated `GET /v2/` cannot prove push permission or image identity. Never provide registry credentials to the example workflows. |
+
+Source identity diagnostics consume runner evidence from `TSS_REPO`, `TANSTACK_SOURCE_REPOSITORY`, `TANSTACK_SOURCE_JOB_ID`, `TANSTACK_SOURCE_SHA`, `TANSTACK_SOURCE_REF` and `TANSTACK_SOURCE_EVENT`. The actor comes from `TSS_ACTOR`, `TANSTACK_SOURCE_ACTOR` or `ROLLING_RELEASE_SOURCE_CONTEXT_ACTOR`. A trusted wrapper supplies `ROLLING_RELEASE_SOURCE_CONTEXT_REF`, `ROLLING_RELEASE_SOURCE_CONTEXT_TRUST` and `ROLLING_RELEASE_SOURCE_CONTEXT_PROTECTED_INVOCATION`. Never synthesize these values to make doctor pass. No environment variable qualifies a writer.
+
+[Optional AI normalization](docs/v2/optional-normalization.md) defaults off. There is no CLI model switch or built-in API key variable. An independently authorized caller supplies the TanStack AI adapter, provider identifier, verified model list and request budget. The preferred model identifier is `gpt-6-luna` only if available. Keep provider inference credentials in that caller's secret manager. Hosted use requires independently authorized BYOK. Never forward a personal Codex session or subscription. Ordinary planning and frozen replay need no AI credential.
 
 ## Preserved deterministic behavior
 
 The pure V1.3.3 release core remains under `src/domain/`:
 
-| Merged PR title                                   | Effect from `v1.2.3`                                                    |
+| Verified commit subject                           | Effect from `v1.2.3`                                                    |
 | ------------------------------------------------- | ----------------------------------------------------------------------- |
 | `feat(export): add CSV export`                    | Minor → `v1.3.0`                                                        |
 | `fix(export): retain export settings`             | Patch → `v1.2.4`. Performance improvements and reverts also bump patch. |
 | `feat(api)!: remove the old endpoint`             | Major → `v2.0.0`. A breaking change before 1.0 bumps minor.             |
 | `docs: explain exports` or `chore: update checks` | Waits for the next releasable batch.                                    |
 
-The highest bump in a batch wins. Release membership is derived from Git history rather than forge response or merge order. Later milestones expose these rules through the read-only planner and proposal lifecycle.
+The highest bump in a batch wins. Release membership is derived from Git history rather than forge response or merge order. The planner uses verified original commit subjects. PR titles and bodies cannot supply release notes.
 
 ## Architecture and evidence
 

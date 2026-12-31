@@ -257,6 +257,7 @@ function parseTreeEntries(value: unknown): ProposalTreeEntry[] | null {
   return entries;
 }
 
+import { decodeNormalizations } from "../release-plan/normalization.ts";
 export function parseImmutableProposal(value: unknown): ImmutableProposalRecord | null {
   const data = record(value);
   if (data === null) return null;
@@ -268,5 +269,19 @@ export function parseImmutableProposal(value: unknown): ImmutableProposalRecord 
   if (inputs === null) return null;
   const treeEntries = parseTreeEntries(data.treeEntries);
   if (treeEntries === null) return null;
+  if (Object.hasOwn(data, "normalizations")) {
+    try {
+      const normalizations = decodeNormalizations(data.normalizations);
+      if (
+        normalizations.some(
+          (r) => r.repository !== identity.repository || r.objectFormat !== identity.objectFormat,
+        )
+      )
+        return null;
+      return { ...identity, files, inputs, treeEntries, normalizations };
+    } catch {
+      return null;
+    }
+  }
   return { ...identity, files, inputs, treeEntries };
 }

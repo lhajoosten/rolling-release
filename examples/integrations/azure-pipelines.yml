@@ -1,0 +1,27 @@
+# Azure runs the job. The application repository and native evidence are on Source.
+trigger: none
+pr: none
+parameters:
+  - name: sourceRepository
+    type: string
+    default: lhajoosten/rolling-release
+pool:
+  vmImage: ubuntu-24.04
+steps:
+  - checkout: self
+    persistCredentials: false
+  - task: UseNode@1
+    inputs:
+      version: "26.15.1"
+  - bash: |
+      set -euo pipefail
+      [[ "$TSS_REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]
+      script="$PWD/examples/integrations/plan.sh"
+      target=$(mktemp -d)
+      git clone --quiet --branch main "https://source.tanstack.com/@$TSS_REPO.git" "$target"
+      cd "$target"
+      RR_EXPECTED_SHA=$(git rev-parse HEAD) bash "$script"
+    displayName: Preview public Source main
+    env:
+      ROLLING_RELEASE_PROVIDER: source
+      TSS_REPO: ${{ parameters.sourceRepository }}

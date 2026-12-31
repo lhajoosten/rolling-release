@@ -1,3 +1,4 @@
+import { decodeNormalizations } from "./normalization.ts";
 import { isFullGitObjectId } from "../git/object-id.ts";
 import { canonicalJson } from "./planner.ts";
 import type {
@@ -230,7 +231,9 @@ function pullRequest(value: unknown, index: number): NativePullRequestEvidence {
 }
 
 export function parseReleasePlanEvidence(value: unknown): ReleasePlanEvidence {
+  const hasRecords = Object.hasOwn(record(value, "evidence"), "normalizations");
   const data = exact(value, "evidence", [
+    ...(hasRecords ? ["normalizations"] : []),
     "schema",
     "repository",
     "provider",
@@ -266,6 +269,7 @@ export function parseReleasePlanEvidence(value: unknown): ReleasePlanEvidence {
 
   return {
     schema: 1,
+    ...(hasRecords ? { normalizations: decodeNormalizations(data.normalizations) } : {}),
     repository: repository(data.repository, "repository"),
     provider: data.provider,
     releaseBranch: "main",

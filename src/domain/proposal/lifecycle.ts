@@ -1,3 +1,4 @@
+import type { FrozenSubject } from "../release-plan/normalization.ts";
 import { createHash } from "node:crypto";
 
 import type { ReleaseConfig } from "../config/release-config.ts";
@@ -104,6 +105,7 @@ export function makeProposalLifecycleBlocker(
 }
 
 export interface ImmutableProposalRecord {
+  readonly normalizations?: readonly FrozenSubject[];
   readonly schema: 1;
   readonly id: string;
   readonly repository: string;
@@ -250,9 +252,13 @@ export function makeImmutableProposal(
   validateReleaseContext(manifest, plan);
   validateProposalObjects(manifest);
 
+  const normalizations = plan.changes
+    .flatMap((c) => (c.normalization ? [c.normalization] : []))
+    .toSorted((a, b) => (a.sha < b.sha ? -1 : 1));
   const recordWithoutIdentity: Omit<ImmutableProposalRecord, "id"> = {
     schema: 1,
     repository: manifest.repository,
+    ...(normalizations.length ? { normalizations } : {}),
     stream: PROPOSAL_STREAM,
     baseline: manifest.plan.baseline,
     source: manifest.source,

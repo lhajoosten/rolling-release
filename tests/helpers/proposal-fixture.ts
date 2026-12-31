@@ -10,6 +10,7 @@ export const repository = "acme/widget";
 export const date = "2026-12-30";
 
 export interface FixtureOptions {
+  readonly subject?: string;
   readonly versions?: boolean;
   readonly crlf?: boolean;
   readonly executable?: boolean;
@@ -122,9 +123,9 @@ export async function proposalFixture(options: FixtureOptions = {}): Promise<Pro
       "utf8",
     );
     git("add", "package.json");
-    git("commit", "-m", "feat(export): add CSV export");
+    git("commit", "-m", options.subject ?? "feat(export): add CSV export");
   } else {
-    git("commit", "--allow-empty", "-m", "feat(export): add CSV export");
+    git("commit", "--allow-empty", "-m", options.subject ?? "feat(export): add CSV export");
   }
   const source = git("rev-parse", "HEAD");
   const tree = git("rev-parse", "HEAD^{tree}");
@@ -155,7 +156,7 @@ export async function proposalFixture(options: FixtureOptions = {}): Promise<Pro
             originalCommits: [
               {
                 sha: source,
-                subject: "feat(export): add CSV export",
+                subject: options.subject ?? "feat(export): add CSV export",
                 author: "alice",
                 gitAuthor: { name: "Fixture", email: "fixture@example.invalid" },
                 parents: [baseline],

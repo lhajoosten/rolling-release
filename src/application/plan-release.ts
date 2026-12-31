@@ -1,3 +1,4 @@
+import { renderSubject } from "../domain/release-plan/normalization.ts";
 import { createHash } from "node:crypto";
 
 import { parseReleaseConfig, releaseConfigPath } from "../domain/config/release-config.ts";
@@ -488,6 +489,7 @@ interface Progress {
   mainAnchor: string;
   readonly changes: ReleasePlanChange[];
   readonly originalOwners: Set<string>;
+  readonly frozen: Map<string, NonNullable<ReleasePlanEvidence["normalizations"]>[number]>;
 }
 
 function orderPulls(evidence: ReleasePlanEvidence, range: readonly string[]): Pull[] | Membership {
@@ -568,7 +570,7 @@ async function collectSubjects(
         : await ports.git.isAncestor(commit.sha, preLandingSha);
     if (alreadyLanded) return rejected("ASSOCIATION_CONFLICT");
     if (commit.parents.length > 1) continue;
-    const failure = classifyOriginal(changes, pull, commit);
+    const failure = classifyOriginal(context, progress, changes, pull, commit);
     if (failure) return failure;
   }
   if (changes.length === count) return rejected("MISSING_ORIGINAL_EVIDENCE");
@@ -576,13 +578,33 @@ async function collectSubjects(
   return null;
 }
 
+function conflictsWithOriginal(
+  { evidence, format }: LandingContext,
+  normalization: NonNullable<ReleasePlanEvidence["normalizations"]>[number],
+  commit: Pull["originalCommits"][number],
+) {
+  return (
+    normalization.provider !== evidence.provider ||
+    normalization.repository !== evidence.repository ||
+    normalization.original !== commit.subject ||
+    normalization.objectFormat !== format
+  );
+}
 function classifyOriginal(
+  context: LandingContext,
+  progress: Progress,
   changes: ReleasePlanChange[],
   pull: Pull,
   commit: Pull["originalCommits"][number],
 ): Membership | null {
+  const { frozen } = progress;
   if (isReleaseWrapper(commit.subject)) return rejected("RELEASE_WRAPPER_IN_RANGE");
-  const parsed = parseConventionalSubject(commit.subject);
+  const normalization = frozen.get(commit.sha);
+  if (normalization && conflictsWithOriginal(context, normalization, commit))
+    return rejected("EVIDENCE_INVALID");
+  frozen.delete(commit.sha);
+  const subject = normalization ? renderSubject(normalization) : commit.subject;
+  const parsed = parseConventionalSubject(subject);
   if (parsed === null)
     return {
       changes: [],
@@ -600,7 +622,8 @@ function classifyOriginal(
   changes.push({
     pullRequest: pull.number,
     commitSha: commit.sha,
-    subject: commit.subject,
+    subject,
+    ...(normalization ? { normalization } : {}),
     author: commit.author,
     section: parsed.section,
     breaking: parsed.breaking,
@@ -681,6 +704,16 @@ function checkLandingTree(
   return null;
 }
 
+function initialProgress({ baseline, evidence }: LandingContext): Progress {
+  return {
+    previousPR: null,
+    previousSha: baseline.commitSha,
+    mainAnchor: baseline.commitSha,
+    changes: [],
+    originalOwners: new Set<string>(),
+    frozen: new Map(evidence.normalizations?.map((r) => [r.sha, r])),
+  };
+}
 async function collectMembership(
   ports: ReleasePlanPorts,
   evidence: ReleasePlanEvidence,
@@ -699,18 +732,13 @@ async function collectMembership(
   const ordered = orderPulls(evidence, range);
   if (!Array.isArray(ordered)) return ordered;
   const context = { ports, evidence, baseline, range, format, commits };
-  const progress: Progress = {
-    previousPR: null,
-    previousSha: baseline.commitSha,
-    mainAnchor: baseline.commitSha,
-    changes: [],
-    originalOwners: new Set<string>(),
-  };
+  const progress = initialProgress(context);
   for (const pull of ordered) {
     const failure = await collectPull(context, progress, pull);
     if (failure) return failure;
     progress.previousPR = pull;
   }
+  if (progress.frozen.size > 0) return rejected("EVIDENCE_INVALID");
   if (progress.previousSha !== range.at(-1)) return rejected("ASSOCIATION_CONFLICT");
   const { changes } = progress;
   const sorted = changes.toSorted((left, right) => {
@@ -942,6 +970,7 @@ async function decidePlan(
   const baseline = resolution.baseline;
   const range = resolution.range;
   if (range.length === 0) {
+    if (evidence.normalizations) return failedPlan(facts, ["EVIDENCE_INVALID"]);
     if (baseline.commitSha !== evidence.source) return failedPlan(facts, ["GIT_UNAVAILABLE"]);
     return finish(facts, {
       status: "no-release",

@@ -1,0 +1,27 @@
+name: Rolling Release preview
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  pull-requests: read
+jobs:
+  plan:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select Node
+        run: |
+          source "$NVM_DIR/nvm.sh"
+          nvm install 26.15.1
+          echo "$(dirname "$(nvm which 26.15.1)")" >> "$GITHUB_PATH"
+      - name: Read the plan
+        env:
+          ROLLING_RELEASE_PROVIDER: github
+          RR_EXPECTED_SHA: ${{ github.sha }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash examples/integrations/plan.sh

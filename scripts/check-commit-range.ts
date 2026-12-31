@@ -59,6 +59,14 @@ for (const sha of commits.split("\n").filter(Boolean)) {
   }
 
   if (result.status !== 0) {
+    const subject = message.split("\n", 1)[0] ?? "";
+    console.error(
+      "Invalid subject at " +
+        sha +
+        " " +
+        JSON.stringify(subject) +
+        ". Use type(scope): imperative summary, optionally ! before the colon. Keep the body empty by default.",
+    );
     process.exitCode = 1;
   }
 }

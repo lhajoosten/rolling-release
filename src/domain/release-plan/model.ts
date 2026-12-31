@@ -56,6 +56,7 @@ export interface NativePullRequestEvidence {
 }
 
 export interface ReleasePlanEvidence {
+  readonly normalizations?: readonly FrozenSubject[];
   readonly schema: 1;
   readonly repository: string;
   readonly provider: ReleasePlanProvider;
@@ -166,6 +167,7 @@ export interface ReleasePlanBaseline {
 }
 
 export interface ReleasePlanChange {
+  readonly normalization?: FrozenSubject;
   readonly pullRequest: number;
   readonly commitSha: string;
   readonly subject: string;
@@ -222,3 +224,25 @@ export interface BlockedReleasePlan extends ReleasePlanResultBase {
 }
 
 export type ReleasePlanResult = PlannedReleasePlan | UnplannedReleasePlan | BlockedReleasePlan;
+
+export interface OriginalSubject {
+  readonly sha: string;
+  readonly original: string;
+  readonly objectFormat: GitObjectFormat;
+}
+export interface FrozenSubject extends OriginalSubject {
+  readonly schema: 1;
+  readonly prompt: "rr-subject-v1";
+  readonly repository: string;
+  readonly provider: "source" | "github";
+  readonly model: string;
+  readonly modelProvider: string;
+  readonly result: {
+    readonly sha: string;
+    readonly type: string;
+    readonly scope: string;
+    readonly breaking: boolean;
+    readonly summary: string;
+    readonly status: "normalized";
+  };
+}
