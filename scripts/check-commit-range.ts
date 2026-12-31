@@ -15,10 +15,14 @@ if (!values.from || !values.to) {
 }
 
 function git(args: readonly string[]): string {
-  return execFileSync("git", ["--no-pager", "--no-optional-locks", ...args], {
-    encoding: "utf8",
-    timeout: 10_000,
-  }).trim();
+  return execFileSync(
+    "git",
+    ["--no-replace-objects", "--no-pager", "--no-optional-locks", ...args],
+    {
+      encoding: "utf8",
+      timeout: 10_000,
+    },
+  ).trim();
 }
 
 if (git(["rev-parse", "--is-shallow-repository"]) === "true") {
@@ -44,11 +48,18 @@ const config = fileURLToPath(
   ),
 );
 
+// This exact README repair precedes the scope-policy transition at f59cd45.
+// The full object ID binds its original parent, tree and message. Never select
+// a policy by message, timestamp, branch name or a file from the commit.
+const repair = "4404f6477f7b34aef7733ca05b3417bd057f135c";
+const historical = fileURLToPath(new URL("../commitlint.v1.config.mjs", import.meta.url));
+
 for (const sha of commits.split("\n").filter(Boolean)) {
   const message = git(["show", "--no-patch", "--format=%B", sha, "--"]);
-  console.log(`Validating commit ${sha}`);
+  const policy = sha === repair ? historical : config;
+  console.log(`Validating commit ${sha}${sha === repair ? " under the V1 scope rule" : ""}`);
 
-  const result = spawnSync(process.execPath, [cli, "--config", config], {
+  const result = spawnSync(process.execPath, [cli, "--config", policy], {
     input: message,
     stdio: ["pipe", "inherit", "inherit"],
     timeout: 10_000,

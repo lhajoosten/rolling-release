@@ -124,3 +124,5 @@ pnpm verify
 ```
 
 `pnpm verify` runs formatting, type-aware lint, strict TypeScript, architecture checks, the test suite with coverage, CLI compilation and the documentation build. See [CONTRIBUTING.md](CONTRIBUTING.md) for focused tests and contribution rules.
+
+[Source self-release transition and remaining gates](docs/v2/source-transition.md)
