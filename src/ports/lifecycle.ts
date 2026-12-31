@@ -31,8 +31,13 @@ export type ProposalCreateResult =
 /** A qualified lifecycle adapter must implement conditional creation and authoritative read-back. */
 export interface ProposalLifecyclePort {
   readonly capabilities: ProposalLifecycleCapabilities;
+  /** Fresh native main OID after checking repository, writer and effective protection.
+   * Return null when the binding or permission cannot be proven. Never use local HEAD.
+   */
+  readProtectedHead(repository: string): Promise<string | null>;
   observe(request: ProposalObservationRequest): Promise<ProposalObservation>;
   observePublication?(request: ProposalObservationRequest): Promise<ProposalPublicationObservation>;
+  /** Atomically enforce the protected source and exclusive stream claim at mutation time. */
   create(request: ProposalCreateRequest): Promise<ProposalCreateResult>;
 }
 

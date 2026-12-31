@@ -107,6 +107,15 @@ export async function proposeRelease(
   return generatePrepared(ports, prepared, output);
 }
 
+/** Pin the provider even when offline planning would infer it from a capture. */
+export async function generateHostedProposal(ports: ReleaseProposalPorts) {
+  const prepared = await prepareProposal({ ...ports, providerSelected: true });
+  if (!prepared.ok) return prepared;
+  const generated = await generatePrepared(ports, prepared, null);
+  if (generated.status === "blocked") return { ok: false as const, result: generated };
+  return { ok: true as const, prepared, manifest: generated.manifest };
+}
+
 export function generatePrepared(
   ports: ReleaseProposalPorts,
   prepared: PreparedProposal,

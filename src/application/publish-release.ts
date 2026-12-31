@@ -1,3 +1,4 @@
+import { canonicalJson } from "../domain/release-plan/planner.ts";
 import {
   authorizeLanding,
   makeReleasePublicationBlocker,
@@ -30,7 +31,7 @@ import type {
   ReleasePublicationUseCasePorts,
 } from "../ports/publication.ts";
 import type { ReleaseAncestryEvidence } from "../domain/release/publication.ts";
-import { generatePrepared, prepareProposal } from "./propose-release.ts";
+import { generateHostedProposal } from "./propose-release.ts";
 
 type StageResult<T> =
   | { readonly ok: true; readonly value: T; readonly action: "created" | "existing" }
@@ -94,6 +95,16 @@ async function confirmPublication<T>(
   const after = await observeSafely(observe);
   const verified = reconcilePublicationObservation(after, matches, capabilities);
   if (verified.action === "noop") {
+    // The initial identity may not yet have an assigned release ID or tag object ID.
+    // A positive receipt binds those too. A lost response has no such evidence.
+    if (
+      (result.status === "created" || result.status === "existing") &&
+      canonicalJson(result.value) !== canonicalJson(verified.value)
+    )
+      return stageBlocked(
+        "PUBLICATION_CONFLICT",
+        "The mutation receipt contradicts the authoritative read-back.",
+      );
     const afterAuthority = await checkAuthority(authority);
     if (afterAuthority) return afterAuthority;
     return {
@@ -120,7 +131,10 @@ async function reconcileStage<T>(
 
   const initial = await observeSafely(observe);
   const decision = reconcilePublicationObservation(initial, matches, capabilities);
-  if (decision.action === "noop") return { ok: true, value: decision.value, action: "existing" };
+  if (decision.action === "noop") {
+    const afterRead = await checkAuthority(authority);
+    return afterRead ?? { ok: true, value: decision.value, action: "existing" };
+  }
   if (decision.action === "blocked") return { ok: false, blocker: decision.blocker };
 
   const beforeWrite = await checkAuthority(authority);
@@ -203,7 +217,8 @@ export async function publishRelease(
         actual,
       ),
     {
-      write: ports.publication.capabilities.createTag,
+      write:
+        ports.publication.capabilities.createTag && ports.publication.capabilities.publishRelease,
       consistentReads: ports.publication.capabilities.consistentReads,
     },
     authority,
@@ -268,10 +283,9 @@ export async function publishPreparedRelease(
   if (input === null) return blocked("LANDING_INVALID", "A publication input is required.");
   const failure = publicationReadiness(ports.publication);
   if (failure) return failure;
-  const prepared = await prepareProposal(ports);
-  if (!prepared.ok) return prepared.result;
-  const generated = await generatePrepared(ports, prepared, null);
-  if (generated.status === "blocked") return generated;
+  const generated = await generateHostedProposal(ports);
+  if (!generated.ok) return generated.result;
+  const { prepared } = generated;
 
   let expectedProposal: ImmutableProposalRecord;
   try {

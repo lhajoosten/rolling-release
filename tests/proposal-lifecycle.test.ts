@@ -133,6 +133,7 @@ function port(
     creates,
     port: {
       capabilities,
+      readProtectedHead: async () => source,
       observePublication: async () => ({ pending: false }),
       observe: async () =>
         observations[Math.min(index++, observations.length - 1)] ??
@@ -313,6 +314,7 @@ void test("M4 concurrent owners produce one transition and the other fails close
   let observationsIndex = 0;
   const candidate: ProposalLifecyclePort = {
     capabilities: qualified,
+    readProtectedHead: async () => source,
     observePublication: async () => ({ pending: false }),
     observe: async () =>
       observations[Math.min(observationsIndex++, observations.length - 1)] ??
@@ -403,6 +405,7 @@ void test("M5 missing publication visibility cannot grant another version", asyn
   const candidate = port([{ state: "absent" }], () => ({ status: "lost" }));
   const result = await reconcileProposalLifecycle(desired(), async () => source, {
     capabilities: qualified,
+    readProtectedHead: async () => source,
     observe: (request) => candidate.port.observe(request),
     create: (request) => candidate.port.create(request),
   });
@@ -434,6 +437,7 @@ void test("M4 Source lifecycle adapter exposes only explicit fail-closed outcome
   const record = desired();
 
   assert.equal(adapter.capabilities.createDraft, false);
+  assert.equal(await adapter.readProtectedHead(repository), null);
   assert.deepEqual(await adapter.observe({ repository, stream: "release/next" }), {
     state: "unknown",
     detail: "Hosted proposal writes are not qualified.",
@@ -569,4 +573,98 @@ void test("M4 unqualified reads cannot confirm even a matching ready proposal", 
   );
   assert.equal(result.action, "blocked");
   assert.equal(result.blocker.code, "PROPOSAL_UNKNOWN");
+});
+
+void test("M4-08 missing or withdrawn protected authority cannot create or reuse a draft", async () => {
+  const record = desired();
+  for (const state of [{ state: "absent" }, { state: "present", proposal: record }] as const) {
+    for (const authority of [
+      async () => null,
+      async () => {
+        throw new Error("unavailable");
+      },
+    ]) {
+      const candidate = port([state], () => ({ status: "lost" }));
+      const result = await reconcileProposalLifecycle(record, async () => source, {
+        ...candidate.port,
+        readProtectedHead: authority,
+      });
+      assert.equal(result.status, "blocked");
+      assert.equal(result.blockers[0]?.code, "PROPOSAL_UNKNOWN");
+      assert.equal(candidate.creates.length, 0);
+    }
+  }
+});
+
+void test("M4-04 native main advances during a lost create while the checkout stands still", async () => {
+  const record = desired();
+  const candidate = port([{ state: "absent" }, { state: "present", proposal: record }], () => ({
+    status: "lost",
+  }));
+  const result = await reconcileProposalLifecycle(record, async () => source, {
+    ...candidate.port,
+    readProtectedHead: async () => (candidate.creates.length === 0 ? source : "f".repeat(40)),
+  });
+  assert.equal(result.status, "blocked");
+  assert.equal(result.blockers[0]?.code, "STALE_PROPOSAL");
+  assert.equal(result.blockers[0]?.details?.proposal?.id, record.id);
+  assert.equal(candidate.creates.length, 1);
+});
+
+void test("M4-03 publication beginning before create or during readback prevents success", async () => {
+  const record = desired();
+  for (const transition of [2, 3]) {
+    const candidate = port([{ state: "absent" }, { state: "present", proposal: record }], () => ({
+      status: "created",
+      proposal: record,
+    }));
+    let reads = 0;
+    const result = await reconcileProposalLifecycle(record, async () => source, {
+      ...candidate.port,
+      observePublication: async () => ({ pending: ++reads === transition }),
+    });
+    assert.equal(result.status, "blocked");
+    assert.equal(result.blockers[0]?.code, "PUBLICATION_PENDING");
+    assert.equal(candidate.creates.length, transition === 2 ? 0 : 1);
+    if (transition === 3) assert.equal(result.blockers[0]?.details?.proposal?.id, record.id);
+  }
+});
+
+void test("M4-08 losing immutable refs during authorization must stop the mutation", async () => {
+  const record = desired();
+  const candidate = port([{ state: "absent" }], () => ({ status: "lost" }));
+  const capabilities = { ...qualified };
+  let reads = 0;
+  const result = await reconcileProposalLifecycle(record, async () => source, {
+    ...candidate.port,
+    capabilities,
+    readProtectedHead: async () => {
+      if (++reads === 2) capabilities.immutableRefs = false;
+      return source;
+    },
+  });
+  assert.equal(result.status, "blocked");
+  assert.equal(result.blockers[0]?.code, "PROPOSAL_WRITE_UNSUPPORTED");
+  assert.equal(candidate.creates.length, 0);
+});
+
+void test("M4 a contradictory native draft receipt cannot be hidden by a matching later read", async () => {
+  const record = desired();
+  for (const status of ["created", "existing"] as const) {
+    for (const mismatch of [
+      { head: source },
+      { tree: source },
+      { repository: "other/widget" },
+      { state: "closed" as const },
+    ]) {
+      const candidate = port([{ state: "absent" }, { state: "present", proposal: record }], () => ({
+        status,
+        proposal: { ...record, ...mismatch },
+      }));
+      const result = await reconcileProposalLifecycle(record, async () => source, candidate.port);
+      assert.equal(result.status, "blocked");
+      assert.equal(result.blockers[0]?.code, "PROPOSAL_CONFLICT");
+      assert.equal(candidate.creates.length, 1);
+    }
+  }
 });

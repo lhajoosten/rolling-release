@@ -288,8 +288,7 @@ function landingParents(
 function landingAuthor(landing: ReleaseLandingEvidence): LandingAuthorization | null {
   if (
     !landing.humanMerge ||
-    landing.merger.length === 0 ||
-    landing.merger.trim() !== landing.merger ||
+    !validApprovalActor(landing.merger) ||
     !Number.isSafeInteger(landing.requiredApprovals) ||
     landing.requiredApprovals < 0
   )
@@ -305,7 +304,12 @@ function landingAuthor(landing: ReleaseLandingEvidence): LandingAuthorization | 
 }
 
 export function validApprovalActor(actor: string): boolean {
-  return actor.length > 0 && actor.trim() === actor && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(actor);
+  return (
+    actor.length > 0 &&
+    actor.trim() === actor &&
+    !/\[(?:app|bot)\]$/iu.test(actor) &&
+    !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(actor)
+  );
 }
 
 function landingChecks(
@@ -320,7 +324,8 @@ function landingChecks(
       landing.approvals.some(
         (approval) => approval.sha !== expectedProposal.head || !validApprovalActor(approval.actor),
       ) ||
-      new Set(landing.approvals.map((approval) => approval.actor)).size < landing.requiredApprovals
+      new Set(landing.approvals.map((approval) => approval.actor.toLowerCase())).size <
+        landing.requiredApprovals
     )
       return blocked("LANDING_CONFLICT", "Current-head required approval is missing or stale.");
   }

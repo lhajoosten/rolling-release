@@ -1,3 +1,6 @@
+import { makeProposalLifecycleBlocker } from "../domain/proposal/lifecycle.ts";
+import { makeReleasePublicationBlocker } from "../domain/release/publication.ts";
+import { makeImagePublicationBlocker } from "../domain/image/publication.ts";
 import { repositoryIdentity } from "../domain/release-plan/identity.ts";
 import { captureOriginals } from "../adapters/source/originals.ts";
 import { createSourceForgePort } from "../adapters/source/forge.ts";
@@ -518,14 +521,8 @@ async function proposalLocation(
       runtime.stderr("Evidence is invalid; hosted proposal writes are blocked.\n");
       return null;
     }
-    if (provider === "ado" || captured.provider === "ado") {
-      runtime.stderr("Azure Repos hosted writes are unsupported.\n");
+    if (!writerSupported(provider, captured.provider, "propose", options.json, runtime))
       return null;
-    }
-    if (provider === "github" || captured.provider === "github") {
-      runtime.stderr("GitHub proposal writes are unsupported until qualified.\n");
-      return null;
-    }
   }
   return { root, repository, evidencePath };
 }
@@ -603,34 +600,53 @@ async function publicationInput(inputPath: string, runtime: CliRuntime) {
   return input;
 }
 
-async function publicationAllowed(
-  path: string,
+// A protected ref alone cannot make PR creation conditional on a particular main OID.
+// Keep this decision ahead of writer credentials, publication inputs and all mutation ports.
+const unsupportedWriters = {
+  github: {
+    propose:
+      "GitHub draft creation has no atomic expected-base condition. Immutable refs alone do not qualify the writer.",
+    publish:
+      "GitHub release publication requires independent proof of the protected human merge and immutable tag ownership.",
+    image:
+      "GitHub image publication requires a verified release and a qualified immutable registry.",
+  },
+  ado: {
+    propose:
+      "Azure Repos ref updates check oldObjectId, but draft creation cannot make an atomic claim on that main revision.",
+    publish:
+      "Azure Repos has no qualified immutable release receipt. A Git tag or successful pipeline is insufficient.",
+    image:
+      "Azure Repos image publication requires an independently verified release receipt and a qualified immutable registry.",
+  },
+} as const;
+
+function writerSupported(
   provider: ReleasePlanProvider,
-  stage: "publish" | "image",
+  captured: ReleasePlanProvider,
+  stage: "propose" | "publish" | "image",
+  json: boolean,
   runtime: CliRuntime,
-) {
-  const captured = await capturedEvidenceProvider(path);
-  if (!captured.ok) {
+): boolean {
+  if (provider !== captured) {
     runtime.stderr(
-      stage === "publish"
-        ? "Evidence is invalid; hosted publication is blocked.\n"
-        : "Evidence is invalid; hosted image publication is blocked.\n",
+      "Hosted writes are unsupported when the selected provider and evidence disagree.\n",
     );
     return false;
   }
-  if (provider === "ado" || captured.provider === "ado") {
-    runtime.stderr("Azure Repos hosted writes are unsupported.\n");
-    return false;
+  if (provider === "source") return true;
+  const detail = unsupportedWriters[provider][stage];
+  if (!json) runtime.stderr("Hosted operation unsupported. " + detail + "\n");
+  else {
+    const blocker =
+      stage === "propose"
+        ? makeProposalLifecycleBlocker("PROPOSAL_WRITE_UNSUPPORTED", { detail })
+        : stage === "publish"
+          ? makeReleasePublicationBlocker("PUBLICATION_UNSUPPORTED", { detail })
+          : makeImagePublicationBlocker("IMAGE_UNSUPPORTED", { detail });
+    runtime.stdout(JSON.stringify({ status: "blocked", blockers: [blocker] }, null, 2) + "\n");
   }
-  if (provider === "github" || captured.provider === "github") {
-    runtime.stderr(
-      stage === "publish"
-        ? "GitHub hosted publication is unsupported until qualified.\n"
-        : "GitHub image publication is unsupported until qualified.\n",
-    );
-    return false;
-  }
-  return true;
+  return false;
 }
 
 async function readPublicationCommand(
@@ -648,7 +664,16 @@ async function readPublicationCommand(
   if (!provider) return { ok: false, code: 1 } as const;
   const context = publicationContext(parsed.options, environment, runtime);
   if (!context) return { ok: false, code: 1 } as const;
-  if (!(await publicationAllowed(context.evidencePath, provider, stage, runtime)))
+  const captured = await capturedEvidenceProvider(context.evidencePath);
+  if (!captured.ok) {
+    runtime.stderr(
+      stage === "publish"
+        ? "Evidence is invalid; hosted publication is blocked.\n"
+        : "Evidence is invalid; hosted image publication is blocked.\n",
+    );
+    return { ok: false, code: 1 } as const;
+  }
+  if (!writerSupported(provider, captured.provider, stage, parsed.options.json, runtime))
     return { ok: false, code: 1 } as const;
   return { ok: true, options: parsed.options, environment, context } as const;
 }

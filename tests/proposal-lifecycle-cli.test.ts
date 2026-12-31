@@ -1,3 +1,6 @@
+import { createProposalLifecyclePorts } from "../src/cli/compose.ts";
+import { proposeHostedRelease } from "../src/application/proposal-lifecycle.ts";
+import { parseReleasePlanEvidence } from "../src/domain/release-plan/evidence.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -22,7 +25,7 @@ const qualified: ProposalLifecycleCapabilities = {
   closePullRequest: false,
 };
 
-function controlledPort(): {
+function controlledPort(head: string): {
   readonly port: ProposalLifecyclePort;
   readonly creates: readonly ProposalCreateRequest[];
   readonly current: () => ImmutableProposalRecord | null;
@@ -34,6 +37,7 @@ function controlledPort(): {
     current: () => current,
     port: {
       capabilities: qualified,
+      readProtectedHead: async () => head,
       observePublication: async () => ({ pending: false }),
       observe: async (): Promise<ProposalObservation> =>
         current === null ? { state: "absent" } : { state: "present", proposal: current },
@@ -125,7 +129,7 @@ void test("M4 CLI fails closed when Source write guarantees are unqualified", as
 
 void test("M4 public CLI replay creates one controlled draft and reuses the identical record", async () => {
   const fixture = await proposalFixture({ versions: false });
-  const controlled = controlledPort();
+  const controlled = controlledPort(fixture.source);
   try {
     const first = await invoke(fixture.root, fixture.evidencePath, controlled.port);
     const second = await invoke(fixture.root, fixture.evidencePath, controlled.port);
@@ -169,6 +173,50 @@ void test("M4 CLI rejects ambiguous write and output options", async () => {
 
     assert.equal(code, 1);
     assert.match(errors, /--enable-writes requires --write/u);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+void test("M4-04 a current checkout cannot authorize a stale native main", async () => {
+  const fixture = await proposalFixture({ versions: false });
+  try {
+    const controlled = controlledPort(fixture.source);
+    let reads = 0;
+    const result = await invoke(fixture.root, fixture.evidencePath, {
+      ...controlled.port,
+      readProtectedHead: async (repo) => {
+        assert.equal(repo, repository);
+        return ++reads === 1 ? fixture.source : "c".repeat(40);
+      },
+    });
+    assert.equal(result.code, 1);
+    assert.equal(JSON.parse(result.output).blockers[0].code, "STALE_PROPOSAL");
+    assert.equal(controlled.creates.length, 0);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+void test("a Source writer cannot adopt a replacement GitHub capture after CLI validation", async () => {
+  const fixture = await proposalFixture({ versions: false });
+  try {
+    const candidate = controlledPort(fixture.source);
+    const ports = createProposalLifecyclePorts(
+      fixture.root,
+      repository,
+      fixture.evidencePath,
+      {},
+      { lifecycle: candidate.port },
+    );
+    const original = parseReleasePlanEvidence(await ports.readEvidence());
+    fixture.git("remote", "set-url", "origin", "https://github.com/" + repository + ".git");
+    const result = await proposeHostedRelease(
+      { ...ports, readEvidence: async () => ({ ...original, provider: "github" }) },
+      true,
+    );
+    assert.equal(result.status, "blocked");
+    assert.equal(candidate.creates.length, 0);
   } finally {
     await fixture.cleanup();
   }

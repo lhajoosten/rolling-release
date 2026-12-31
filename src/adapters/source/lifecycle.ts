@@ -13,6 +13,7 @@ export function createSourceProposalLifecyclePort(): ProposalLifecyclePort {
       consistentReads: false,
       closePullRequest: false,
     },
+    readProtectedHead: async () => null,
     observe: async () => ({
       state: "unknown",
       detail: "Hosted proposal writes are not qualified.",

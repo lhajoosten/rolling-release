@@ -2,6 +2,7 @@ import {
   makeImmutableProposal,
   makeProposalLifecycleBlocker,
   proposalIdempotencyKey,
+  proposalContentEquals,
   releaseConfigDigest,
   reconcileProposalObservation,
   type BlockedProposalLifecycle,
@@ -17,7 +18,7 @@ import type {
   ProposalLifecyclePort,
   ReleaseLifecyclePorts,
 } from "../ports/lifecycle.ts";
-import { generatePrepared, prepareProposal } from "./propose-release.ts";
+import { generateHostedProposal } from "./propose-release.ts";
 
 function blocked(
   code: ProposalLifecycleBlockerCode,
@@ -65,23 +66,31 @@ function canCreate(port: ProposalLifecyclePort) {
   return capabilities.createDraft && capabilities.atomicCreate && capabilities.immutableRefs;
 }
 
-async function pendingPublication(
+async function checkAuthority(
   port: ProposalLifecyclePort,
   desired: ImmutableProposalRecord,
+  observed?: ImmutableProposalRecord,
 ): Promise<BlockedProposalLifecycle | null> {
-  if (port.observePublication === undefined) return blocked("PROPOSAL_UNKNOWN");
+  if (port.observePublication === undefined) return blocked("PROPOSAL_UNKNOWN", observed);
   try {
     const publication = await port.observePublication({
       repository: desired.repository,
       stream: desired.stream,
     });
-    if (publication.pending) return blocked("PUBLICATION_PENDING", undefined, publication.detail);
-    if (typeof publication.pending !== "boolean") return blocked("PROPOSAL_UNKNOWN");
+    if (publication.pending) return blocked("PUBLICATION_PENDING", observed, publication.detail);
+    if (typeof publication.pending !== "boolean") return blocked("PROPOSAL_UNKNOWN", observed);
+    const head = await port.readProtectedHead(desired.repository);
+    if (!canCreate(port)) return blocked("PROPOSAL_WRITE_UNSUPPORTED", observed);
+    if (!port.capabilities.consistentReads || head === null)
+      return blocked("PROPOSAL_UNKNOWN", observed);
+    return head === desired.source ? null : blocked("STALE_PROPOSAL", observed);
   } catch {
-    return blocked("PROPOSAL_UNKNOWN", undefined, "Publication status could not be read.");
+    return blocked(
+      "PROPOSAL_UNKNOWN",
+      observed,
+      "Protected source or publication status could not be verified.",
+    );
   }
-
-  return null;
 }
 
 /**
@@ -93,18 +102,34 @@ export async function reconcileProposalLifecycle(
   port: ProposalLifecyclePort,
 ): Promise<ProposalLifecycleResult> {
   if (!canCreate(port)) return blocked("PROPOSAL_WRITE_UNSUPPORTED");
-  const pending = await pendingPublication(port, desired);
-  if (pending) return pending;
+  if (!port.capabilities.consistentReads) return blocked("PROPOSAL_UNKNOWN");
   const initial = await observe(port, desired);
+  const authority = await checkAuthority(
+    port,
+    desired,
+    initial.state === "present" ? initial.proposal : undefined,
+  );
+  if (authority) return authority;
   const initialSource = await source(currentSource);
   const decision = reconcileProposalObservation(desired, initial, initialSource, port.capabilities);
   if (decision.action === "noop") return proposed("existing", decision.proposal);
   if (decision.action === "blocked") return { status: "blocked", blockers: [decision.blocker] };
 
   const beforeWrite = await source(currentSource);
-  if (beforeWrite === null || beforeWrite !== desired.source) return blocked("STALE_PROPOSAL");
+  if (beforeWrite !== desired.source) return blocked("STALE_PROPOSAL");
 
+  const changed = await checkAuthority(port, desired);
+  if (changed) return changed;
   const write = await createOnce(port, desired);
+  const failure = creationFailure(write, desired);
+  if (failure) return failure;
+  return verifyCreation(port, desired, currentSource, write.status);
+}
+
+function creationFailure(
+  write: ProposalCreateResult,
+  desired: ImmutableProposalRecord,
+): BlockedProposalLifecycle | null {
   if (write.status === "denied") return blocked("PROPOSAL_WRITE_DENIED", undefined, write.detail);
   if (write.status === "conflict")
     return blocked(
@@ -112,7 +137,18 @@ export async function reconcileProposalLifecycle(
       write.proposal,
       "Another writer created a conflicting proposal.",
     );
-  return verifyCreation(port, desired, currentSource, write.status);
+  if (
+    write.status !== "lost" &&
+    (!proposalContentEquals(desired, write.proposal) ||
+      (write.proposal.state !== "open" &&
+        !(write.status === "existing" && write.proposal.state === "ready")))
+  )
+    return blocked(
+      "PROPOSAL_CONFLICT",
+      undefined,
+      "The returned draft contradicts the requested proposal.",
+    );
+  return null;
 }
 
 async function createOnce(
@@ -133,6 +169,12 @@ async function verifyCreation(
   status: ProposalCreateResult["status"],
 ): Promise<ProposalLifecycleResult> {
   const after = await observe(port, desired);
+  const authority = await checkAuthority(
+    port,
+    desired,
+    after.state === "present" ? after.proposal : undefined,
+  );
+  if (authority) return authority;
   const afterSource = await source(currentSource);
   if (after.state === "unknown") return blocked("PROPOSAL_UNKNOWN", undefined, after.detail);
   if (afterSource === null || afterSource !== desired.source)
@@ -172,11 +214,9 @@ export async function proposeHostedRelease(
     return blocked("PROPOSAL_WRITE_UNSUPPORTED");
   if (!ports.lifecycle.capabilities.consistentReads) return blocked("PROPOSAL_UNKNOWN");
 
-  const prepared = await prepareProposal(ports);
-  if (!prepared.ok) return prepared.result;
-
-  const generated = await generatePrepared(ports, prepared, null);
-  if (generated.status === "blocked") return generated;
+  const generated = await generateHostedProposal(ports);
+  if (!generated.ok) return generated.result;
+  const { prepared } = generated;
 
   let desired: ImmutableProposalRecord;
   try {

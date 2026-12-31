@@ -93,6 +93,10 @@ async function verifySafely(
   }
 }
 
+function contradictsReceipt<T>(result: ImageWriteResult<T>, matches: (actual: T) => boolean) {
+  return "value" in result && result.value !== undefined && !matches(result.value);
+}
+
 async function confirmImageStage<T>(
   observe: () => Promise<ImageObservation<T>>,
   matches: (actual: T) => boolean,
@@ -101,7 +105,8 @@ async function confirmImageStage<T>(
   const after = await observeSafely(observe);
   if (after.state === "unknown") return stageBlocked("IMAGE_UNKNOWN");
   if (after.state === "present") {
-    if (!matches(after.value)) return stageBlocked("IMAGE_CONFLICT");
+    if (!matches(after.value) || contradictsReceipt(result, matches))
+      return stageBlocked("IMAGE_CONFLICT");
     return {
       ok: true,
       value: after.value,
@@ -374,7 +379,7 @@ export async function publishPreparedImage(
 ): Promise<ReleaseProposalResult | ImagePublicationResult> {
   if (!enableWrites) return blocked("IMAGE_WRITES_DISABLED");
 
-  const prepared = await prepareProposal(ports);
+  const prepared = await prepareProposal({ ...ports, providerSelected: true });
   if (!prepared.ok) return prepared.result;
   if (prepared.config.publishImage !== true) return blocked("IMAGE_DISABLED");
   const parsed = validateImagePublicationInput(input);

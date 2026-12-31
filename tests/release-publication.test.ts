@@ -718,3 +718,96 @@ void test("M5 cannot count a blank or padded reviewer as a second approval", () 
     assert.equal(result.ok, false);
   }
 });
+
+void test("M5 actor aliases and explicit automation identities cannot supply independent human review", () => {
+  const initial = landingEvidence();
+  for (const change of [
+    { merger: "automation[bot]" },
+    { merger: "helper[app]" },
+    { merger: "a\nb" },
+    { approvals: [{ sha: proposalHead, actor: "helper[bot]" }] },
+    {
+      requiredApprovals: 2,
+      approvals: [...initial.approvals, { sha: proposalHead, actor: "REVIEWER" }],
+    },
+  ]) {
+    const result = authorizeLanding(
+      { proposal, landing: { ...initial, ...change } },
+      proposal,
+      commit(),
+      { sourceToPrevious: true, previousToLanding: true, proposalToLanding: true },
+    );
+    assert.equal(result.ok, false, JSON.stringify(change));
+  }
+});
+
+void test("M5 mismatching native tag object and release IDs cannot be replaced by a different readback", async () => {
+  for (const stage of ["tag", "release"]) {
+    const candidate = ports(
+      [{ state: "absent" }, { state: "present", value: tagRecord() }],
+      [{ state: "absent" }, { state: "present", value: releaseRecord() }],
+      () => ({
+        status: "created",
+        value: stage === "tag" ? { ...tagRecord(), objectSha: source } : tagRecord(),
+      }),
+      () => ({ status: "existing", value: { ...releaseRecord(), id: "different" } }),
+    );
+    const result = await publishRelease(
+      { proposal, landing: landingEvidence() },
+      proposal,
+      candidate.ports,
+      async () => true,
+    );
+    assert.equal(result.status, "blocked", stage);
+    assert.equal(result.blockers[0]?.code, "PUBLICATION_CONFLICT");
+    assert.equal(candidate.releaseCreates.length, stage === "tag" ? 0 : 1);
+  }
+});
+
+void test("M5 a provider without vendor publication cannot create an orphan release tag", async () => {
+  const candidate = ports(
+    [{ state: "absent" }, { state: "present", value: tagRecord() }],
+    [{ state: "absent" }],
+    () => ({ status: "created", value: tagRecord() }),
+    () => ({ status: "denied" }),
+  );
+  const publication = {
+    ...candidate.ports.publication,
+    capabilities: { ...capabilities, publishRelease: false },
+  };
+  const result = await publishRelease(
+    input(),
+    proposal,
+    { ...candidate.ports, publication },
+    async () => true,
+  );
+  assert.equal(result.status, "blocked");
+  assert.equal(result.blockers[0]?.code, "PUBLICATION_UNSUPPORTED");
+  assert.equal(candidate.tagCreates.length, 0);
+});
+
+void test("M5 authority lost during an existing release read invalidates replay", async () => {
+  const candidate = ports(
+    [{ state: "present", value: tagRecord() }],
+    [{ state: "present", value: releaseRecord() }],
+    () => ({ status: "denied" }),
+    () => ({ status: "denied" }),
+  );
+  let authorized = true;
+  const publication = {
+    ...candidate.ports.publication,
+    observeRelease: async () => {
+      authorized = false;
+      return { state: "present" as const, value: releaseRecord() };
+    },
+  };
+  const result = await publishRelease(
+    input(),
+    proposal,
+    { ...candidate.ports, publication },
+    async () => authorized,
+  );
+  assert.equal(result.status, "blocked");
+  assert.equal(result.blockers[0]?.code, "LANDING_STALE");
+  assert.equal(candidate.releaseCreates.length, 0);
+});

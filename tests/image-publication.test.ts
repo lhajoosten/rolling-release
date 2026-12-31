@@ -632,3 +632,18 @@ void test("M6 runtime version must be the exact release version", () => {
     null,
   );
 });
+
+void test("M6 a contradictory manifest receipt cannot be replaced by a different read-back", async () => {
+  for (const status of ["created", "existing", "conflict"] as const) {
+    const candidate = makePorts({
+      upload: () => ({ status, value: { ...manifest(), digest: "sha256:" + "0".repeat(64) } }),
+    });
+    const result = await publishImage(input(), candidate.ports, {
+      enabled: true,
+      enableWrites: true,
+    });
+    assert.equal(result.status, "archive-built", status);
+    assert.equal(result.blockers[0]?.code, "IMAGE_CONFLICT");
+    assert.equal(candidate.uploads.length, 1);
+  }
+});
