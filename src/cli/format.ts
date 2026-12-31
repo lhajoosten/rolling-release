@@ -1,4 +1,5 @@
 import type { DoctorReport } from "../domain/doctor/model.ts";
+import type { ImagePublicationResult } from "../domain/image/publication.ts";
 import type { ReleasePlanResult } from "../domain/release-plan/model.ts";
 import type { ProposalLifecycleResult } from "../domain/proposal/lifecycle.ts";
 import type { ReleaseProposalResult } from "../domain/proposal/model.ts";
@@ -88,6 +89,20 @@ export function renderHumanLifecycleProposal(
   return `${lines.join("\n")}\n`;
 }
 
+function appendStageBlocker(
+  lines: string[],
+  blocker: {
+    readonly code: string;
+    readonly message: string;
+    readonly retryable?: boolean;
+    readonly safeAction?: string;
+  },
+) {
+  lines.push(`- ${blocker.code}: ${blocker.message}`);
+  if (blocker.retryable !== undefined && blocker.safeAction !== undefined)
+    lines.push(`  Retryable: ${yesNo(blocker.retryable)}; ${blocker.safeAction}`);
+}
+
 function appendPublicationBlockers(
   lines: string[],
   result: ReleaseProposalResult | ReleasePublicationResult,
@@ -95,9 +110,7 @@ function appendPublicationBlockers(
   if (result.status === "blocked" && result.blockers.length > 0) {
     lines.push("", "Blockers:");
     for (const blocker of result.blockers) {
-      lines.push(`- ${blocker.code}: ${blocker.message}`);
-      if ("retryable" in blocker)
-        lines.push(`  Retryable: ${yesNo(blocker.retryable)}; ${blocker.safeAction}`);
+      appendStageBlocker(lines, blocker);
       if (blocker.details?.detail !== undefined)
         lines.push(`  Detail: ${safeCliToken(blocker.details.detail)}`);
     }
@@ -119,6 +132,44 @@ export function renderHumanPublication(
     );
   }
   appendPublicationBlockers(lines, result);
+  return `${lines.join("\n")}\n`;
+}
+
+function appendImageBlockers(
+  lines: string[],
+  result: Extract<
+    ReleaseProposalResult | ImagePublicationResult,
+    { readonly blockers: readonly unknown[] }
+  >,
+): void {
+  if (!result.blockers.length) return;
+  lines.push("", "Blockers:");
+  for (const blocker of result.blockers) appendStageBlocker(lines, blocker);
+}
+
+export function renderHumanImage(result: ReleaseProposalResult | ImagePublicationResult): string {
+  if (result.status === "proposed" && "manifest" in result) return renderHumanProposal(result);
+
+  const lines = ["Rolling Release image publication", `Status: ${result.status.toUpperCase()}`];
+  if (result.status === "image-verified") {
+    lines.push(
+      `Repository: ${result.archive.repository}`,
+      `Tag: ${result.archive.tag}`,
+      `Digest: ${result.manifest.digest}`,
+      `Action: ${result.action}`,
+    );
+  }
+  if (result.status === "archive-built" || result.status === "image-uploaded") {
+    lines.push(`Archive: ${result.archive.archiveSha256}`, `Action: ${result.action}`);
+    if (result.status === "image-uploaded") lines.push(`Digest: ${result.manifest.digest}`);
+  }
+  if (
+    result.status === "blocked" ||
+    result.status === "archive-built" ||
+    result.status === "image-uploaded"
+  ) {
+    appendImageBlockers(lines, result);
+  }
   return `${lines.join("\n")}\n`;
 }
 

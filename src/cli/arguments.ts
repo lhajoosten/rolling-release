@@ -46,6 +46,20 @@ export type ParsedPublishArguments =
   | { readonly ok: true; readonly options: PublishOptions }
   | { readonly ok: false; readonly error: string };
 
+export interface ImageOptions {
+  readonly json: boolean;
+  readonly help: boolean;
+  readonly root: string | undefined;
+  readonly repository: string | undefined;
+  readonly evidence: string | undefined;
+  readonly input: string | undefined;
+  readonly enableWrites: boolean;
+}
+
+export type ParsedImageArguments =
+  | { readonly ok: true; readonly options: ImageOptions }
+  | { readonly ok: false; readonly error: string };
+
 export function safeCliToken(value: string): string {
   const normalized = value.replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, "?");
   return normalized.length > 64 ? `${normalized.slice(0, 61)}...` : normalized;
@@ -232,7 +246,18 @@ function publicationFlag(value: string) {
       return null;
   }
 }
+export function parseImageArguments(args: readonly string[]): ParsedImageArguments {
+  return publicationArguments(args, "image");
+}
+
 export function parsePublishArguments(args: readonly string[]): ParsedPublishArguments {
+  return publicationArguments(args, "publish");
+}
+
+function publicationArguments(
+  args: readonly string[],
+  command: "image" | "publish",
+): ParsedPublishArguments {
   let state: PublishOptions = {
     json: false,
     help: false,
@@ -256,7 +281,7 @@ export function parsePublishArguments(args: readonly string[]): ParsedPublishArg
       index = value.next;
       continue;
     }
-    return { ok: false, error: `Unknown publish option: ${safeCliToken(argument)}` };
+    return { ok: false, error: `Unknown ${command} option: ${safeCliToken(argument)}` };
   }
   return { ok: true, options: state };
 }

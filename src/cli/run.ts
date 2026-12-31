@@ -1,3 +1,4 @@
+import type { PublishOptions } from "./arguments.ts";
 import { findPackageJSON } from "node:module";
 import { readFile } from "node:fs/promises";
 import { isAbsolute, resolve, sep } from "node:path";
@@ -5,12 +6,16 @@ import { runDoctor } from "../application/doctor.ts";
 import { planRelease } from "../application/plan-release.ts";
 import { proposeRelease } from "../application/propose-release.ts";
 import { proposeHostedRelease } from "../application/proposal-lifecycle.ts";
+import { publishPreparedImage } from "../application/publish-image.ts";
 import { publishPreparedRelease } from "../application/publish-release.ts";
 import { makeBlocker } from "../domain/doctor/model.ts";
 import { parseUniqueJson } from "../domain/config/unique-json.ts";
 import { parseReleasePublicationInput } from "../domain/release/publication-parser.ts";
+import type { ImagePublicationResult } from "../domain/image/publication.ts";
+import type { ReleaseProposalResult } from "../domain/proposal/model.ts";
 import type { ReleasePublicationInput } from "../domain/release/publication.ts";
 import type { Clock } from "../ports/doctor.ts";
+import type { ImagePublicationPort } from "../ports/image.ts";
 import type { ReleasePlanPorts } from "../ports/release-plan.ts";
 import type { ProposalLifecyclePort } from "../ports/lifecycle.ts";
 import type {
@@ -23,6 +28,7 @@ import {
   type PlanOptions,
   type ProposeOptions,
   parseDoctorArguments,
+  parseImageArguments,
   parsePlanArguments,
   parseProposeArguments,
   parsePublishArguments,
@@ -31,6 +37,7 @@ import {
 import {
   configuredRepository,
   createDoctorPorts,
+  createImageUseCasePorts,
   createLivePlanPorts,
   createPlanPorts,
   createProposalLifecyclePorts,
@@ -38,6 +45,7 @@ import {
   createProposalPorts,
 } from "./compose.ts";
 import {
+  renderHumanImage,
   renderHumanLifecycleProposal,
   renderHumanPublication,
   renderHumanProposal,
@@ -57,6 +65,7 @@ Commands:
   plan      Compute a read-only deterministic release plan from captured or live evidence
   propose   Generate an exact tree or reconcile an immutable hosted proposal
   publish   Verify an exact landing and reconcile tag/release publication
+  image     Reconcile the optional image archive, registry and runtime stages
 
 Options:
   --help    Show this help
@@ -128,6 +137,23 @@ Options:
   --help                 Show this help
 `;
 
+const imageHelp = `Usage:
+  release-log image [options]
+
+Uses the reviewed plan configuration and an exact M5 release record to reconcile
+archive, registry and pulled-runtime stages independently. No image operation is
+performed when publishImage is false or a required guarantee is unproven.
+
+Options:
+  --root <path>          Repository checkout to inspect (default: current directory)
+  --repository <owner/name>  Exact Source repository to inspect
+  --evidence <path>      Captured release-plan evidence JSON (required)
+  --input <path>         Immutable M5 release record and image build input JSON
+  --enable-writes        Explicit protected authorization for registry writes
+  --json                 Print the versioned machine-readable result
+  --help                 Show this help
+`;
+
 export interface CliRuntime {
   readonly cwd?: string;
   readonly env?: NodeJS.ProcessEnv;
@@ -138,6 +164,10 @@ export interface CliRuntime {
   readonly publicationGit?: ReleasePublicationGitPort;
   readonly publicationAuthority?: ReleasePublicationAuthorityPort;
   readonly publicationInput?: ReleasePublicationInput;
+  readonly image?: ImagePublicationPort;
+  readonly imageRelease?: ReleasePublicationPort;
+  readonly imageSourceGit?: ReleasePublicationGitPort;
+  readonly imageInput?: unknown;
   readonly stdout: (text: string) => void;
   readonly stderr: (text: string) => void;
 }
@@ -415,6 +445,35 @@ async function runProposeCommand(args: readonly string[], runtime: CliRuntime): 
   }
 }
 
+function publicationContext(
+  options: PublishOptions,
+  environment: NodeJS.ProcessEnv,
+  runtime: CliRuntime,
+) {
+  const { repository, root } = commandLocation(options, environment, runtime);
+  if (repository === undefined) return null;
+  if (options.evidence === undefined) {
+    runtime.stderr("Evidence is required (use --evidence <path>).\n");
+    return null;
+  }
+  if (options.input === undefined) {
+    runtime.stderr("Input is required (use --input <path>).\n");
+    return null;
+  }
+
+  const evidencePath = resolve(root, options.evidence);
+  const inputPath = resolve(root, options.input);
+  return { repository, root, evidencePath, inputPath };
+}
+
+async function readImageInput(inputPath: string): Promise<unknown> {
+  try {
+    return parseUniqueJson(await readFile(inputPath, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
 async function publicationInput(inputPath: string, runtime: CliRuntime) {
   let input: ReleasePublicationInput | null = runtime.publicationInput ?? null;
   if (input === null) {
@@ -429,23 +488,30 @@ async function publicationInput(inputPath: string, runtime: CliRuntime) {
   return input;
 }
 
-async function runPublishCommand(args: readonly string[], runtime: CliRuntime): Promise<number> {
-  const parsed = readCommand(parsePublishArguments(args), publishHelp, runtime);
-  if (!parsed.ok) return parsed.code;
+function readPublicationCommand(
+  args: readonly string[],
+  runtime: CliRuntime,
+  stage: "publish" | "image",
+) {
+  const parsed =
+    stage === "publish"
+      ? readCommand(parsePublishArguments(args), publishHelp, runtime)
+      : readCommand(parseImageArguments(args), imageHelp, runtime);
+  if (!parsed.ok) return parsed;
   const environment = runtime.env ?? process.env;
-  const { repository, root } = commandLocation(parsed.options, environment, runtime);
-  if (repository === undefined) return 1;
-  if (parsed.options.evidence === undefined) {
-    runtime.stderr("Evidence is required (use --evidence <path>).\n");
-    return 1;
-  }
-  if (parsed.options.input === undefined) {
-    runtime.stderr("Input is required (use --input <path>).\n");
-    return 1;
-  }
+  const context = publicationContext(parsed.options, environment, runtime);
+  if (!context) return { ok: false, code: 1 } as const;
+  return { ok: true, options: parsed.options, environment, context } as const;
+}
 
-  const evidencePath = resolve(root, parsed.options.evidence);
-  const inputPath = resolve(root, parsed.options.input);
+async function runPublishCommand(args: readonly string[], runtime: CliRuntime): Promise<number> {
+  const command = readPublicationCommand(args, runtime, "publish");
+  if (!command.ok) return command.code;
+  const {
+    context: { repository, root, evidencePath, inputPath },
+    options,
+    environment,
+  } = command;
   const input = await publicationInput(inputPath, runtime);
   const controller = new AbortController();
   const cancel = () => controller.abort();
@@ -460,14 +526,51 @@ async function runPublishCommand(args: readonly string[], runtime: CliRuntime): 
         authority: runtime.publicationAuthority,
       }),
       input,
-      parsed.options.enableWrites,
+      options.enableWrites,
     );
-    if (parsed.options.json) runtime.stdout(`${JSON.stringify(result, null, 2)}\n`);
+    if (options.json) runtime.stdout(`${JSON.stringify(result, null, 2)}\n`);
     else runtime.stdout(renderHumanPublication(result));
     return result.status === "blocked" ? 1 : 0;
   } catch (error) {
     const message = error instanceof Error ? error.message : "unknown error";
     runtime.stderr(`publish: ${safeCliToken(message)}\n`);
+    return 1;
+  } finally {
+    process.off("SIGTERM", cancel);
+    process.off("SIGINT", cancel);
+  }
+}
+
+async function runImageCommand(args: readonly string[], runtime: CliRuntime): Promise<number> {
+  const command = readPublicationCommand(args, runtime, "image");
+  if (!command.ok) return command.code;
+  const {
+    context: { repository, root, evidencePath, inputPath },
+    options,
+    environment,
+  } = command;
+  const input = runtime.imageInput ?? (await readImageInput(inputPath));
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  process.on("SIGTERM", cancel);
+  process.on("SIGINT", cancel);
+  try {
+    const result: ReleaseProposalResult | ImagePublicationResult = await publishPreparedImage(
+      createImageUseCasePorts(root, repository, evidencePath, environment, {
+        signal: controller.signal,
+        image: runtime.image,
+        release: runtime.imageRelease,
+        sourceGit: runtime.imageSourceGit,
+      }),
+      input,
+      options.enableWrites,
+    );
+    if (options.json) runtime.stdout(`${JSON.stringify(result, null, 2)}\n`);
+    else runtime.stdout(renderHumanImage(result));
+    return result.status === "image-verified" ? 0 : 1;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "unknown error";
+    runtime.stderr(`image: ${safeCliToken(message)}\n`);
     return 1;
   } finally {
     process.off("SIGTERM", cancel);
@@ -486,6 +589,7 @@ export async function runCli(args: readonly string[], runtime: CliRuntime): Prom
   if (command === "plan") return runPlanCommand(args.slice(1), runtime);
   if (command === "propose") return runProposeCommand(args.slice(1), runtime);
   if (command === "publish") return runPublishCommand(args.slice(1), runtime);
+  if (command === "image") return runImageCommand(args.slice(1), runtime);
   runtime.stderr(`Unknown command: ${safeCliToken(command)}\n`);
   return 1;
 }

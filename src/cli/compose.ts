@@ -5,6 +5,7 @@ import { collectReleaseEvidence } from "../application/collect-release-evidence.
 import { createCiPort } from "../adapters/ci.ts";
 import { systemClock } from "../adapters/clock.ts";
 import { createGitPort } from "../adapters/git.ts";
+import { createUnsupportedImagePublicationPort } from "../adapters/image.ts";
 import { createReleaseGitPort } from "../adapters/release-git.ts";
 import { createProposalPort } from "../adapters/proposal.ts";
 import { createRegistryPort } from "../adapters/registry.ts";
@@ -17,6 +18,7 @@ import {
 } from "../adapters/source/publication.ts";
 import { createWorkspacePort } from "../adapters/workspace.ts";
 import type { Clock, DoctorPorts } from "../ports/doctor.ts";
+import type { ImagePublicationPort, PreparedImagePublicationPorts } from "../ports/image.ts";
 import type { ReleasePlanPorts } from "../ports/release-plan.ts";
 import type { ReleaseProposalPorts } from "../ports/proposal.ts";
 import type { ProposalLifecyclePort, ReleaseLifecyclePorts } from "../ports/lifecycle.ts";
@@ -161,5 +163,30 @@ export function createPublicationUseCasePorts(
     publication: publication ?? createSourcePublicationPort(),
     publicationGit: publicationGit ?? createSourcePublicationGitPort(root, repository),
     authority: authority ?? createSourcePublicationAuthorityPort(),
+  };
+}
+
+export function createImageUseCasePorts(
+  root: string,
+  repository: string,
+  evidencePath: string,
+  environment: NodeJS.ProcessEnv = process.env,
+  {
+    signal,
+    image,
+    release,
+    sourceGit,
+  }: {
+    readonly signal?: AbortSignal | undefined;
+    readonly image?: ImagePublicationPort | undefined;
+    readonly release?: ReleasePublicationPort | undefined;
+    readonly sourceGit?: ReleasePublicationGitPort | undefined;
+  } = {},
+): PreparedImagePublicationPorts {
+  return {
+    ...createProposalPorts(root, repository, evidencePath, environment, signal),
+    image: image ?? createUnsupportedImagePublicationPort(),
+    release: release ?? createSourcePublicationPort(),
+    sourceGit: sourceGit ?? createSourcePublicationGitPort(root, repository),
   };
 }
