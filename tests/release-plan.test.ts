@@ -281,7 +281,7 @@ void test("Given malformed evidence, When decoded, Then it fails closed", () => 
     ["array evidence", [], /must be an object/u],
     ["string evidence", "evidence", /must be an object/u],
     ["date format", { ...valid, date: "2026-1-1" }, /YYYY-MM-DD/u],
-    ["provider", { ...valid, provider: "github" }, /provider/u],
+    ["provider", { ...valid, provider: "ado" }, /provider/u],
     ["release branch", { ...valid, releaseBranch: "trunk" }, /releaseBranch/u],
     ["published array", { ...valid, publishedReleases: {} }, /publishedReleases/u],
     ["pull array", { ...valid, pullRequests: {} }, /pullRequests/u],

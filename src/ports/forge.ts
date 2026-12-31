@@ -69,3 +69,12 @@ export interface SourceForgePort extends ForgeContractPort {
   commitExists(repository: string, sha: string): Promise<ForgeReadResult<"exists" | "missing">>;
   commitTree(repository: string, sha: string): Promise<ForgeReadResult<string>>;
 }
+
+export interface GithubForgePort extends ForgeContractPort {
+  readonly kind: "github";
+  readBranchRules(): Promise<ForgeReadResult<unknown>>;
+  readTagRules(): Promise<ForgeReadResult<unknown>>;
+  readReleases(): Promise<ForgeReadResult<unknown>>;
+  commitExists(repository: string, sha: string): Promise<ForgeReadResult<"exists" | "missing">>;
+  commitTree(repository: string, sha: string): Promise<ForgeReadResult<string>>;
+}

@@ -2,7 +2,7 @@
 
 Rolling Release is a deterministic, PR-based release tool. Its V2 work begins from the frozen, published V1.3.3 behavior and rebuilds the release lifecycle as a strict TypeScript modular monolith.
 
-> **V2 M6 status:** this branch provides the V1.3.3 evidence baseline, strict domain/application/ports/adapters/CLI boundaries, read-only `doctor` and deterministic `plan` commands, transactional local proposal generation, fail-closed immutable proposal reconciliation, verified merge-to-tag/vendor-release reconciliation, and independent image archive/registry/runtime reconciliation. Hosted Source writes, publication, and OCI guarantees remain unqualified.
+> **V2 M7 status:** this branch provides the V1.3.3 evidence baseline, strict domain/application/ports/adapters/CLI boundaries, read-only `doctor` and deterministic `plan` commands, transactional local proposal generation, fail-closed immutable proposal reconciliation, verified merge-to-tag/vendor-release reconciliation, independent image archive/registry/runtime reconciliation, and read-only Source/GitHub provider parity. Hosted writes, publication, OCI, and hosted SHA-256 guarantees remain unqualified.
 
 ![Rolling Release prepares a release PR with a changelog and tags the merged commit.](docs/assets/rolling-release-header.webp)
 
@@ -29,7 +29,7 @@ node src/cli.ts image --repository lhajoosten/rolling-release --evidence ./plan-
 
 `doctor` reports provider capabilities, `main` and `v*` policy, proposal-branch write scope, CI identity, source-pin reachability, release baseline, manifests, registry readiness and legacy review state. It exits `0` when the report is ready and `1` when it is blocked. It never writes to Git, the forge or a registry, and it never prints credential values.
 
-`plan` computes a deterministic release plan from an exact local Git history and either a captured typed evidence file or a bounded live Source read (`--live`). It exits `0` for planned, pending and no-release results and `1` for blocked results. It never writes to Git, the forge or a registry. See [the release-plan contract](docs/v2/m1-release-plan.md) for the evidence schema and operational limits.
+`plan` computes a deterministic release plan from an exact local Git history and either a captured typed evidence file or a bounded live Source/GitHub read (`--live`). It exits `0` for planned, pending and no-release results and `1` for blocked results. It never writes to Git, the forge or a registry. See [the release-plan contract](docs/v2/m1-release-plan.md) for the evidence schema and operational limits.
 
 Repository resolution is explicit-first:
 
@@ -37,8 +37,9 @@ Repository resolution is explicit-first:
 2. `ROLLING_RELEASE_REPOSITORY`
 3. `TSS_REPO`
 4. `ROLLING_RELEASE_SOURCE_REPOSITORY`
+5. `GITHUB_REPOSITORY` (GitHub provider only)
 
-The Source adapter is read-only. Doctor uses `TSS_TOKEN` only when present; live planning uses the separate optional `TSS_READ_TOKEN` and never the writer token. Both accept an alternate API root through `TSS_FORGE_URL` for controlled testing. Image probing is skipped unless `.rolling-release/config.json` sets `publishImage: true`; configured destinations and authorization then come from `ROLLING_RELEASE_REGISTRY_REPOSITORY` and `ROLLING_RELEASE_REGISTRY_AUTHORIZATION`, with the legacy Source OCI variables as fallbacks.
+Set `ROLLING_RELEASE_PROVIDER=source|github` explicitly, or let GitHub Actions select GitHub from `GITHUB_ACTIONS=true` and `GITHUB_REPOSITORY`. The Source adapter is read-only. Doctor uses `TSS_TOKEN` only when present; live planning uses the separate optional `TSS_READ_TOKEN` and never the writer token. GitHub reads use `GITHUB_TOKEN` or `GH_TOKEN` only for GET requests. Both providers accept alternate API roots through `TSS_FORGE_URL` and `GITHUB_API_URL` for controlled testing. Image probing is skipped unless `.rolling-release/config.json` sets `publishImage: true`; configured destinations and authorization then come from `ROLLING_RELEASE_REGISTRY_REPOSITORY` and `ROLLING_RELEASE_REGISTRY_AUTHORIZATION`, with the legacy Source OCI variables as fallbacks.
 
 ## Preserved deterministic behavior
 
@@ -58,11 +59,11 @@ The highest bump in a batch wins. Release membership is derived from Git history
 - `src/domain/` contains pure release, version, configuration and doctor evaluation logic.
 - `src/ports/` contains read-only capability contracts.
 - `src/application/` orchestrates doctor use cases without importing adapters or CLI code.
-- `src/adapters/` contains Git, Source, registry, image, workspace, CI and clock boundaries.
+- `src/adapters/` contains Git, Source, GitHub, shared HTTP, registry, image, workspace, CI and clock boundaries.
 - `src/cli/` parses arguments, composes injected ports and formats output.
 - `pnpm check:architecture` enforces the boundary rules with dependency-cruiser.
 
-RR-001 evidence is recorded in [the V1.3.3 baseline](docs/v2/baseline-evidence.md), [the whole-codebase inventory](docs/v2/v1-inventory.md) and `tests/fixtures/captured/`. The captures cover the required Source PRs, policies, consumer pins and public GitHub flows while explicitly recording unverified private, hosted SHA-256 and OCI claims. RR-004–RR-008 are documented in [the M1 release-plan contract](docs/v2/m1-release-plan.md).
+RR-001 evidence is recorded in [the V1.3.3 baseline](docs/v2/baseline-evidence.md), [the whole-codebase inventory](docs/v2/v1-inventory.md) and `tests/fixtures/captured/`. The captures cover the required Source PRs, policies, consumer pins and public GitHub flows while explicitly recording unverified private, hosted SHA-256 and OCI claims. RR-004–RR-008 are documented in [the M1 release-plan contract](docs/v2/m1-release-plan.md); M7 provider parity and its qualification limits are documented in [M7 GitHub parity](docs/v2/m7-github-parity.md).
 
 Historical V1 guides remain under `docs/` for reference. They describe the published V1.3.3 lifecycle, not commands available on this V2 branch.
 

@@ -444,6 +444,13 @@ void test("M4 Source lifecycle adapter exposes only explicit fail-closed outcome
   );
 });
 
+void test("M7 proposal identity binds the selected provider", () => {
+  const githubManifest = { ...manifest(), provider: "github" as const };
+  const githubPlan = { ...plan(), provider: "github" as const };
+  assert.doesNotThrow(() => makeImmutableProposal(githubManifest, githubPlan, configDigest));
+  assert.throws(() => makeImmutableProposal(githubManifest, plan(), configDigest), /disagree/u);
+});
+
 void test("M4 invalid manifest bindings and inconsistent reads fail closed", () => {
   assert.throws(
     () =>

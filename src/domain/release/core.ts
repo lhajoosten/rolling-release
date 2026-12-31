@@ -1,3 +1,5 @@
+import type { ReleasePlanProvider } from "../release-plan/model.ts";
+
 /** Captured PR metadata used by the deterministic release planner. */
 export interface Change {
   readonly number: number;
@@ -7,7 +9,7 @@ export interface Change {
 }
 
 interface Input {
-  readonly provider?: "source";
+  readonly provider?: ReleasePlanProvider;
   readonly targetMajor?: number | undefined;
   readonly repository: string;
   readonly previousVersion: string | null;

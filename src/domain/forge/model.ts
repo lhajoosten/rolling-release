@@ -53,6 +53,7 @@ export interface ForgeLanding {
 }
 
 export interface ForgePullRequestSummary {
+  readonly landingSha?: string;
   readonly number: number;
   readonly state: ForgePullState;
   readonly draft: boolean;

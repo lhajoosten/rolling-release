@@ -1,6 +1,6 @@
 import type { GitObjectFormat } from "../git/object-id.ts";
 
-export type ReleasePlanProvider = "source";
+export type ReleasePlanProvider = "source" | "github";
 export type ReleasePlanStatus = "planned" | "pending" | "no-release" | "blocked";
 export type ReleaseLandingKind = "squash" | "merge" | "stacked-squash" | "rebase";
 export type ReleaseChangeSection = "features" | "bugfixes" | "documentation" | "maintenance";

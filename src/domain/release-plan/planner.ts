@@ -1,4 +1,4 @@
-import type { ReleaseChangeSection, ReleasePlanChange } from "./model.ts";
+import type { ReleaseChangeSection, ReleasePlanChange, ReleasePlanProvider } from "./model.ts";
 
 export interface ParsedConventionalSubject {
   readonly type: string;
@@ -125,22 +125,34 @@ export function escapeLiteral(value: string): string {
   }).join("");
 }
 
-function pullRequestUrl(repository: string, number: number): string {
+function pullRequestUrl(repository: string, number: number, provider: ReleasePlanProvider): string {
+  if (provider === "github") return `https://github.com/${repository}/pull/${String(number)}`;
   return `https://source.tanstack.com/@${repository}/pull/${String(number)}`;
 }
 
-function authorUrl(author: string): string {
+function authorUrl(author: string, provider: ReleasePlanProvider): string {
   const app = sourceAppPattern.exec(author)?.[1];
+  if (provider === "github") {
+    if (app !== undefined) return `https://github.com/apps/${encodeURIComponent(app)}`;
+    if (author.endsWith("[bot]"))
+      return `https://github.com/apps/${encodeURIComponent(author.slice(0, -5))}`;
+    return `https://github.com/${encodeURIComponent(author)}`;
+  }
   return app
     ? `https://source.tanstack.com/apps/${encodeURIComponent(app)}`
     : `https://source.tanstack.com/@${encodeURIComponent(author)}`;
 }
 
-function entry(repository: string, change: ReleasePlanChange): string {
+function entry(
+  repository: string,
+  change: ReleasePlanChange,
+  provider: ReleasePlanProvider,
+): string {
   return `- ${escapeLiteral(change.subject)} ([#${String(change.pullRequest)}](${pullRequestUrl(
     repository,
     change.pullRequest,
-  )}), by [@${escapeLiteral(change.author)}](${authorUrl(change.author)}))`;
+    provider,
+  )}), by [@${escapeLiteral(change.author)}](${authorUrl(change.author, provider)}))`;
 }
 
 function summary(changes: readonly ReleasePlanChange[]): string {
@@ -160,7 +172,9 @@ export function renderReleaseNotes(input: {
   readonly date: string;
   readonly changes: readonly ReleasePlanChange[];
   readonly requiredActions: readonly { readonly pullRequest: number; readonly action: string }[];
+  readonly provider?: ReleasePlanProvider;
 }): string {
+  const provider = input.provider ?? "source";
   const breaking = input.changes.filter((change) => change.breaking);
   const ordinary = input.changes.filter((change) => !change.breaking);
   const content: string[] = [
@@ -175,13 +189,13 @@ export function renderReleaseNotes(input: {
     const entries = ordinary.filter((change) => change.section === section);
     if (entries.length === 0) continue;
     content.push(
-      `### ${heading}\n\n${entries.map((change) => entry(input.repository, change)).join("\n")}`,
+      `### ${heading}\n\n${entries.map((change) => entry(input.repository, change, provider)).join("\n")}`,
     );
   }
   if (breaking.length > 0)
     content.push(
       `**Breaking changes**:\n\n${breaking
-        .map((change) => entry(input.repository, change))
+        .map((change) => entry(input.repository, change, provider))
         .join("\n")}`,
     );
   if (input.requiredActions.length > 0)
@@ -192,6 +206,7 @@ export function renderReleaseNotes(input: {
             `- ${escapeLiteral(action)} ([#${String(pullRequest)}](${pullRequestUrl(
               input.repository,
               pullRequest,
+              provider,
             )}))`,
         )
         .join("\n")}`,

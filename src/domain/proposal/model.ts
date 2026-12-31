@@ -1,4 +1,5 @@
 import type { GitObjectFormat } from "../git/object-id.ts";
+import type { ReleasePlanProvider } from "../release-plan/model.ts";
 
 /** A release proposal blocker code. Every generated-proposal failure is typed. */
 export const PROPOSAL_BLOCKER_DEFINITIONS = {
@@ -115,7 +116,7 @@ export interface ProposalManifest {
   readonly command: "propose";
   readonly mode: "generate";
   readonly repository: string;
-  readonly provider: "source";
+  readonly provider: ReleasePlanProvider;
   readonly releaseBranch: "main";
   readonly producer: string;
   readonly source: string;
@@ -155,7 +156,7 @@ export interface ProposalReviewRecord {
   readonly command: "propose";
   readonly mode: "generate";
   readonly repository: string;
-  readonly provider: "source";
+  readonly provider: ReleasePlanProvider;
   readonly releaseBranch: "main";
   readonly producer: string;
   readonly source: string;

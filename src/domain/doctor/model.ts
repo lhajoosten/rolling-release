@@ -180,7 +180,7 @@ export function makeBlocker(code: BlockerCode): DoctorBlocker {
   return { code, ...BLOCKER_DEFINITIONS[code] };
 }
 
-export type ProviderKind = "source";
+export type ProviderKind = "source" | "github";
 
 export interface ProviderMetadataReport {
   readonly id: string;

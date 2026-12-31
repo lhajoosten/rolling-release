@@ -25,6 +25,7 @@ import {
   type NativePullRequestEvidence,
   type ReleasePlanChange,
   type ReleasePlanEvidence,
+  type ReleasePlanProvider,
   type ReleasePlanResult,
   type OriginalCommitEvidence,
   type PublishedReleaseEvidence,
@@ -46,7 +47,7 @@ export interface Baseline {
 
 interface PlanFacts {
   readonly repository: string;
-  readonly provider: "source";
+  readonly provider: ReleasePlanProvider;
   readonly producer: string;
   readonly source: string;
   readonly date: string;
@@ -811,11 +812,13 @@ export async function planRelease(ports: ReleasePlanPorts): Promise<ReleasePlanR
     if (error instanceof ReleaseEvidenceCollectionError) return blockedFacts(ports, error.code);
     return blockedFacts(ports, "EVIDENCE_INVALID");
   }
+  const effectivePorts =
+    ports.liveEvidence === true ? ports : { ...ports, provider: evidence.provider };
   try {
-    return await planFromEvidence(ports, evidence);
+    return await planFromEvidence(effectivePorts, evidence);
   } catch (error) {
     if (!(error instanceof ReleaseGitReadError)) throw error;
-    return blockedFacts(ports, "GIT_UNAVAILABLE", {
+    return blockedFacts(effectivePorts, "GIT_UNAVAILABLE", {
       producer: evidence.producer,
       source: evidence.source,
       date: evidence.date,
@@ -994,6 +997,7 @@ function renderPlan(
     date: facts.date,
     changes: membership.changes,
     requiredActions: membership.requiredActions,
+    provider: facts.provider,
   });
   const changelog = historicalChangelog === null ? notes : `${notes}\n${historicalChangelog}`;
   return finish(facts, {

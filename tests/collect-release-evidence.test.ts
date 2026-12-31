@@ -588,3 +588,33 @@ void test("[M3 review] Given an incomplete or wrong-end range, When collected, T
     expectError("GIT_UNAVAILABLE"),
   );
 });
+
+void test("[M7] Given an unsupported provider, When collection starts, Then it fails before reading Git or the forge", async () => {
+  await assert.rejects(
+    collectReleaseEvidence(ports(forgePort([], [], { kind: "ado" }))),
+    expectError("FORGE_UNAVAILABLE"),
+  );
+});
+
+void test("M7 unavailable historical originals outside the release range cannot poison a new plan", async () => {
+  const requests: number[] = [];
+  const forge = forgePort([pull()], [], {
+    async readPullRequestPage() {
+      const items = [
+        { ...summary(pull(42)), landingSha: oid(9) },
+        { ...summary(pull()), landingSha: landing },
+      ];
+      return { ok: true, value: { items, next: null } };
+    },
+    async readPullRequest(_repository, number) {
+      requests.push(number);
+      return number === 41 ? { ok: true, value: pull() } : { ok: false, reason: "unavailable" };
+    },
+  });
+  const evidence = await collectReleaseEvidence(ports(forge));
+  assert.deepEqual(requests, [41]);
+  assert.deepEqual(
+    evidence.pullRequests.map((item) => item.number),
+    [41],
+  );
+});

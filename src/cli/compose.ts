@@ -5,6 +5,7 @@ import { collectReleaseEvidence } from "../application/collect-release-evidence.
 import { createCiPort } from "../adapters/ci.ts";
 import { systemClock } from "../adapters/clock.ts";
 import { createGitPort } from "../adapters/git.ts";
+import { createGithubForgePort } from "../adapters/github/forge.ts";
 import { createUnsupportedImagePublicationPort } from "../adapters/image.ts";
 import { createReleaseGitPort } from "../adapters/release-git.ts";
 import { createProposalPort } from "../adapters/proposal.ts";
@@ -20,6 +21,7 @@ import { createWorkspacePort } from "../adapters/workspace.ts";
 import type { Clock, DoctorPorts } from "../ports/doctor.ts";
 import type { ImagePublicationPort, PreparedImagePublicationPorts } from "../ports/image.ts";
 import type { ReleasePlanPorts } from "../ports/release-plan.ts";
+import type { ReleasePlanProvider } from "../domain/release-plan/model.ts";
 import type { ReleaseProposalPorts } from "../ports/proposal.ts";
 import type { ProposalLifecyclePort, ReleaseLifecyclePorts } from "../ports/lifecycle.ts";
 import type {
@@ -36,30 +38,60 @@ function nonEmpty(value: string | undefined): string | undefined {
 export function configuredRepository(
   explicit: string | undefined,
   environment: NodeJS.ProcessEnv,
+  provider = configuredProvider(environment),
 ): string | undefined {
-  return (
-    nonEmpty(explicit) ??
-    nonEmpty(environment.ROLLING_RELEASE_REPOSITORY) ??
-    nonEmpty(environment.TSS_REPO) ??
-    nonEmpty(environment.ROLLING_RELEASE_SOURCE_REPOSITORY)
-  );
+  const explicitRepository = nonEmpty(explicit) ?? nonEmpty(environment.ROLLING_RELEASE_REPOSITORY);
+  if (explicitRepository !== undefined) return explicitRepository;
+  if (provider === "github") {
+    return nonEmpty(environment.GITHUB_REPOSITORY);
+  }
+  return nonEmpty(environment.TSS_REPO) ?? nonEmpty(environment.ROLLING_RELEASE_SOURCE_REPOSITORY);
 }
 
+export function configuredProvider(environment: NodeJS.ProcessEnv): ReleasePlanProvider | null {
+  const explicit = nonEmpty(environment.ROLLING_RELEASE_PROVIDER);
+  if (explicit !== undefined) {
+    if (explicit === "source" || explicit === "github") return explicit;
+    return null;
+  }
+  if (
+    environment.GITHUB_ACTIONS === "true" &&
+    nonEmpty(environment.GITHUB_REPOSITORY) !== undefined
+  )
+    return "github";
+  return "source";
+}
+
+function githubOptions(repository: string, environment: NodeJS.ProcessEnv) {
+  return {
+    repository,
+    token: nonEmpty(environment.GITHUB_TOKEN) ?? nonEmpty(environment.GH_TOKEN),
+    baseUrl: nonEmpty(environment.GITHUB_API_URL),
+  };
+}
 export function createDoctorPorts(
   root: string,
   repository: string,
   environment: NodeJS.ProcessEnv,
 ): DoctorPorts {
+  const provider = configuredProvider(environment);
+  if (provider === null) throw new Error("Provider must be source or github");
+  const forge =
+    provider === "github"
+      ? createGithubForgePort({
+          ...githubOptions(repository, environment),
+        })
+      : createSourceForgePort({
+          repository,
+          token: nonEmpty(environment.TSS_TOKEN),
+          baseUrl: nonEmpty(environment.TSS_FORGE_URL),
+        });
   return {
     repository,
-    provider: "source",
+    provider,
     workspace: createWorkspacePort(root),
     git: createGitPort(root),
-    forge: createSourceForgePort({
-      repository,
-      token: nonEmpty(environment.TSS_TOKEN),
-      baseUrl: nonEmpty(environment.TSS_FORGE_URL),
-    }),
+    forge,
     ci: createCiPort(environment),
     registry: createRegistryPort({ environment }),
     clock: systemClock,
@@ -82,6 +114,7 @@ export function createPlanPorts(
 export interface LivePlanCompositionOptions {
   readonly fetch?: typeof fetch;
   readonly clock?: Clock;
+  readonly provider?: ReleasePlanProvider;
 }
 
 export function createLivePlanPorts(
@@ -91,15 +124,23 @@ export function createLivePlanPorts(
   options: LivePlanCompositionOptions = {},
 ): ReleasePlanPorts {
   const git = createReleaseGitPort(root);
-  const forge = createSourceForgePort({
-    repository,
-    token: nonEmpty(environment.TSS_READ_TOKEN),
-    baseUrl: nonEmpty(environment.TSS_FORGE_URL),
-    ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
-  });
+  const provider = options.provider ?? configuredProvider(environment);
+  if (provider === null) throw new Error("Provider must be source or github");
+  const forge =
+    provider === "github"
+      ? createGithubForgePort({
+          ...githubOptions(repository, environment),
+          ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
+        })
+      : createSourceForgePort({
+          repository,
+          token: nonEmpty(environment.TSS_READ_TOKEN),
+          baseUrl: nonEmpty(environment.TSS_FORGE_URL),
+          ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
+        });
   return {
     repository,
-    provider: "source",
+    provider,
     git,
     liveEvidence: true,
     readEvidence: () =>

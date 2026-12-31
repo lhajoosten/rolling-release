@@ -242,7 +242,8 @@ export function parseReleasePlanEvidence(value: unknown): ReleasePlanEvidence {
     "pullRequests",
   ]);
   if (data.schema !== 1) invalid("evidence schema must be 1");
-  if (data.provider !== "source") invalid("evidence provider must be source");
+  if (data.provider !== "source" && data.provider !== "github")
+    invalid("evidence provider must be source or github");
   if (data.releaseBranch !== "main") invalid("evidence releaseBranch must be main");
   if (!Array.isArray(data.publishedReleases)) invalid("publishedReleases must be an array");
   if (!Array.isArray(data.pullRequests)) invalid("pullRequests must be an array");
@@ -266,7 +267,7 @@ export function parseReleasePlanEvidence(value: unknown): ReleasePlanEvidence {
   return {
     schema: 1,
     repository: repository(data.repository, "repository"),
-    provider: "source",
+    provider: data.provider,
     releaseBranch: "main",
     producer: oid(data.producer, "producer"),
     source: oid(data.source, "source"),

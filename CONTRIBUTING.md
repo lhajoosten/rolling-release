@@ -27,7 +27,7 @@ M1 keeps the read-only doctor and adds a read-only deterministic release planner
 - `src/domain/` owns pure release, version, configuration and doctor rules. It must not import Node IO, adapters, application or CLI modules.
 - `src/ports/` owns read-only capability contracts. It must not depend on adapters, application or CLI code.
 - `src/application/` orchestrates doctor use cases through ports. It must not import adapters or CLI code.
-- `src/adapters/` owns Git, Source, registry, workspace, CI and clock effects. It must not depend on CLI code.
+- `src/adapters/` owns Git, Source, GitHub, shared HTTP, registry, workspace, CI and clock effects. It must not depend on CLI code.
 - `src/cli/` owns argument parsing, dependency composition and output formatting. `src/cli.ts` is the executable entrypoint.
 
 `pnpm check:architecture` enforces these rules with dependency-cruiser `18.9.1`. The locally pinned `17.3.8` line cannot scan TypeScript `7.1.2`, so M0 uses the compatible pinned version rather than weakening the TypeScript gate. `.lint-gate/policy.json` mirrors the architecture roots for the hosted lint gate.
@@ -40,7 +40,7 @@ The pure V1.3.3 release and version transforms live in `src/domain/release/` and
 
 ## Release-plan scope
 
-`release-log plan` is read-only. It combines an exact local first-parent Git range with captured typed evidence or a bounded live Source collection, then returns a deterministic planned, pending, no-release or blocked result with a SHA-256 digest. It must not mutate Git, forge or registry state, infer breaking changes from prose or render PR title/body content. The planner does not read the wall clock; live collection obtains its date from the injected clock and captured replay uses the frozen evidence date. Proposal writes belong to later milestones.
+`release-log plan` is read-only. It combines an exact local first-parent Git range with captured typed evidence or a bounded live Source/GitHub collection, then returns a deterministic planned, pending, no-release or blocked result with a SHA-256 digest. It must not mutate Git, forge or registry state, infer breaking changes from prose or render PR title/body content. The planner does not read the wall clock; live collection obtains its date from the injected clock and captured replay uses the frozen evidence date. Proposal writes belong to later milestones.
 
 Tests use temporary Git repositories, controlled loopback HTTP responses, captured credential-free fixtures and synthetic registry data. Never use production credentials or perform hosted writes to exercise local tests.
 

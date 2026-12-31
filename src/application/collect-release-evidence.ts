@@ -124,11 +124,11 @@ function indexReleases(
   }
 }
 
-async function collectPublishedReleases(
-  ports: ReleaseEvidenceCollectionPorts,
-  pageLimit: number,
-  recordLimit: number,
-) {
+export async function collectPublishedReleases(
+  ports: Pick<ReleaseEvidenceCollectionPorts, "repository" | "forge">,
+  pageLimit = defaultMaximumPages,
+  recordLimit = defaultMaximumRecords,
+): Promise<readonly PublishedReleaseEvidence[]> {
   const releases = new Map<string, ForgeRelease>();
   const releaseTags = new Map<string, ForgeRelease>();
   const releaseCursors = new Set<string>();
@@ -193,13 +193,13 @@ async function readSnapshot(ports: ReleaseEvidenceCollectionPorts) {
       "Local origin does not match the requested repository",
     );
 
-  const metadata = await ports.forge.readRepository();
-  if (!metadata.ok) throw forgeError(metadata.reason);
   if (!supportsReads(ports))
     throw new ReleaseEvidenceCollectionError(
       "FORGE_UNAVAILABLE",
       "Forge repository reads are unsupported",
     );
+  const metadata = await ports.forge.readRepository();
+  if (!metadata.ok) throw forgeError(metadata.reason);
   if (metadata.value.objectFormat !== snapshot.objectFormat)
     throw new ReleaseEvidenceCollectionError(
       "OBJECT_FORMAT_MISMATCH",
@@ -238,6 +238,34 @@ interface PullIndex {
   readonly observations: Map<number, ForgePullRequestSummary>;
 }
 type ReleaseWindow = { readonly range: readonly string[]; readonly source: string };
+function relevant(
+  summary: ForgePullRequestSummary,
+  observations: PullIndex["observations"],
+  range: readonly string[],
+  source: string,
+): boolean {
+  const observed = observations.get(summary.number);
+  if (
+    observed !== undefined &&
+    (!samePullIdentity(observed, summary) || observed.landingSha !== summary.landingSha)
+  )
+    throw new ReleaseEvidenceCollectionError(
+      "ASSOCIATION_AMBIGUOUS",
+      "Conflicting native pull-request summaries",
+    );
+  observations.set(summary.number, summary);
+  if (summary.landingSha !== undefined) {
+    if (!isFullGitObjectId(summary.landingSha) || summary.landingSha.length !== source.length)
+      throw new ReleaseEvidenceCollectionError(
+        "ASSOCIATION_CONFLICT",
+        "Malformed landing identity",
+      );
+    if (!range.includes(summary.landingSha)) return false;
+  }
+
+  return true;
+}
+
 async function observePull(
   summary: ForgePullRequestSummary,
   ports: ReleaseEvidenceCollectionPorts,
@@ -245,23 +273,20 @@ async function observePull(
   index: PullIndex,
 ) {
   const { observations } = index;
-  const { range } = window;
+  const { range, source } = window;
   if (summary.state !== "merged") return;
+  if (!relevant(summary, observations, range, source)) return;
   const detail = await ports.forge.readPullRequest(ports.repository, summary.number);
   if (!detail.ok) throw forgeError(detail.reason);
   const current = detail.value;
-  if (!samePullIdentity(summary, current))
+  if (
+    !samePullIdentity(summary, current) ||
+    (summary.landingSha !== undefined && summary.landingSha !== current.landing?.sha)
+  )
     throw new ReleaseEvidenceCollectionError(
       "ASSOCIATION_AMBIGUOUS",
       `Conflicting immutable observations for pull request #${summary.number}`,
     );
-  const observed = observations.get(summary.number);
-  if (observed !== undefined && !samePullIdentity(observed, current))
-    throw new ReleaseEvidenceCollectionError(
-      "ASSOCIATION_AMBIGUOUS",
-      `Conflicting immutable observations for pull request #${summary.number}`,
-    );
-  observations.set(summary.number, summary);
   if (!inRange(current, summary, range)) return;
   recordPull(current, summary, ports, index);
 }
@@ -370,13 +395,24 @@ async function collectPulls(
   return pulls;
 }
 
+function collectionDate(ports: ReleaseEvidenceCollectionPorts) {
+  const now = ports.clock.now();
+  if (!(now instanceof Date) || !Number.isFinite(now.getTime()))
+    throw new ReleaseEvidenceCollectionError("EVIDENCE_INVALID", "Collection clock is invalid");
+
+  return now;
+}
+
 export async function collectReleaseEvidence(
   ports: ReleaseEvidenceCollectionPorts,
 ): Promise<ReleasePlanEvidence> {
+  if (ports.forge.kind !== "source" && ports.forge.kind !== "github")
+    throw new ReleaseEvidenceCollectionError("FORGE_UNAVAILABLE", "Forge provider is unsupported");
   const pageLimit = positiveLimit(ports.limits?.pages, defaultMaximumPages);
   const recordLimit = positiveLimit(ports.limits?.records, defaultMaximumRecords);
   const { snapshot, source } = await readSnapshot(ports);
   const publishedReleases = await collectPublishedReleases(ports, pageLimit, recordLimit);
+
   const config = await readConfig(ports, source);
   let resolution: ReleaseRangeResolution;
   try {
@@ -400,14 +436,12 @@ export async function collectReleaseEvidence(
   const range = resolution.range;
 
   const pulls = await collectPulls(ports, { source, range }, pageLimit, recordLimit);
-  const now = ports.clock.now();
-  if (!(now instanceof Date) || !Number.isFinite(now.getTime()))
-    throw new ReleaseEvidenceCollectionError("EVIDENCE_INVALID", "Collection clock is invalid");
+  const now = collectionDate(ports);
   const pullRequests = [...pulls.values()].toSorted((left, right) => left.number - right.number);
   return {
     schema: 1,
     repository: ports.repository,
-    provider: "source",
+    provider: ports.forge.kind === "github" ? "github" : "source",
     releaseBranch: "main",
     producer: source,
     source,

@@ -11,6 +11,8 @@ import { publishPreparedRelease } from "../application/publish-release.ts";
 import { makeBlocker } from "../domain/doctor/model.ts";
 import { parseUniqueJson } from "../domain/config/unique-json.ts";
 import { parseReleasePublicationInput } from "../domain/release/publication-parser.ts";
+import { parseReleasePlanEvidence } from "../domain/release-plan/evidence.ts";
+import type { ReleasePlanProvider } from "../domain/release-plan/model.ts";
 import type { ImagePublicationResult } from "../domain/image/publication.ts";
 import type { ReleaseProposalResult } from "../domain/proposal/model.ts";
 import type { ReleasePublicationInput } from "../domain/release/publication.ts";
@@ -35,6 +37,7 @@ import {
   safeCliToken,
 } from "./arguments.ts";
 import {
+  configuredProvider,
   configuredRepository,
   createDoctorPorts,
   createImageUseCasePorts,
@@ -228,6 +231,23 @@ function validRepository(repository: string): boolean {
   return repositoryPattern.test(repository) && !/[\r\n]/u.test(repository);
 }
 
+function checkedProvider(environment: NodeJS.ProcessEnv, runtime: CliRuntime) {
+  const provider = configuredProvider(environment);
+  if (!provider) runtime.stderr("Provider must be source or github.\n");
+  return provider;
+}
+
+async function capturedEvidenceProvider(
+  path: string,
+): Promise<{ readonly ok: true; readonly provider: ReleasePlanProvider } | { readonly ok: false }> {
+  try {
+    const evidence = parseReleasePlanEvidence(await parseUniqueJson(await readFile(path, "utf8")));
+    return { ok: true, provider: evidence.provider };
+  } catch {
+    return { ok: false };
+  }
+}
+
 async function emitDoctorReport(
   root: string,
   repository: string,
@@ -289,6 +309,10 @@ async function runDoctorCommand(args: readonly string[], runtime: CliRuntime): P
 
 function runDoctorAt(options: DoctorOptions, runtime: CliRuntime): Promise<number> | number {
   const environment = runtime.env ?? process.env;
+  if (configuredProvider(environment) === null) {
+    runtime.stderr("Provider must be source or github.\n");
+    return 1;
+  }
   const { root, repository } = commandLocation(options, environment, runtime);
   if (repository === undefined) return 1;
   return emitDoctorReport(root, repository, environment, options.json, runtime);
@@ -311,6 +335,8 @@ async function runPlanCommand(args: readonly string[], runtime: CliRuntime): Pro
   const parsed = readCommand(parsePlanArguments(args), planHelp, runtime);
   if (!parsed.ok) return parsed.code;
   const environment = runtime.env ?? process.env;
+  const provider = checkedProvider(environment, runtime);
+  if (!provider) return 1;
   const { root, repository } = commandLocation(parsed.options, environment, runtime);
   if (repository === undefined) return 1;
   const evidence = selectEvidence(parsed.options, runtime);
@@ -318,6 +344,7 @@ async function runPlanCommand(args: readonly string[], runtime: CliRuntime): Pro
   let ports: ReleasePlanPorts;
   if (evidence.live) {
     ports = createLivePlanPorts(root, repository, environment, {
+      provider,
       ...(runtime.fetch === undefined ? {} : { fetch: runtime.fetch }),
       ...(runtime.clock === undefined ? {} : { clock: runtime.clock }),
     });
@@ -413,16 +440,40 @@ function validProposalMode(options: ProposeOptions, runtime: CliRuntime): boolea
   return true;
 }
 
+async function proposalLocation(
+  options: ProposeOptions,
+  environment: NodeJS.ProcessEnv,
+  runtime: CliRuntime,
+) {
+  const provider = checkedProvider(environment, runtime);
+  if (!provider) return null;
+  const { root, repository } = commandLocation(options, environment, runtime);
+  if (repository === undefined) return null;
+  if (!validProposalPaths(options, runtime)) return null;
+
+  const evidencePath = resolve(root, options.evidence);
+  if (options.write) {
+    const captured = await capturedEvidenceProvider(evidencePath);
+    if (!captured.ok) {
+      runtime.stderr("Evidence is invalid; hosted proposal writes are blocked.\n");
+      return null;
+    }
+    if (provider === "github" || captured.provider === "github") {
+      runtime.stderr("GitHub proposal writes are unsupported until qualified.\n");
+      return null;
+    }
+  }
+  return { root, repository, evidencePath };
+}
+
 async function runProposeCommand(args: readonly string[], runtime: CliRuntime): Promise<number> {
   const parsed = readCommand(parseProposeArguments(args), proposeHelp, runtime);
   if (!parsed.ok) return parsed.code;
   if (!validProposalMode(parsed.options, runtime)) return 1;
   const environment = runtime.env ?? process.env;
-  const { root, repository } = commandLocation(parsed.options, environment, runtime);
-  if (repository === undefined) return 1;
-  if (!validProposalPaths(parsed.options, runtime)) return 1;
-
-  const evidencePath = resolve(root, parsed.options.evidence);
+  const proposal = await proposalLocation(parsed.options, environment, runtime);
+  if (!proposal) return 1;
+  const { root, repository, evidencePath } = proposal;
   // Retain raw components until the adapter has checked for traversal.
   const output = outputPath(root, parsed.options.output);
   const controller = new AbortController();
@@ -488,7 +539,33 @@ async function publicationInput(inputPath: string, runtime: CliRuntime) {
   return input;
 }
 
-function readPublicationCommand(
+async function publicationAllowed(
+  path: string,
+  provider: ReleasePlanProvider,
+  stage: "publish" | "image",
+  runtime: CliRuntime,
+) {
+  const captured = await capturedEvidenceProvider(path);
+  if (!captured.ok) {
+    runtime.stderr(
+      stage === "publish"
+        ? "Evidence is invalid; hosted publication is blocked.\n"
+        : "Evidence is invalid; hosted image publication is blocked.\n",
+    );
+    return false;
+  }
+  if (provider === "github" || captured.provider === "github") {
+    runtime.stderr(
+      stage === "publish"
+        ? "GitHub hosted publication is unsupported until qualified.\n"
+        : "GitHub image publication is unsupported until qualified.\n",
+    );
+    return false;
+  }
+  return true;
+}
+
+async function readPublicationCommand(
   args: readonly string[],
   runtime: CliRuntime,
   stage: "publish" | "image",
@@ -499,13 +576,17 @@ function readPublicationCommand(
       : readCommand(parseImageArguments(args), imageHelp, runtime);
   if (!parsed.ok) return parsed;
   const environment = runtime.env ?? process.env;
+  const provider = checkedProvider(environment, runtime);
+  if (!provider) return { ok: false, code: 1 } as const;
   const context = publicationContext(parsed.options, environment, runtime);
   if (!context) return { ok: false, code: 1 } as const;
+  if (!(await publicationAllowed(context.evidencePath, provider, stage, runtime)))
+    return { ok: false, code: 1 } as const;
   return { ok: true, options: parsed.options, environment, context } as const;
 }
 
 async function runPublishCommand(args: readonly string[], runtime: CliRuntime): Promise<number> {
-  const command = readPublicationCommand(args, runtime, "publish");
+  const command = await readPublicationCommand(args, runtime, "publish");
   if (!command.ok) return command.code;
   const {
     context: { repository, root, evidencePath, inputPath },
@@ -542,7 +623,7 @@ async function runPublishCommand(args: readonly string[], runtime: CliRuntime): 
 }
 
 async function runImageCommand(args: readonly string[], runtime: CliRuntime): Promise<number> {
-  const command = readPublicationCommand(args, runtime, "image");
+  const command = await readPublicationCommand(args, runtime, "image");
   if (!command.ok) return command.code;
   const {
     context: { repository, root, evidencePath, inputPath },

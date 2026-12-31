@@ -26,7 +26,9 @@ export interface ProviderCollection {
 }
 
 function probeFailure(reason: ProbeFailureReason): BlockerCode {
-  return reason === "unauthenticated" ? "PROVIDER_AUTH_MISSING" : "PROVIDER_UNREACHABLE";
+  if (reason === "unauthenticated") return "PROVIDER_AUTH_MISSING";
+  if (reason === "unsupported") return "PROVIDER_UNSUPPORTED";
+  return "PROVIDER_UNREACHABLE";
 }
 
 function failureBlocker(result: ProbeResult<unknown>): BlockerCode | null {
@@ -41,6 +43,12 @@ function capabilities(supported: boolean): ProviderCapabilities {
     releases: supported,
     commitLookup: supported,
   };
+}
+
+function observedCapability(probe: ProbeResult<unknown>, supported: boolean): boolean {
+  if (!supported) return false;
+  if (probe.ok) return true;
+  return probe.reason !== "unsupported";
 }
 
 function repositoryBlockers(
@@ -147,7 +155,13 @@ export async function collectProvider(ports: DoctorPorts): Promise<ProviderColle
     provider: {
       kind: forge.kind,
       status: blockers.length === 0 ? "ok" : "blocked",
-      capabilities: capabilities(true),
+      capabilities: {
+        repository: observedCapability(repositoryProbe, forge.supported),
+        branchRules: observedCapability(rulesProbe, forge.supported),
+        tagRules: observedCapability(tagsProbe, forge.supported),
+        releases: observedCapability(releasesProbe, forge.supported),
+        commitLookup: forge.supported,
+      },
       metadata: metadata.metadata === null ? null : metadataReport(metadata.metadata),
     },
     metadata: metadata.metadata,

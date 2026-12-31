@@ -143,6 +143,12 @@ void test("Given Source rendering, When notes are rendered, Then provider links 
   assert.doesNotMatch(output, /Full changelog/u);
 });
 
+void test("M7 legacy renderer accepts an explicit GitHub provider", () => {
+  const output = renderRelease({ ...input, provider: "github", version: "1.3.0" });
+  assert.match(output, /https:\/\/github\.com\/acme\/widget\/pull\/41/u);
+  assert.doesNotMatch(output, /source\.tanstack\.com/u);
+});
+
 void test("targetMajor requests one major without manufacturing a breaking change", () => {
   const request = {
     ...input,

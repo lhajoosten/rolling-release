@@ -17,7 +17,7 @@ import type {
   ForgeReadResult,
   SourceForgePort,
 } from "../../ports/forge.ts";
-import { createMonotonicClock, readSourceResponse, SourceReadBudgetError } from "./http.ts";
+import { forgeReader, sameOids, sameCommit } from "../forge-reader.ts";
 import {
   cursor,
   oid,
@@ -99,12 +99,6 @@ async function cancelBody(response: Response): Promise<void> {
   await response.body?.cancel();
 }
 
-async function cancelUnauthorized(response: Response): Promise<boolean> {
-  if (response.status !== 401 && response.status !== 403) return false;
-  await cancelBody(response);
-  return true;
-}
-
 type JsonRead = { readonly ok: true; readonly value: unknown } | { readonly ok: false };
 
 async function readJson(response: Response): Promise<JsonRead> {
@@ -117,22 +111,6 @@ async function readJson(response: Response): Promise<JsonRead> {
 
 function failure<T>(reason: ForgeReadFailureReason): ForgeReadResult<T> {
   return { ok: false, reason };
-}
-
-function sameOids(left: readonly string[], right: readonly string[]): boolean {
-  return left.length === right.length && left.every((value, index) => value === right[index]);
-}
-
-function sameCommit(left: ForgeCommit, right: ForgeCommit): boolean {
-  return (
-    left.repository === right.repository &&
-    left.sha === right.sha &&
-    left.tree === right.tree &&
-    sameOids(left.parents, right.parents) &&
-    left.subject === right.subject &&
-    left.authorName === right.authorName &&
-    left.authorEmail === right.authorEmail
-  );
 }
 
 function matchesCommitFields(commit: ForgeCommit, fields: SourceCommitFields): boolean {
@@ -215,6 +193,9 @@ function summaryFromMetadata(
 ): ForgePullRequestSummary {
   return {
     number: metadata.number,
+    ...(metadata.state === "merged" && metadata.mergeCommitSha !== null
+      ? { landingSha: metadata.mergeCommitSha }
+      : {}),
     state: metadata.state,
     draft: metadata.draft,
     author: metadata.author,
@@ -248,6 +229,7 @@ function matchesImmutableListItem(
     "author",
     "state",
     "draft",
+    "mergeCommitSha",
   ] as const;
   return fields.every(
     (field) => !Object.hasOwn(listItem, field) || listItem[field] === metadata[field],
@@ -288,57 +270,10 @@ const repositoryPath = (repository: string): string => {
 
 function sourceTransport(options: SourceForgeOptions) {
   const base = normalizeBaseUrl(options.baseUrl ?? defaultBaseUrl);
-  const fetcher = options.fetch ?? fetch;
-  const pause = options.pause;
-  const now = createMonotonicClock(options.now);
-  const random = options.random ?? Math.random;
-  const budgetMs = options.budgetMs ?? 30_000;
-  const timeoutMs = options.timeoutMs ?? 10_000;
-  if (!Number.isFinite(budgetMs) || budgetMs <= 0 || !Number.isFinite(timeoutMs) || timeoutMs <= 0)
-    throw new Error("Source read budget and timeout must be positive");
-  const deadline = now() + budgetMs;
-  const remaining = () => Math.max(0, deadline - now());
-
-  const request = (path: string) => {
-    const url = base + path;
-    const budget = remaining();
-    if (budget <= 0) throw new SourceReadBudgetError("Source read budget exceeded");
-    return readSourceResponse(
-      () => {
-        const callBudget = remaining();
-        if (callBudget <= 0) throw new SourceReadBudgetError("Source read budget exceeded");
-        return fetcher(url, {
-          method: "GET",
-          headers: {
-            accept: "application/json",
-            ...(options.token ? { authorization: `Bearer ${options.token}` } : {}),
-          },
-          redirect: "error",
-          signal: AbortSignal.timeout(Math.max(1, Math.floor(Math.min(timeoutMs, callBudget)))),
-        });
-      },
-      {
-        ...(pause === undefined ? {} : { pause }),
-        budgetMs: budget,
-        jitter: options.jitter ?? true,
-        random,
-        now,
-        parseJson: true,
-      },
-    );
-  };
-
-  const readResponse = async (path: string): Promise<ForgeReadResult<Response>> => {
-    let response: Response;
-    try {
-      response = await request(path);
-    } catch (error) {
-      if (error instanceof SourceReadBudgetError) return failure("budget-exceeded");
-      return failure("unavailable");
-    }
-    if (await cancelUnauthorized(response)) return failure("unauthenticated");
-    return { ok: true, value: response };
-  };
+  const readResponse = forgeReader(options, base, "Source", {
+    accept: "application/json",
+    ...(options.token ? { authorization: "Bearer " + options.token } : {}),
+  });
   const readRaw = async (path: string): Promise<ForgeReadResult<unknown>> => {
     const result = await readResponse(path);
     if (!result.ok) return failure(result.reason);

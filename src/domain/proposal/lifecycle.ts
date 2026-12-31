@@ -210,6 +210,7 @@ function blocked(
 function validatePlanBinding(manifest: ProposalManifest, plan: PlannedReleasePlan): void {
   if (
     manifest.repository !== plan.repository ||
+    manifest.provider !== plan.provider ||
     manifest.source !== plan.source ||
     manifest.producer !== plan.producer ||
     manifest.plan.digest !== plan.digest ||
