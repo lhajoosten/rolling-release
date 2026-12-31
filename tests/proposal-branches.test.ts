@@ -772,3 +772,62 @@ void test("[RR-010] Given a single Python project without a lock, When planned, 
     { path: "pyproject.toml", content: manifest.replace("1.2.0", "1.3.0") },
   ]);
 });
+
+void test("[RR-009] Given malformed single-package locks, When planning an update, Then reject the exact lock before returning edits", () => {
+  const locks = [
+    [
+      "package-lock.json",
+      '{"version":"1.2.0","lockfileVersion":4}',
+      "layout-unsupported",
+      /requires npm lockfile format/u,
+    ],
+    [
+      "npm-shrinkwrap.json",
+      '{"version":"1.2.0","lockfileVersion":1,"packages":{}}',
+      "layout-unsupported",
+      /format 1 must not contain/u,
+    ],
+    [
+      "package-lock.json",
+      '{"version":"1.2.0","lockfileVersion":2}',
+      "version-divergent",
+      /root version must match/u,
+    ],
+    [
+      "npm-shrinkwrap.json",
+      '{"version":"1.2.0","lockfileVersion":3,"packages":{"":{"version":"1.1.0"}}}',
+      "version-divergent",
+      /root version must match/u,
+    ],
+    ["bun.lock", '{"meta":"unterminated', "layout-unsupported", /must be valid JSON/u],
+  ] as const;
+  for (const [path, text, kind, detail] of locks) {
+    const result = planVersionUpdates(
+      fixture([
+        ["package.json", npmManifest("1.2.0")],
+        [path, text],
+      ]),
+    );
+    assert.equal(result.ok, false, path);
+    assert.equal(result.failure.kind, kind);
+    assert.equal(result.failure.path, path);
+    assert.match(result.failure.detail, detail);
+    assert.equal("files" in result, false);
+  }
+});
+
+void test("[RR-009] Given orphaned pnpm inputs, When inspecting the ecosystem directly, Then identify which file has no manifest", () => {
+  for (const file of ["pnpm-lock.yaml", "pnpm-workspace.yaml"]) {
+    assert.throws(
+      () =>
+        planNodeEcosystem({
+          paths: [file],
+          read: (path) => (path === file ? "{}" : null),
+          root: "",
+          currentVersion: "1.2.0",
+          nextVersion: "1.3.0",
+        }),
+      { path: file, message: /pnpm lockfile or workspace requires package/u },
+    );
+  }
+});

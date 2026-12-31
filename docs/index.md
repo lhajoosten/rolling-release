@@ -29,3 +29,5 @@ The V1 guides below remain historical references for the published V1.3.3 lifecy
 - [Source self-consumer](./source-self-consumer.md)
 - [Source pilot](./source-pilot.md)
 - [Release contract and examples](./spec/186-release-cycle.md)
+
+[Operations and qualification](./v2/m9-operations.md)

@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, watch } from "node:fs";
 import { mkdir, readFile, readdir, rename, stat, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
+
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
@@ -89,7 +89,7 @@ while [ ! -e "${release}" ]; do sleep 0.02; done
 }
 
 for (const event of ["moved", "detached", "redirect", "occupied", "interrupt", "home"] as const) {
-  void test(`[RR-013] Given native validation in progress, When ${event} occurs, Then only an isolated current artifact can appear`, async () => {
+  void test(`[RR-013] Given native validation in progress, When ${event} occurs, Then only an isolated current artifact can appear`, async (t) => {
     await fixture({ versions: true }, async (f) => {
       const { env, marker, release, scratch } = await barrier(f);
       const parent = join(f.outputParent, "out");
@@ -97,10 +97,24 @@ for (const event of ["moved", "detached", "redirect", "occupied", "interrupt", "
       const other = join(f.outputParent, "alternate");
       await mkdir(parent);
       await mkdir(other);
+      const began = performance.now();
+      const ready = Promise.withResolvers<void>();
+      const watcher = watch(f.outputParent, () => {
+        if (existsSync(marker)) ready.resolve();
+      });
+      watcher.on("error", ready.reject);
       const pending = start(f, output, env);
       try {
-        for (let tries = 0; tries < 500 && !existsSync(marker); tries++) await delay(10);
+        await Promise.race([
+          ready.promise,
+          pending.result.then(({ code }) => {
+            throw new Error("Validation exited before readiness with code " + code);
+          }),
+        ]);
         assert.ok(existsSync(marker));
+        t.diagnostic(
+          "Validation reached barrier after " + Math.round(performance.now() - began) + " ms",
+        );
         assert.equal(existsSync(output), false);
         if (event === "moved") f.git("commit", "--allow-empty", "-m", "fix: concurrent change");
         if (event === "detached") f.git("checkout", "--detach", "--quiet");
@@ -111,6 +125,7 @@ for (const event of ["moved", "detached", "redirect", "occupied", "interrupt", "
         if (event === "occupied") await mkdir(output);
         if (event === "interrupt") assert.equal(pending.stop(), true);
       } finally {
+        watcher.close();
         await writeFile(release, "");
       }
       const result = await pending.result;

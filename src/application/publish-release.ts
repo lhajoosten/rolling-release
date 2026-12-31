@@ -144,6 +144,20 @@ function publicationReadiness(
 }
 
 /** Publish only an authorized exact landing; tag and release stages reconcile independently. */
+async function landingAncestry(
+  input: Parameters<typeof authorizeLanding>[0],
+  expectedProposal: Parameters<typeof authorizeLanding>[1],
+  ports: ReleasePublicationPorts,
+): Promise<ReleaseAncestryEvidence> {
+  return {
+    sourceToPrevious: await ports.git.isAncestor(
+      expectedProposal.source,
+      input.landing.previousMain,
+    ),
+    previousToLanding: await ports.git.isAncestor(input.landing.previousMain, input.landing.sha),
+    proposalToLanding: await ports.git.isAncestor(expectedProposal.head, input.landing.sha),
+  };
+}
 export async function publishRelease(
   input: Parameters<typeof authorizeLanding>[0],
   expectedProposal: Parameters<typeof authorizeLanding>[1],
@@ -161,14 +175,7 @@ export async function publishRelease(
 
   let ancestry: ReleaseAncestryEvidence;
   try {
-    ancestry = {
-      sourceToPrevious: await ports.git.isAncestor(
-        expectedProposal.source,
-        input.landing.previousMain,
-      ),
-      previousToLanding: await ports.git.isAncestor(input.landing.previousMain, input.landing.sha),
-      proposalToLanding: await ports.git.isAncestor(expectedProposal.head, input.landing.sha),
-    };
+    ancestry = await landingAncestry(input, expectedProposal, ports);
   } catch {
     return blocked("LANDING_INVALID", "The landing ancestry could not be verified.");
   }
@@ -237,7 +244,11 @@ export async function publishRelease(
     },
     authority,
   );
-  if (!release.ok) return { status: "blocked", blockers: [release.blocker] };
+  if (!release.ok)
+    return {
+      status: "blocked",
+      blockers: [{ ...release.blocker, details: { ...release.blocker.details, tag: tag.value } }],
+    };
 
   return {
     status: "published",

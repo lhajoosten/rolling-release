@@ -15,7 +15,9 @@ import {
 import { proposalFixture } from "../helpers/proposal-fixture.ts";
 
 const exec = promisify(execFile);
-const builtCli = fileURLToPath(new URL("../../dist/src/cli.js", import.meta.url));
+const builtCli =
+  process.env.RR_TEST_PACKED_CLI ??
+  fileURLToPath(new URL("../../dist/src/cli.js", import.meta.url));
 
 interface BuiltResult {
   readonly exitCode: number;

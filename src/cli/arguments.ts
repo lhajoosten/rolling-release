@@ -174,7 +174,7 @@ function applyArgument(
       );
     }
     default:
-      return { ok: false, error: `Unknown doctor option: ${safeCliToken(argument)}` };
+      return { ok: false, error: `Unknown doctor option: ${redactArgument(argument)}` };
   }
 }
 
@@ -199,7 +199,7 @@ function applyPlanArgument(
       return { ok: true, state: { ...state, evidence: parsed.value }, next: parsed.next };
     }
     default:
-      return { ok: false, error: `Unknown plan option: ${safeCliToken(argument)}` };
+      return { ok: false, error: `Unknown plan option: ${redactArgument(argument)}` };
   }
 }
 
@@ -244,7 +244,7 @@ export function parseProposeArguments(args: readonly string[]): ParsedProposeArg
       index = parsed.next;
       continue;
     }
-    return { ok: false, error: `Unknown propose option: ${safeCliToken(argument)}` };
+    return { ok: false, error: `Unknown propose option: ${redactArgument(argument)}` };
   }
   return { ok: true, options: state };
 }
@@ -307,7 +307,7 @@ export function parseMigrateArguments(args: readonly string[]): ParsedMigrateArg
 
     const key = migrateValueOptions.get(argument);
     if (key === undefined) {
-      return { ok: false, error: `Unknown migrate option: ${safeCliToken(argument)}` };
+      return { ok: false, error: `Unknown migrate option: ${redactArgument(argument)}` };
     }
     const parsed = optionValue(args, index, argument);
     if (!parsed.ok) return { ok: false, error: optionError(argument) };
@@ -348,7 +348,11 @@ function publicationArguments(
       index = value.next;
       continue;
     }
-    return { ok: false, error: `Unknown ${command} option: ${safeCliToken(argument)}` };
+    return { ok: false, error: `Unknown ${command} option: ${redactArgument(argument)}` };
   }
   return { ok: true, options: state };
+}
+
+export function redactArgument(value: string): string {
+  return /^(?:--)?[a-z][a-z-]{0,35}$/u.test(value) ? value : "[redacted]";
 }

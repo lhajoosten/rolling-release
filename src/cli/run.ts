@@ -1,3 +1,4 @@
+import { operatorStatus } from "./status.ts";
 import type { MigrateOptions, PublishOptions } from "./arguments.ts";
 import { findPackageJSON } from "node:module";
 import { readFile } from "node:fs/promises";
@@ -41,7 +42,7 @@ import {
   parsePlanArguments,
   parseProposeArguments,
   parsePublishArguments,
-  safeCliToken,
+  redactArgument,
 } from "./arguments.ts";
 import {
   configuredProvider,
@@ -82,6 +83,7 @@ Commands:
 Options:
   --help    Show this help
   --version Show the package version
+  --status-json  Use as the final option for a compact, redacted, versioned result
 `;
 
 const doctorHelp = `Usage:
@@ -224,7 +226,7 @@ async function printVersion(runtime: CliRuntime): Promise<number> {
     return 0;
   } catch (error) {
     const message = error instanceof Error ? error.message : "unknown error";
-    runtime.stderr(`version: ${safeCliToken(message)}\n`);
+    runtime.stderr(`version: ${redactArgument(message)}\n`);
     return 1;
   }
 }
@@ -305,7 +307,7 @@ async function emitDoctorReport(
           2,
         )}\n`,
       );
-    } else runtime.stderr(`doctor: ${safeCliToken(message)}\n`);
+    } else runtime.stderr(`doctor: ${redactArgument(message)}\n`);
 
     return 1;
   }
@@ -393,7 +395,7 @@ async function emitPlan(
     return plan.status === "blocked" ? 1 : 0;
   } catch (error) {
     const message = error instanceof Error ? error.message : "unknown error";
-    runtime.stderr(`plan: ${safeCliToken(message)}\n`);
+    runtime.stderr(`plan: ${redactArgument(message)}\n`);
     return 1;
   }
 }
@@ -516,7 +518,7 @@ async function runProposeCommand(args: readonly string[], runtime: CliRuntime): 
     );
   } catch (error) {
     const message = error instanceof Error ? error.message : "unknown error";
-    runtime.stderr(`propose: ${safeCliToken(message)}\n`);
+    runtime.stderr(`propose: ${redactArgument(message)}\n`);
     return 1;
   } finally {
     process.off("SIGTERM", cancel);
@@ -642,7 +644,7 @@ async function runPublishCommand(args: readonly string[], runtime: CliRuntime): 
     return result.status === "blocked" ? 1 : 0;
   } catch (error) {
     const message = error instanceof Error ? error.message : "unknown error";
-    runtime.stderr(`publish: ${safeCliToken(message)}\n`);
+    runtime.stderr(`publish: ${redactArgument(message)}\n`);
     return 1;
   } finally {
     process.off("SIGTERM", cancel);
@@ -679,7 +681,7 @@ async function runImageCommand(args: readonly string[], runtime: CliRuntime): Pr
     return result.status === "image-verified" ? 0 : 1;
   } catch (error) {
     const message = error instanceof Error ? error.message : "unknown error";
-    runtime.stderr(`image: ${safeCliToken(message)}\n`);
+    runtime.stderr(`image: ${redactArgument(message)}\n`);
     return 1;
   } finally {
     process.off("SIGTERM", cancel);
@@ -834,12 +836,12 @@ async function executeMigration(
     return report.status === "ready" || report.status === "retired" ? 0 : 1;
   } catch (error) {
     const message = error instanceof Error ? error.message : "unknown error";
-    runtime.stderr(`migrate: ${safeCliToken(message)}\n`);
+    runtime.stderr(`migrate: ${redactArgument(message)}\n`);
     return 1;
   }
 }
 
-export async function runCli(args: readonly string[], runtime: CliRuntime): Promise<number> {
+async function dispatch(args: readonly string[], runtime: CliRuntime): Promise<number> {
   const command = args[0];
   if (command === undefined || ["--help", "-h"].includes(command)) {
     runtime.stdout(topLevelHelp);
@@ -852,6 +854,36 @@ export async function runCli(args: readonly string[], runtime: CliRuntime): Prom
   if (command === "publish") return runPublishCommand(args.slice(1), runtime);
   if (command === "image") return runImageCommand(args.slice(1), runtime);
   if (command === "migrate") return runMigrateCommand(args.slice(1), runtime);
-  runtime.stderr(`Unknown command: ${safeCliToken(command)}\n`);
+  runtime.stderr(`Unknown command: ${redactArgument(command)}\n`);
   return 1;
+}
+
+export async function runCli(args: readonly string[], runtime: CliRuntime): Promise<number> {
+  const status = args.includes("--status-json");
+  let code = 1;
+  let value: unknown;
+  try {
+    if (!status) return await dispatch(args, runtime);
+    if (
+      args.indexOf("--status-json") === args.length - 1 &&
+      !args.some((arg) => ["--json", "--help", "-h", "--version"].includes(arg))
+    ) {
+      code = await dispatch([...args.slice(0, -1), "--json"], {
+        ...runtime,
+        stdout: (text) => {
+          value = JSON.parse(text);
+        },
+        stderr: () => {},
+      });
+    }
+  } catch {
+    if (!status) {
+      runtime.stderr(
+        "Invalid configuration or unexpected command failure. Check inputs before retrying.\n",
+      );
+      return 1;
+    }
+  }
+  runtime.stdout(JSON.stringify(operatorStatus(args[0] ?? "", value, code)) + "\n");
+  return code;
 }

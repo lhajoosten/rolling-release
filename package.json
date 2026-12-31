@@ -18,8 +18,8 @@
   "scripts": {
     "build": "node scripts/build.ts",
     "prepack": "pnpm build",
-    "test": "node --test --experimental-test-coverage tests/*.test.ts",
-    "test:integration": "node --test tests/integration/*.test.ts",
+    "test": "node --test --test-concurrency=3 --experimental-test-coverage tests/*.test.ts",
+    "test:integration": "node --test --test-concurrency=2 tests/integration/*.test.ts",
     "test:all": "node --test tests/*.test.ts",
     "prepare": "lefthook install",
     "format": "oxfmt --write .",
