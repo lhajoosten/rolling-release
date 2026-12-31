@@ -8,6 +8,15 @@ import type { ProposalBlockerCode } from "../domain/proposal/model.ts";
 const directory = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
 const descriptor = (handle: FileHandle) => `/proc/self/fd/${handle.fd}`;
 
+async function openChild(next: string): Promise<FileHandle> {
+  try {
+    await mkdir(next);
+  } catch (error) {
+    if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
+  }
+  return open(next, directory);
+}
+
 // Resolve one component at a time against the directory we actually opened.
 // A renamed parent or late symlink can never redirect a write to its target.
 async function openParent(path: string): Promise<FileHandle> {
@@ -15,12 +24,7 @@ async function openParent(path: string): Promise<FileHandle> {
   try {
     for (const part of path.split(sep).filter(Boolean)) {
       const next = join(descriptor(parent), part);
-      try {
-        await mkdir(next);
-      } catch (error) {
-        if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
-      }
-      const child = await open(next, directory);
+      const child = await openChild(next);
       await parent.close();
       parent = child;
     }

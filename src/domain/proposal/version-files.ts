@@ -65,6 +65,35 @@ function manifestPath(root: string, manifest: string): string {
   return root === "" ? manifest : `${root}/${manifest}`;
 }
 
+function hasManifest(
+  input: VersionFileInput,
+  root: string,
+  ecosystem: EcosystemDescriptor,
+): boolean {
+  const manifest = manifestPath(root, ecosystem.manifest);
+  const manifestPresent = input.read(manifest) !== null;
+  const lockPresent = ecosystem.lockFiles.some(
+    (lock) => input.read(manifestPath(root, lock)) !== null,
+  );
+  if (!manifestPresent) {
+    if (root !== "")
+      throw new VersionScopeError(
+        "manifest-missing",
+        `The configured ${ecosystem.name} root has no ${ecosystem.manifest}.`,
+        manifest,
+      );
+    if (lockPresent)
+      throw new VersionScopeError(
+        "layout-unsupported",
+        `A ${ecosystem.name} lockfile requires ${ecosystem.manifest}.`,
+        manifest,
+      );
+    return false;
+  }
+
+  return true;
+}
+
 /** Plan every version-file update of the shared scope, or reject the entire scope. */
 export function planVersionUpdates(input: VersionFileInput): VersionFilePlan {
   try {
@@ -80,26 +109,7 @@ export function planVersionUpdates(input: VersionFileInput): VersionFilePlan {
 
     for (const ecosystem of ecosystems) {
       const root = directories[ecosystem.name] ?? "";
-      const manifest = manifestPath(root, ecosystem.manifest);
-      const manifestPresent = input.read(manifest) !== null;
-      const lockPresent = ecosystem.lockFiles.some(
-        (lock) => input.read(manifestPath(root, lock)) !== null,
-      );
-      if (!manifestPresent) {
-        if (root !== "")
-          throw new VersionScopeError(
-            "manifest-missing",
-            `The configured ${ecosystem.name} root has no ${ecosystem.manifest}.`,
-            manifest,
-          );
-        if (lockPresent)
-          throw new VersionScopeError(
-            "layout-unsupported",
-            `A ${ecosystem.name} lockfile requires ${ecosystem.manifest}.`,
-            manifest,
-          );
-        continue;
-      }
+      if (!hasManifest(input, root, ecosystem)) continue;
       const result = ecosystem.plan({
         paths,
         read: input.read,

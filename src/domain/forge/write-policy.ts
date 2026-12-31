@@ -23,95 +23,91 @@ function scopeMismatch(): ForgeOperationDecision {
   return { allowed: false, reason: "scope-mismatch" };
 }
 
-/** Pure capability policy; no provider adapter or writer request is executed here. */
+function validRepository(repository: string): boolean {
+  return repositoryPattern.test(repository) && !/[\r\n]/u.test(repository);
+}
+
+function compatibleObjects(left: unknown, right: unknown): boolean {
+  return (
+    isFullGitObjectId(left) &&
+    isFullGitObjectId(right) &&
+    gitObjectFormat(left) === gitObjectFormat(right)
+  );
+}
+
+function stableTag(tag: string | undefined): boolean {
+  return tag !== undefined && tag.startsWith("v") && parseStableVersion(tag.slice(1)) !== null;
+}
+
+function validReleaseIdentity(request: ForgeWriteRequest): boolean {
+  const id = request.releaseId;
+  return (
+    stableTag(request.tag) &&
+    isFullGitObjectId(request.targetOid) &&
+    id !== undefined &&
+    id.length > 0 &&
+    id.trim() === id
+  );
+}
+
+function draftDecision(request: ForgeWriteRequest): ForgeOperationDecision {
+  if (request.releaseBranch !== "main" || request.proposalBranch !== "release/next")
+    return scopeMismatch();
+  if (request.draft !== true || !compatibleObjects(request.baseSha, request.headSha))
+    return invalidRequest();
+  return { allowed: true, reason: null };
+}
+
+/** Pure capability policy. No provider request is executed here. */
 export function decideForgeWrite(
   capabilities: ForgeCapabilities,
   request: ForgeWriteRequest,
 ): ForgeOperationDecision {
-  if (!repositoryPattern.test(request.repository) || /[\r\n]/u.test(request.repository))
-    return invalidRequest();
+  if (!validRepository(request.repository)) return invalidRequest();
   switch (request.operation) {
-    case "create-draft": {
-      if (!capabilities.createDraft) return unsupported();
-      if (request.releaseBranch !== "main" || request.proposalBranch !== "release/next")
-        return scopeMismatch();
-      if (
-        request.baseSha === undefined ||
-        request.headSha === undefined ||
-        !isFullGitObjectId(request.baseSha) ||
-        !isFullGitObjectId(request.headSha) ||
-        gitObjectFormat(request.baseSha) !== gitObjectFormat(request.headSha) ||
-        request.draft !== true
-      )
-        return invalidRequest();
-      return { allowed: true, reason: null };
-    }
-    case "publish-release": {
+    case "create-draft":
+      return capabilities.createDraft ? draftDecision(request) : unsupported();
+    case "publish-release":
       if (!capabilities.publishRelease) return unsupported();
-      if (
-        request.tag === undefined ||
-        !request.tag.startsWith("v") ||
-        parseStableVersion(request.tag.slice(1)) === null ||
-        request.targetOid === undefined ||
-        !isFullGitObjectId(request.targetOid) ||
-        request.releaseId === undefined ||
-        request.releaseId.length === 0 ||
-        request.releaseId.trim() !== request.releaseId
-      )
-        return scopeMismatch();
-      return { allowed: true, reason: null };
-    }
-    case "edit-pull-request":
-    case "close-pull-request":
-    case "namespace-operation":
-      // The release writer deliberately exposes no PR-edit, close, or namespace mutation.
-      return unsupported();
+      return validReleaseIdentity(request) ? { allowed: true, reason: null } : scopeMismatch();
     default:
       return unsupported();
   }
 }
 
-/** Decide a CAS transition from an observed ref; this function never performs a write. */
+function checkRefScope(
+  capabilities: ForgeCapabilities,
+  request: ForgeCasRequest,
+): ForgeOperationDecision | null {
+  switch (request.operation) {
+    case "create-draft":
+      if (!capabilities.createDraft) return unsupported();
+      return request.ref === "release/next" ? null : scopeMismatch();
+    case "publish-release":
+      if (!capabilities.publishRelease) return unsupported();
+      return stableTag(request.ref) ? null : scopeMismatch();
+    default:
+      return unsupported();
+  }
+}
+
+/** Compare an observed ref only after checking both capability and scope. */
 export function decideForgeCas(
   capabilities: ForgeCapabilities,
   request: ForgeCasRequest,
   observation: ForgeCasObservation,
 ): ForgeCasDecision {
   if (
-    !repositoryPattern.test(request.repository) ||
-    /[\r\n]/u.test(request.repository) ||
+    !validRepository(request.repository) ||
     request.ref.length === 0 ||
-    !isFullGitObjectId(request.expectedSha) ||
-    !isFullGitObjectId(request.nextSha) ||
-    gitObjectFormat(request.expectedSha) !== gitObjectFormat(request.nextSha)
+    !compatibleObjects(request.expectedSha, request.nextSha)
   )
-    return { allowed: false, reason: "invalid-request" };
-
-  switch (request.operation) {
-    case "create-draft":
-      if (!capabilities.createDraft) return { allowed: false, reason: "unsupported" };
-      if (request.ref !== "release/next") return { allowed: false, reason: "scope-mismatch" };
-      break;
-    case "publish-release":
-      if (!capabilities.publishRelease) return { allowed: false, reason: "unsupported" };
-      if (!request.ref.startsWith("v") || parseStableVersion(request.ref.slice(1)) === null)
-        return { allowed: false, reason: "scope-mismatch" };
-      break;
-    case "edit-pull-request":
-    case "close-pull-request":
-    case "namespace-operation":
-      return { allowed: false, reason: "unsupported" };
-    default:
-      return { allowed: false, reason: "unsupported" };
-  }
-
+    return invalidRequest();
+  const denied = checkRefScope(capabilities, request);
+  if (denied) return denied;
   if (observation.repository !== request.repository || observation.ref !== request.ref)
-    return { allowed: false, reason: "scope-mismatch" };
-  if (
-    !isFullGitObjectId(observation.sha) ||
-    gitObjectFormat(observation.sha) !== gitObjectFormat(request.expectedSha)
-  )
-    return { allowed: false, reason: "invalid-request" };
+    return scopeMismatch();
+  if (!compatibleObjects(observation.sha, request.expectedSha)) return invalidRequest();
   if (observation.sha !== request.expectedSha) return { allowed: false, reason: "stale" };
   return { allowed: true, reason: null };
 }

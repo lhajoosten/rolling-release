@@ -120,15 +120,13 @@ async function collectManifests(
   for (const entry of entries.toSorted((left, right) => (left.name < right.name ? -1 : 1))) {
     if (entry.isSymbolicLink()) continue;
     const relative = prefix + entry.name;
-    if (entry.isDirectory()) {
-      if (!ignoredDirectories.has(entry.name))
-        await collectManifests(root, join(directory, entry.name), relative + "/", manifests);
+    if (entry.isDirectory() && !ignoredDirectories.has(entry.name)) {
+      await collectManifests(root, join(directory, entry.name), relative + "/", manifests);
       continue;
     }
-    if (entry.isFile() && manifestNames.has(entry.name)) {
-      const content = await readWorkspaceFile(root, relative.split("/"));
-      if (content !== null) manifests.push({ path: relative, content });
-    }
+    if (!entry.isFile() || !manifestNames.has(entry.name)) continue;
+    const content = await readWorkspaceFile(root, relative.split("/"));
+    if (content !== null) manifests.push({ path: relative, content });
   }
 }
 

@@ -78,14 +78,7 @@ function boundedDelay(
   return Math.max(after, backoff + jitterMs);
 }
 
-/** Retry only an already scoped, read-only request. Never retry a write. */
-export async function readSourceResponse(
-  request: () => Promise<Response>,
-  options: SourceReadOptions = {},
-): Promise<Response> {
-  const pause = options.pause ?? delay;
-  const now = createMonotonicClock(options.now);
-  const random = options.random ?? Math.random;
+function readBudget(options: SourceReadOptions, now: () => number) {
   const budgetMs = options.budgetMs;
   if (budgetMs !== undefined && (!Number.isFinite(budgetMs) || budgetMs <= 0))
     throw new SourceReadBudgetError("Source read budget must be positive");
@@ -97,6 +90,14 @@ export async function readSourceResponse(
       throw new SourceReadBudgetError("Source read budget exceeded");
   };
 
+  return ensureBudget;
+}
+
+function checkedRequest(
+  request: () => Promise<Response>,
+  options: SourceReadOptions,
+  now: () => number,
+) {
   const performRequest = async (): Promise<Response> => {
     now();
     const response = await request();
@@ -108,6 +109,40 @@ export async function readSourceResponse(
     return new Response(text, { status: response.status, headers: response.headers });
   };
 
+  return performRequest;
+}
+
+function retryDelay(
+  response: Response,
+  attempt: number,
+  options: SourceReadOptions,
+  now: () => number,
+  ensureBudget: (wait: number) => void,
+) {
+  if (
+    !transient.has(response.status) &&
+    !(options.retryMissing === true && response.status === 404)
+  )
+    return null;
+  const after = retryAfter(response, now);
+  if (!Number.isFinite(after)) return null;
+  const wait = boundedDelay(attempt, after, options.jitter === true, options.random ?? Math.random);
+  ensureBudget(wait);
+  if (after > maximumDelay) return null;
+
+  return wait;
+}
+
+/** Retry only an already scoped, read-only request. Never retry a write. */
+export async function readSourceResponse(
+  request: () => Promise<Response>,
+  options: SourceReadOptions = {},
+): Promise<Response> {
+  const pause = options.pause ?? delay;
+  const now = createMonotonicClock(options.now);
+  const random = options.random ?? Math.random;
+  const ensureBudget = readBudget(options, now);
+  const performRequest = checkedRequest(request, options, now);
   for (let attempt = 0; ; attempt++) {
     ensureBudget(0);
     const response = await performRequest().catch(retryTransport);
@@ -120,16 +155,8 @@ export async function readSourceResponse(
       continue;
     }
     if (attempt === attempts - 1) return response;
-    if (
-      !transient.has(response.status) &&
-      !(options.retryMissing === true && response.status === 404)
-    )
-      return response;
-    const after = retryAfter(response, now);
-    if (!Number.isFinite(after)) return response;
-    const wait = boundedDelay(attempt, after, options.jitter === true, random);
-    ensureBudget(wait);
-    if (after > maximumDelay) return response;
+    const wait = retryDelay(response, attempt, options, now, ensureBudget);
+    if (wait === null) return response;
     await response.body?.cancel();
     await pause(wait);
     ensureBudget(0);

@@ -2,6 +2,7 @@ import {
   baselineReport,
   missingBaseline,
   stableTags,
+  type StableTag,
   unavailableBaseline,
 } from "../../domain/doctor/baseline.ts";
 import { gitObjectFormat, type GitObjectFormat } from "../../domain/git/object-id.ts";
@@ -16,12 +17,15 @@ export interface GitCollection {
   readonly blockers: readonly BlockerCode[];
 }
 
+interface BaselineSource {
+  readonly providerSupported: boolean;
+  readonly providerObjectFormat: string | null;
+}
 async function collectStartShaBaseline(
   ports: DoctorPorts,
   startSha: string,
   branchCommit: string | null,
-  providerSupported: boolean,
-  providerObjectFormat: string | null,
+  { providerSupported, providerObjectFormat }: BaselineSource,
   localObjectFormat: GitObjectFormat | null,
 ): Promise<GitCollection> {
   const format = gitObjectFormat(startSha);
@@ -54,36 +58,12 @@ async function collectStartShaBaseline(
   };
 }
 
-async function collectStableTagBaseline(
+async function reachableCommits(
   ports: DoctorPorts,
-  snapshot: Extract<GitSnapshot, { ok: true }>,
-  branchCommit: string | null,
   providerSupported: boolean,
-  providerObjectFormat: string | null,
-  releases: readonly ReleaseSummary[],
-): Promise<GitCollection> {
-  const stable = stableTags(snapshot.tags);
-  const highest = stable[0];
-  if (highest === undefined) {
-    return {
-      snapshot,
-      branchCommit,
-      baseline: missingBaseline(),
-      blockers: ["BASELINE_MISSING"],
-    };
-  }
-
-  const headSha = snapshot.headSha;
-  const expectedFormat = providerObjectFormat === "sha256" ? "sha256" : "sha1";
-  const headFormat = gitObjectFormat(headSha);
-  if (headFormat !== null && headFormat !== expectedFormat)
-    return {
-      snapshot,
-      branchCommit,
-      baseline: baselineReport("stable-tag", highest.name, highest.commitSha, false),
-      blockers: ["BASELINE_OBJECT_FORMAT_MISMATCH"],
-    };
-
+  branchCommit: string | null,
+  stable: readonly StableTag[],
+) {
   const reachable = new Map<string, string>();
   if (providerSupported && branchCommit !== null) {
     for (const tag of stable) {
@@ -92,6 +72,14 @@ async function collectStableTagBaseline(
     }
   }
 
+  return reachable;
+}
+
+function publishedConflicts(
+  releases: readonly ReleaseSummary[],
+  stable: readonly StableTag[],
+  reachable: ReadonlyMap<string, string>,
+) {
   const publishedStable = stableTags(
     releases
       .filter((release) => !release.draft && !release.prerelease)
@@ -115,27 +103,63 @@ async function collectStableTagBaseline(
       conflicts.push("published");
   }
 
-  const reachableTags = stable.filter((tag) => reachable.get(tag.name) === tag.commitSha);
-  if (reachableTags.length > 1) {
-    let linear = true;
-    for (let index = 1; index < reachableTags.length; index++) {
-      const higher = reachableTags[index - 1];
-      const lower = reachableTags[index];
-      if (
-        higher === undefined ||
-        lower === undefined ||
-        !(await ports.git.isAncestor(lower.commitSha, higher.commitSha))
-      )
-        linear = false;
-    }
+  return conflicts;
+}
 
-    if (!linear)
-      return {
-        snapshot,
-        branchCommit,
-        baseline: baselineReport("stable-tag", highest.name, highest.commitSha, false),
-        blockers: ["BASELINE_AMBIGUOUS"],
-      };
+async function linearHistory(ports: DoctorPorts, reachableTags: readonly StableTag[]) {
+  let linear = true;
+  for (let index = 1; index < reachableTags.length; index++) {
+    const higher = reachableTags[index - 1];
+    const lower = reachableTags[index];
+    if (
+      higher === undefined ||
+      lower === undefined ||
+      !(await ports.git.isAncestor(lower.commitSha, higher.commitSha))
+    )
+      linear = false;
+  }
+
+  return linear;
+}
+
+async function collectStableTagBaseline(
+  ports: DoctorPorts,
+  snapshot: Extract<GitSnapshot, { ok: true }>,
+  branchCommit: string | null,
+  { providerSupported, providerObjectFormat }: BaselineSource,
+  releases: readonly ReleaseSummary[],
+): Promise<GitCollection> {
+  const stable = stableTags(snapshot.tags);
+  const highest = stable[0];
+  if (highest === undefined) {
+    return {
+      snapshot,
+      branchCommit,
+      baseline: missingBaseline(),
+      blockers: ["BASELINE_MISSING"],
+    };
+  }
+
+  const headFormat = gitObjectFormat(snapshot.headSha);
+  const expectedFormat = providerObjectFormat === "sha256" ? "sha256" : "sha1";
+  if (headFormat !== null && headFormat !== expectedFormat)
+    return {
+      snapshot,
+      branchCommit,
+      baseline: baselineReport("stable-tag", highest.name, highest.commitSha, false),
+      blockers: ["BASELINE_OBJECT_FORMAT_MISMATCH"],
+    };
+
+  const reachable = await reachableCommits(ports, providerSupported, branchCommit, stable);
+  const conflicts = publishedConflicts(releases, stable, reachable);
+  const reachableTags = stable.filter((tag) => reachable.get(tag.name) === tag.commitSha);
+  if (!(await linearHistory(ports, reachableTags))) {
+    return {
+      snapshot,
+      branchCommit,
+      baseline: baselineReport("stable-tag", highest.name, highest.commitSha, false),
+      blockers: ["BASELINE_AMBIGUOUS"],
+    };
   }
 
   const selected = reachableTags[0];
@@ -149,19 +173,11 @@ async function collectStableTagBaseline(
     };
   }
 
-  if (conflicts.length > 0)
-    return {
-      snapshot,
-      branchCommit,
-      baseline: baselineReport("stable-tag", highest.name, highest.commitSha, false),
-      blockers: ["BASELINE_EVIDENCE_CONFLICT"],
-    };
-
   return {
     snapshot,
     branchCommit,
     baseline: baselineReport("stable-tag", highest.name, highest.commitSha, false),
-    blockers: ["BASELINE_UNREACHABLE"],
+    blockers: [conflicts.length > 0 ? "BASELINE_EVIDENCE_CONFLICT" : "BASELINE_UNREACHABLE"],
   };
 }
 
@@ -188,8 +204,7 @@ export async function collectGitBaseline(
   ports: DoctorPorts,
   snapshot: GitSnapshot,
   startSha: string | undefined,
-  providerSupported: boolean,
-  providerObjectFormat: string | null = null,
+  source: BaselineSource,
   releases: readonly ReleaseSummary[] = [],
 ): Promise<GitCollection> {
   if (!snapshot.ok) {
@@ -211,8 +226,7 @@ export async function collectGitBaseline(
     ports,
     snapshot,
     branchCommit,
-    providerSupported,
-    providerObjectFormat,
+    source,
     releases,
   );
   if (!isBootstrapFallback(stableResult)) return stableResult;
@@ -221,8 +235,7 @@ export async function collectGitBaseline(
       ports,
       startSha,
       branchCommit,
-      providerSupported,
-      providerObjectFormat,
+      source,
       snapshotObjectFormat(snapshot),
     );
   return stableResult;

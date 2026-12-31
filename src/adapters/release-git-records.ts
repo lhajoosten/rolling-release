@@ -11,31 +11,31 @@ export function parseObjectFormat(value: string): GitObjectFormat | null {
   return value === "sha1" || value === "sha256" ? value : null;
 }
 
+function parseTag(line: string, format: GitObjectFormat): ReleaseGitTag | null {
+  const [refName, objectSha, peeled] = line.split("\0");
+  if (!refName?.startsWith(tagRefPrefix) || !isFullGitObjectId(objectSha)) return null;
+  const target = peeled || objectSha;
+  if (
+    !isFullGitObjectId(target) ||
+    gitObjectFormat(objectSha) !== format ||
+    gitObjectFormat(target) !== format
+  )
+    return null;
+  return {
+    name: refName.slice(tagRefPrefix.length),
+    objectSha,
+    commitSha: target,
+    peeled: Boolean(peeled),
+  };
+}
+
 export function parseTagRecords(stdout: string, format: GitObjectFormat): ReleaseGitTag[] | null {
   const tags: ReleaseGitTag[] = [];
   for (const line of stdout.split("\n")) {
     if (!line) continue;
-    const [refName, objectSha, peeled] = line.split("\0");
-    if (
-      !refName ||
-      !refName.startsWith(tagRefPrefix) ||
-      !objectSha ||
-      !isFullGitObjectId(objectSha)
-    )
-      return null;
-    const target = peeled && peeled.length > 0 ? peeled : objectSha;
-    if (
-      !isFullGitObjectId(target) ||
-      gitObjectFormat(objectSha) !== format ||
-      gitObjectFormat(target) !== format
-    )
-      return null;
-    tags.push({
-      name: refName.slice(tagRefPrefix.length),
-      objectSha,
-      commitSha: target,
-      peeled: Boolean(peeled),
-    });
+    const tag = parseTag(line, format);
+    if (!tag) return null;
+    tags.push(tag);
   }
   return tags;
 }

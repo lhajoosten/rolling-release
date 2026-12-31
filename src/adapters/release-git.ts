@@ -8,42 +8,29 @@ import {
 import { runGit } from "./git.ts";
 import { parseObjectFormat, parseTagRecords, repositoryFromRemote } from "./release-git-records.ts";
 
+function unavailable(reason: Exclude<ReleaseGitSnapshot["reason"], null>): ReleaseGitSnapshot {
+  return { ok: false, reason, objectFormat: null, branch: null, headSha: null, tags: [] };
+}
+
 async function readSnapshot(root: string): Promise<ReleaseGitSnapshot> {
   const inside = await runGit(root, ["rev-parse", "--is-inside-work-tree"]);
-  if (!inside.ok || inside.stdout.trim() !== "true")
-    return {
-      ok: false,
-      reason: "not-repository",
-      objectFormat: null,
-      branch: null,
-      headSha: null,
-      tags: [],
-    };
+  if (!inside.ok || inside.stdout.trim() !== "true") return unavailable("not-repository");
   const shallow = await runGit(root, ["rev-parse", "--is-shallow-repository"]);
   if (!shallow.ok || !["true", "false"].includes(shallow.stdout.trim()))
     throw new ReleaseGitReadError("Cannot determine Git history depth");
-  if (shallow.stdout.trim() === "true")
-    return {
-      ok: false,
-      reason: "shallow-history",
-      objectFormat: null,
-      branch: null,
-      headSha: null,
-      tags: [],
-    };
+  if (shallow.stdout.trim() === "true") return unavailable("shallow-history");
 
   const formatResult = await runGit(root, ["rev-parse", "--show-object-format"]);
   const format = parseObjectFormat(formatResult.stdout.trim());
-  if (!formatResult.ok || format === null)
-    return {
-      ok: false,
-      reason: "format-unknown",
-      objectFormat: null,
-      branch: null,
-      headSha: null,
-      tags: [],
-    };
+  if (!formatResult.ok || format === null) return unavailable("format-unknown");
 
+  return readRefs(root, format);
+}
+
+async function readRefs(
+  root: string,
+  format: NonNullable<ReleaseGitSnapshot["objectFormat"]>,
+): Promise<ReleaseGitSnapshot> {
   const [branchResult, headResult, tagResult] = await Promise.all([
     runGit(root, ["symbolic-ref", "--quiet", "--short", "HEAD"]),
     runGit(root, ["rev-parse", "--verify", "HEAD^{commit}"]),
@@ -56,33 +43,10 @@ async function readSnapshot(root: string): Promise<ReleaseGitSnapshot> {
   const branch = branchResult.ok ? branchResult.stdout.trim() : "";
   const headSha = headResult.ok ? headResult.stdout.trim() : "";
   if (headSha !== "" && (!isFullGitObjectId(headSha) || gitObjectFormat(headSha) !== format))
-    return {
-      ok: false,
-      reason: "format-unknown",
-      objectFormat: null,
-      branch: null,
-      headSha: null,
-      tags: [],
-    };
-  if (!tagResult.ok)
-    return {
-      ok: false,
-      reason: "tag-read-failed",
-      objectFormat: null,
-      branch: null,
-      headSha: null,
-      tags: [],
-    };
+    return unavailable("format-unknown");
+  if (!tagResult.ok) return unavailable("tag-read-failed");
   const tags = parseTagRecords(tagResult.stdout, format);
-  if (tags === null)
-    return {
-      ok: false,
-      reason: "tag-read-failed",
-      objectFormat: null,
-      branch: null,
-      headSha: null,
-      tags: [],
-    };
+  if (tags === null) return unavailable("tag-read-failed");
 
   return {
     ok: true,
@@ -140,25 +104,21 @@ async function readCommit(root: string, sha: string): Promise<ReleaseGitCommit |
   ]);
   if (!result.ok) return null;
   const output = result.stdout.endsWith("\n") ? result.stdout.slice(0, -1) : result.stdout;
+  return parseCommit(output, sha);
+}
+
+function hasCommitFields(
+  fields: string[],
+): fields is [string, string, string, string, string, string] {
+  // String.split always produces a dense array with string elements.
+  return fields.length === 6;
+}
+
+function parseCommit(output: string, sha: string): ReleaseGitCommit | null {
   const parts = output.split("\0");
-  const commitSha = parts[0];
-  const tree = parts[1];
-  const parentsText = parts[2];
-  const authorName = parts[3];
-  const authorEmail = parts[4];
-  const subject = parts[5];
-  if (
-    parts.length !== 6 ||
-    commitSha === undefined ||
-    tree === undefined ||
-    parentsText === undefined ||
-    authorName === undefined ||
-    authorEmail === undefined ||
-    subject === undefined ||
-    commitSha !== sha ||
-    !isFullGitObjectId(tree)
-  )
-    return null;
+  if (!hasCommitFields(parts)) return null;
+  const [commitSha, tree, parentsText, authorName, authorEmail, subject] = parts;
+  if (commitSha !== sha || !isFullGitObjectId(tree)) return null;
   const parents = parentsText === "" ? [] : parentsText.split(" ");
   if (parents.some((parent) => !isFullGitObjectId(parent))) return null;
   return { sha: commitSha, tree, parents, subject, authorName, authorEmail };

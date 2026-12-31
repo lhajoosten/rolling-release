@@ -4,10 +4,15 @@ import { isAbsolute, resolve, sep } from "node:path";
 import { runDoctor } from "../application/doctor.ts";
 import { planRelease } from "../application/plan-release.ts";
 import { proposeRelease } from "../application/propose-release.ts";
+import { proposeHostedRelease } from "../application/proposal-lifecycle.ts";
 import { makeBlocker } from "../domain/doctor/model.ts";
 import type { Clock } from "../ports/doctor.ts";
 import type { ReleasePlanPorts } from "../ports/release-plan.ts";
+import type { ProposalLifecyclePort } from "../ports/lifecycle.ts";
 import {
+  type DoctorOptions,
+  type PlanOptions,
+  type ProposeOptions,
   parseDoctorArguments,
   parsePlanArguments,
   parseProposeArguments,
@@ -18,9 +23,15 @@ import {
   createDoctorPorts,
   createLivePlanPorts,
   createPlanPorts,
+  createProposalLifecyclePorts,
   createProposalPorts,
 } from "./compose.ts";
-import { renderHumanProposal, renderHumanReport, renderHumanPlan } from "./format.ts";
+import {
+  renderHumanLifecycleProposal,
+  renderHumanProposal,
+  renderHumanReport,
+  renderHumanPlan,
+} from "./format.ts";
 
 const repositoryPattern = /^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.-]*$/u;
 
@@ -32,7 +43,7 @@ Usage:
 Commands:
   doctor    Inspect local and Source release readiness without writing
   plan      Compute a read-only deterministic release plan from captured or live evidence
-  propose   Generate and validate an exact local proposal tree
+  propose   Generate an exact tree or reconcile an immutable hosted proposal
 
 Options:
   --help    Show this help
@@ -80,7 +91,9 @@ Options:
   --root <path>          Repository checkout to inspect (default: current directory)
   --repository <owner/name>  Exact Source repository to inspect
   --evidence <path>      Captured release-plan evidence JSON (required)
-  --output <path>        New directory for the exact changed files (required)
+  --output <path>        New directory for local generation (required without --write)
+  --write                Reconcile a hosted immutable proposal; no local output is published
+  --enable-writes        Explicit protected authorization required with --write
   --json                 Print the versioned machine-readable manifest
   --help                 Show this help
 `;
@@ -90,6 +103,7 @@ export interface CliRuntime {
   readonly env?: NodeJS.ProcessEnv;
   readonly fetch?: typeof fetch;
   readonly clock?: Clock;
+  readonly lifecycle?: ProposalLifecyclePort;
   readonly stdout: (text: string) => void;
   readonly stderr: (text: string) => void;
 }
@@ -118,6 +132,32 @@ async function printVersion(runtime: CliRuntime): Promise<number> {
     runtime.stderr(`version: ${safeCliToken(message)}\n`);
     return 1;
   }
+}
+
+function commandLocation(
+  options: DoctorOptions,
+  environment: NodeJS.ProcessEnv,
+  runtime: CliRuntime,
+) {
+  const root = resolve(runtime.cwd ?? process.cwd(), options.root ?? ".");
+  return { root, repository: commandRepository(options, environment, runtime) };
+}
+
+function commandRepository(
+  options: DoctorOptions,
+  environment: NodeJS.ProcessEnv,
+  runtime: CliRuntime,
+): string | undefined {
+  const repository = configuredRepository(options.repository, environment);
+  if (repository === undefined) {
+    runtime.stderr("Repository is required (use --repository owner/name or set TSS_REPO).\n");
+    return undefined;
+  }
+  if (!validRepository(repository)) {
+    runtime.stderr("Repository must be an exact owner/name value.\n");
+    return undefined;
+  }
+  return repository;
 }
 
 function validRepository(repository: string): boolean {
@@ -159,73 +199,78 @@ async function emitDoctorReport(
   }
 }
 
-async function runDoctorCommand(args: readonly string[], runtime: CliRuntime): Promise<number> {
-  const parsed = parseDoctorArguments(args);
+function readCommand<T extends DoctorOptions>(
+  parsed:
+    | { readonly ok: true; readonly options: T }
+    | { readonly ok: false; readonly error: string },
+  help: string,
+  runtime: CliRuntime,
+) {
   if (!parsed.ok) {
     runtime.stderr(`${parsed.error}\n`);
-    return 1;
+    return { ok: false, code: 1 } as const;
   }
   if (parsed.options.help) {
-    runtime.stdout(doctorHelp);
-    return 0;
+    runtime.stdout(help);
+    return { ok: false, code: 0 } as const;
   }
+  return parsed;
+}
+
+async function runDoctorCommand(args: readonly string[], runtime: CliRuntime): Promise<number> {
+  const parsed = readCommand(parseDoctorArguments(args), doctorHelp, runtime);
+  if (!parsed.ok) return parsed.code;
+  return runDoctorAt(parsed.options, runtime);
+}
+
+function runDoctorAt(options: DoctorOptions, runtime: CliRuntime): Promise<number> | number {
   const environment = runtime.env ?? process.env;
-  const root = resolve(runtime.cwd ?? process.cwd(), parsed.options.root ?? ".");
-  const repository = configuredRepository(parsed.options.repository, environment);
-  if (repository === undefined) {
-    runtime.stderr("Repository is required (use --repository owner/name or set TSS_REPO).\n");
-    return 1;
+  const { root, repository } = commandLocation(options, environment, runtime);
+  if (repository === undefined) return 1;
+  return emitDoctorReport(root, repository, environment, options.json, runtime);
+}
+
+function selectEvidence(options: PlanOptions, runtime: CliRuntime) {
+  if (options.live && options.evidence !== undefined) {
+    runtime.stderr("--live and --evidence are mutually exclusive.\n");
+    return undefined;
   }
-  if (!validRepository(repository)) {
-    runtime.stderr("Repository must be an exact owner/name value.\n");
-    return 1;
+  if (options.live) return { live: true } as const;
+  if (options.evidence === undefined) {
+    runtime.stderr("Evidence is required (use --evidence <path> or --live).\n");
+    return undefined;
   }
-  return emitDoctorReport(root, repository, environment, parsed.options.json, runtime);
+  return { live: false, path: options.evidence } as const;
 }
 
 async function runPlanCommand(args: readonly string[], runtime: CliRuntime): Promise<number> {
-  const parsed = parsePlanArguments(args);
-  if (!parsed.ok) {
-    runtime.stderr(`${parsed.error}\n`);
-    return 1;
-  }
-  if (parsed.options.help) {
-    runtime.stdout(planHelp);
-    return 0;
-  }
+  const parsed = readCommand(parsePlanArguments(args), planHelp, runtime);
+  if (!parsed.ok) return parsed.code;
   const environment = runtime.env ?? process.env;
-  const root = resolve(runtime.cwd ?? process.cwd(), parsed.options.root ?? ".");
-  const repository = configuredRepository(parsed.options.repository, environment);
-  if (repository === undefined) {
-    runtime.stderr("Repository is required (use --repository owner/name or set TSS_REPO).\n");
-    return 1;
-  }
-  if (!validRepository(repository)) {
-    runtime.stderr("Repository must be an exact owner/name value.\n");
-    return 1;
-  }
+  const { root, repository } = commandLocation(parsed.options, environment, runtime);
+  if (repository === undefined) return 1;
+  const evidence = selectEvidence(parsed.options, runtime);
+  if (!evidence) return 1;
   let ports: ReleasePlanPorts;
-  if (parsed.options.live) {
-    if (parsed.options.evidence !== undefined) {
-      runtime.stderr("--live and --evidence are mutually exclusive.\n");
-      return 1;
-    }
+  if (evidence.live) {
     ports = createLivePlanPorts(root, repository, environment, {
       ...(runtime.fetch === undefined ? {} : { fetch: runtime.fetch }),
       ...(runtime.clock === undefined ? {} : { clock: runtime.clock }),
     });
   } else {
-    if (parsed.options.evidence === undefined) {
-      runtime.stderr("Evidence is required (use --evidence <path> or --live).\n");
-      return 1;
-    }
-    ports = createPlanPorts(root, repository, resolve(root, parsed.options.evidence));
+    ports = createPlanPorts(root, repository, resolve(root, evidence.path));
   }
+  return emitPlan(ports, parsed.options.json, runtime);
+}
+
+async function emitPlan(
+  ports: ReleasePlanPorts,
+  json: boolean,
+  runtime: CliRuntime,
+): Promise<number> {
   try {
     const plan = await planRelease(ports);
-    runtime.stdout(
-      parsed.options.json ? `${JSON.stringify(plan, null, 2)}\n` : renderHumanPlan(plan),
-    );
+    runtime.stdout(json ? `${JSON.stringify(plan, null, 2)}\n` : renderHumanPlan(plan));
     return plan.status === "blocked" ? 1 : 0;
   } catch (error) {
     const message = error instanceof Error ? error.message : "unknown error";
@@ -234,55 +279,98 @@ async function runPlanCommand(args: readonly string[], runtime: CliRuntime): Pro
   }
 }
 
-async function runProposeCommand(args: readonly string[], runtime: CliRuntime): Promise<number> {
-  const parsed = parseProposeArguments(args);
-  if (!parsed.ok) {
-    runtime.stderr(`${parsed.error}\n`);
-    return 1;
+function outputPath(root: string, output = ""): string {
+  return isAbsolute(output) ? output : root + sep + output;
+}
+
+interface ProposalContext {
+  readonly root: string;
+  readonly repository: string;
+  readonly evidencePath: string;
+  readonly environment: NodeJS.ProcessEnv;
+  readonly output: string;
+  readonly signal: AbortSignal;
+}
+
+async function generateProposal(
+  context: ProposalContext,
+  options: ProposeOptions,
+  runtime: CliRuntime,
+): Promise<number> {
+  const { root, repository, evidencePath, environment, output, signal } = context;
+  if (options.write) {
+    const proposal = await proposeHostedRelease(
+      createProposalLifecyclePorts(root, repository, evidencePath, environment, {
+        signal,
+        lifecycle: runtime.lifecycle,
+      }),
+      options.enableWrites,
+    );
+    if (options.json) runtime.stdout(`${JSON.stringify(proposal, null, 2)}\n`);
+    else runtime.stdout(renderHumanLifecycleProposal(proposal));
+    return proposal.status === "blocked" ? 1 : 0;
   }
-  if (parsed.options.help) {
-    runtime.stdout(proposeHelp);
-    return 0;
-  }
-  const environment = runtime.env ?? process.env;
-  const root = resolve(runtime.cwd ?? process.cwd(), parsed.options.root ?? ".");
-  const repository = configuredRepository(parsed.options.repository, environment);
-  if (repository === undefined) {
-    runtime.stderr("Repository is required (use --repository owner/name or set TSS_REPO).\n");
-    return 1;
-  }
-  if (!validRepository(repository)) {
-    runtime.stderr("Repository must be an exact owner/name value.\n");
-    return 1;
-  }
-  if (parsed.options.evidence === undefined) {
+
+  const proposal = await proposeRelease(
+    createProposalPorts(root, repository, evidencePath, environment, signal),
+    output,
+  );
+  if (options.json) runtime.stdout(`${JSON.stringify(proposal, null, 2)}\n`);
+  else runtime.stdout(renderHumanProposal(proposal));
+  return proposal.status === "blocked" ? 1 : 0;
+}
+
+function validProposalPaths(
+  options: ProposeOptions,
+  runtime: CliRuntime,
+): options is ProposeOptions & { readonly evidence: string } {
+  if (options.evidence === undefined) {
     runtime.stderr("Evidence is required (use --evidence <path>).\n");
-    return 1;
+    return false;
   }
-  if (parsed.options.output === undefined) {
+  if (!options.write && options.output === undefined) {
     runtime.stderr("Output is required (use --output <path>).\n");
-    return 1;
+    return false;
   }
+
+  return true;
+}
+
+function validProposalMode(options: ProposeOptions, runtime: CliRuntime): boolean {
+  if (options.enableWrites && !options.write) {
+    runtime.stderr("--enable-writes requires --write.\n");
+    return false;
+  }
+  if (options.write && options.output !== undefined) {
+    runtime.stderr("--output is only valid for local generation; hosted writes use --write.\n");
+    return false;
+  }
+
+  return true;
+}
+
+async function runProposeCommand(args: readonly string[], runtime: CliRuntime): Promise<number> {
+  const parsed = readCommand(parseProposeArguments(args), proposeHelp, runtime);
+  if (!parsed.ok) return parsed.code;
+  if (!validProposalMode(parsed.options, runtime)) return 1;
+  const environment = runtime.env ?? process.env;
+  const { root, repository } = commandLocation(parsed.options, environment, runtime);
+  if (repository === undefined) return 1;
+  if (!validProposalPaths(parsed.options, runtime)) return 1;
+
   const evidencePath = resolve(root, parsed.options.evidence);
   // Retain raw components until the adapter has checked for traversal.
-  const output = isAbsolute(parsed.options.output)
-    ? parsed.options.output
-    : root + sep + parsed.options.output;
+  const output = outputPath(root, parsed.options.output);
   const controller = new AbortController();
   const cancel = () => controller.abort();
   process.on("SIGTERM", cancel);
   process.on("SIGINT", cancel);
   try {
-    const proposal = await proposeRelease(
-      createProposalPorts(root, repository, evidencePath, environment, controller.signal),
-      output,
+    return await generateProposal(
+      { root, repository, evidencePath, environment, output, signal: controller.signal },
+      parsed.options,
+      runtime,
     );
-    runtime.stdout(
-      parsed.options.json
-        ? `${JSON.stringify(proposal, null, 2)}\n`
-        : renderHumanProposal(proposal),
-    );
-    return proposal.status === "blocked" ? 1 : 0;
   } catch (error) {
     const message = error instanceof Error ? error.message : "unknown error";
     runtime.stderr(`propose: ${safeCliToken(message)}\n`);

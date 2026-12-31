@@ -26,17 +26,18 @@ export function isValidAuthor(author: string): boolean {
 
 export function parseConventionalSubject(subject: string): ParsedConventionalSubject | null {
   const match = conventionalSubject.exec(subject);
-  const type = match?.[1];
-  const description = match?.[4];
+  if (!match) return null;
+  const type = match[1];
+  const description = match[4];
   if (!type || !description || description.trim() !== description) return null;
   if (!/[\p{L}\p{N}]/u.test(description) || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(subject)) return null;
 
-  const breaking = Boolean(match?.[3]);
+  const breaking = Boolean(match[3]);
   const section = sectionFor(type);
   const impact = impactFor(type);
   return {
     type,
-    scope: match?.[2] ?? null,
+    scope: match[2] ?? null,
     description,
     breaking,
     section,
@@ -88,18 +89,23 @@ export function compareVersions(
   return 0;
 }
 
+function reviewedMajor(
+  baseline: readonly [bigint, bigint, bigint] | null,
+  targetMajor: number,
+): string | null {
+  const target = BigInt(targetMajor);
+  const current = baseline?.[0] ?? 0n;
+  if (target > current && target <= current + 1n) return `${target}.0.0`;
+  if (target <= current) return null;
+  throw new Error("targetMajor cannot skip a major version");
+}
+
 export function nextVersion(
   baseline: readonly [bigint, bigint, bigint] | null,
   bump: 0 | 1 | 2 | 3,
   targetMajor: number | undefined,
 ): string | null {
-  if (targetMajor !== undefined) {
-    const target = BigInt(targetMajor);
-    const current = baseline?.[0] ?? 0n;
-    if (target > current && target <= current + 1n) return `${target}.0.0`;
-    if (target <= current) return null;
-    throw new Error("targetMajor cannot skip a major version");
-  }
+  if (targetMajor !== undefined) return reviewedMajor(baseline, targetMajor);
   if (bump === 0) return null;
   if (baseline === null) return "0.1.0";
   const [major, minor, patch] = baseline;

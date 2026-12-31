@@ -1,5 +1,6 @@
 import type { DoctorReport } from "../domain/doctor/model.ts";
 import type { ReleasePlanResult } from "../domain/release-plan/model.ts";
+import type { ProposalLifecycleResult } from "../domain/proposal/lifecycle.ts";
 import type { ReleaseProposalResult } from "../domain/proposal/model.ts";
 import { safeCliToken } from "./arguments.ts";
 
@@ -34,15 +35,7 @@ export function renderHumanReport(report: DoctorReport): string {
   return `${lines.join("\n")}\n`;
 }
 
-export function renderHumanPlan(plan: ReleasePlanResult): string {
-  const lines = [
-    "Rolling Release plan (read-only)",
-    `Repository: ${plan.repository}`,
-    `Status: ${plan.status.toUpperCase()}`,
-    `Source: ${plan.source}`,
-    `Digest: ${plan.digest}`,
-  ];
-  if (plan.version !== null) lines.push(`Version: v${plan.version}`);
+function appendPlanBlockers(lines: string[], plan: ReleasePlanResult): void {
   if (plan.blockers.length > 0) {
     lines.push("", "Blockers:");
     for (const blocker of plan.blockers) {
@@ -55,6 +48,42 @@ export function renderHumanPlan(plan: ReleasePlanResult): string {
         lines.push("  Normalization required: yes");
     }
   }
+}
+
+export function renderHumanPlan(plan: ReleasePlanResult): string {
+  const lines = [
+    "Rolling Release plan (read-only)",
+    `Repository: ${plan.repository}`,
+    `Status: ${plan.status.toUpperCase()}`,
+    `Source: ${plan.source}`,
+    `Digest: ${plan.digest}`,
+  ];
+  if (plan.version !== null) lines.push(`Version: v${plan.version}`);
+  appendPlanBlockers(lines, plan);
+  return `${lines.join("\n")}\n`;
+}
+
+export function renderHumanLifecycleProposal(
+  proposal: ReleaseProposalResult | ProposalLifecycleResult,
+): string {
+  if (proposal.status === "proposed" && "manifest" in proposal)
+    return renderHumanProposal(proposal);
+
+  const lines = [
+    "Rolling Release proposal (hosted lifecycle)",
+    `Status: ${proposal.status.toUpperCase()}`,
+  ];
+  if (proposal.status === "proposed") {
+    lines.push(
+      `Repository: ${proposal.proposal.repository}`,
+      `Proposal: ${proposal.proposal.id}`,
+      `Source: ${proposal.proposal.source}`,
+      `Head: ${proposal.proposal.head}`,
+      `Tree: ${proposal.proposal.tree}`,
+      `Action: ${proposal.action}`,
+    );
+  }
+  if (proposal.status === "blocked") appendProposalBlockers(lines, proposal, "hosted");
   return `${lines.join("\n")}\n`;
 }
 
@@ -74,15 +103,38 @@ export function renderHumanProposal(proposal: ReleaseProposalResult): string {
       `Validations: ${proposal.manifest.validation.length}`,
     );
   }
-  if (proposal.status === "blocked" && proposal.blockers.length > 0) {
-    lines.push("", "Blockers:");
-    for (const blocker of proposal.blockers) {
-      lines.push(`- ${blocker.code}: ${blocker.message}`);
-      if (blocker.details?.path !== undefined)
-        lines.push(`  Path: ${safeCliToken(blocker.details.path)}`);
-      if (blocker.details?.detail !== undefined)
-        lines.push(`  Detail: ${safeCliToken(blocker.details.detail)}`);
-    }
-  }
+  if (proposal.status === "blocked") appendProposalBlockers(lines, proposal, "local");
   return `${lines.join("\n")}\n`;
+}
+
+function appendProposalBlockers(
+  lines: string[],
+  proposal: Extract<ReleaseProposalResult | ProposalLifecycleResult, { status: "blocked" }>,
+  mode: "local" | "hosted",
+): void {
+  if (proposal.blockers.length === 0) return;
+  lines.push("", "Blockers:");
+  for (const blocker of proposal.blockers) appendProposalBlocker(lines, blocker, mode);
+}
+
+function appendProposalBlocker(
+  lines: string[],
+  blocker: Extract<
+    ReleaseProposalResult | ProposalLifecycleResult,
+    { status: "blocked" }
+  >["blockers"][number],
+  mode: "local" | "hosted",
+): void {
+  lines.push(`- ${blocker.code}: ${blocker.message}`);
+  if (mode === "hosted" && "retryable" in blocker)
+    lines.push(`  Retryable: ${yesNo(blocker.retryable)}; ${blocker.safeAction}`);
+  const details = blocker.details;
+  if (
+    mode === "local" &&
+    details !== undefined &&
+    "path" in details &&
+    typeof details.path === "string"
+  )
+    lines.push(`  Path: ${safeCliToken(details.path)}`);
+  if (details?.detail !== undefined) lines.push(`  Detail: ${safeCliToken(details.detail)}`);
 }

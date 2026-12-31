@@ -74,4 +74,4 @@ The table maps each criterion to its primary tests. `tests/proposal-evidence.tes
 | RR-012    | `tests/proposal-scope.test.ts`, `tests/proposal-transaction.test.ts`                                                                           |
 | RR-013    | `tests/proposal-transaction.test.ts`, `tests/proposal-native.test.ts`, `tests/integration/package.integration.test.ts`                         |
 
-M3 live forge collection and M4 proposal writes remain separate milestones. This command only creates and validates a local proposal artifact.
+M3 live forge collection is separate from M4 hosted reconciliation. This local mode only creates and validates a local proposal artifact; see [the M4 lifecycle contract](m4-proposal-lifecycle.md) for the fail-closed hosted mode.

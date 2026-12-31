@@ -136,3 +136,73 @@ void test("[RR-018] Given observed CAS refs, When transitions are decided, Then 
     { allowed: true, reason: null },
   );
 });
+
+void test("Ref comparisons distinguish stale values from malformed, cross-scope and unqualified observations", () => {
+  const current = { repository, ref: "v1.2.3", sha: base };
+  const publication: ForgeCasRequest = {
+    operation: "publish-release",
+    repository,
+    ref: current.ref,
+    expectedSha: base,
+    nextSha: target,
+  };
+  for (const [change, reason] of [
+    [{ repository: "other/project" }, "scope-mismatch"],
+    [{ ref: "v1.2.4" }, "scope-mismatch"],
+    [{ sha: "a".repeat(64) }, "invalid-request"],
+    [{ sha: "bad" }, "invalid-request"],
+    [{ sha: head }, "stale"],
+  ] as const)
+    assert.deepEqual(decideForgeCas(capabilities, publication, { ...current, ...change }), {
+      allowed: false,
+      reason,
+    });
+  assert.deepEqual(decideForgeCas(capabilities, publication, current), {
+    allowed: true,
+    reason: null,
+  });
+  for (const tag of ["1.2.3", "v01.0.0", "v2.0.0-rc.1"])
+    assert.equal(
+      decideForgeCas(capabilities, { ...publication, ref: tag }, { ...current, ref: tag }).reason,
+      "scope-mismatch",
+    );
+  for (const operation of [
+    "create-draft",
+    "publish-release",
+    "edit-pull-request",
+    "close-pull-request",
+    "namespace-operation",
+  ] as const) {
+    const denied = { ...capabilities, createDraft: false, publishRelease: false };
+    assert.equal(
+      decideForgeCas(denied, { ...publication, operation }, current).reason,
+      "unsupported",
+    );
+    assert.equal(decideForgeWrite(denied, request({ operation })).reason, "unsupported");
+  }
+  const nextSha = "f".repeat(64);
+  assert.equal(
+    decideForgeCas(capabilities, { ...publication, nextSha }, current).reason,
+    "invalid-request",
+  );
+  assert.equal(
+    decideForgeCas(
+      capabilities,
+      { ...publication, nextSha, expectedSha: nextSha },
+      { ...current, sha: nextSha },
+    ).allowed,
+    true,
+  );
+  assert.equal(
+    decideForgeCas(capabilities, { ...publication, repository: "other" }, current).reason,
+    "invalid-request",
+  );
+  assert.equal(
+    decideForgeCas(capabilities, { ...publication, ref: "" }, current).reason,
+    "invalid-request",
+  );
+  assert.equal(
+    decideForgeWrite(capabilities, request({ repository: "bad" })).reason,
+    "invalid-request",
+  );
+});

@@ -600,3 +600,45 @@ void test("[M3 review] Given conflicting list and detail state, When a page is r
     reason: "invalid",
   });
 });
+
+void test("[RR-014] A Source page bounds concurrent detail reads and preserves native order", async () => {
+  let active = 0;
+  let peak = 0;
+  const numbers = [8, 2, 9, 3, 1, 5, 6, 7, 4];
+  const adapter = contractAdapter(async (url) => {
+    if (url.endsWith("/pulls?state=closed"))
+      return json({ items: numbers.map((number) => ({ number })), next: "more" });
+    const number = Number(url.split("/").at(-1));
+    active++;
+    peak = Math.max(peak, active);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    if (number % 2 === 0) await new Promise<void>((resolve) => setImmediate(resolve));
+    active--;
+    return json({ ...pull, number });
+  });
+  const result = await adapter.readPullRequestPage({ repository, state: "closed" });
+  if (!result.ok) assert.fail(result.reason);
+  assert.equal(peak, 4);
+  assert.equal(active, 0);
+  assert.deepEqual(
+    result.value.items.map((item) => item.number),
+    numbers,
+  );
+  assert.equal(result.value.next, "more");
+});
+
+void test("[RR-014] A failed detail drains its batch and prevents any partial page or later batch", async () => {
+  const requested: number[] = [];
+  const adapter = contractAdapter((url) => {
+    if (url.endsWith("/pulls?state=closed"))
+      return json({ items: [1, 2, 3, 4, 5].map((number) => ({ number })), next: null });
+    const number = Number(url.split("/").at(-1));
+    requested.push(number);
+    return number === 2 ? json({}, 403) : json({ ...pull, number });
+  });
+  assert.deepEqual(await adapter.readPullRequestPage({ repository, state: "closed" }), {
+    ok: false,
+    reason: "unauthenticated",
+  });
+  assert.deepEqual(requested, [1, 2, 3, 4]);
+});

@@ -144,6 +144,8 @@ export interface ProposalManifest {
     readonly entries: readonly ProposalTreeEntry[];
     readonly digest: string;
   };
+  /** Deterministic commit whose parent is the reviewed source and whose tree is the proposal tree. */
+  readonly head: string;
   readonly validation: readonly ProposalEcosystemValidation[];
 }
 

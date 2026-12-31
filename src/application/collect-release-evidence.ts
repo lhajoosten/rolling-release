@@ -73,32 +73,111 @@ function checkedCursor(value: string | null, path: string): string | null {
   }
 }
 
+function advance(seen: Set<string>, next: string, page: number, limit: number): string {
+  if (seen.has(next) || page === limit - 1) throw paginationError();
+  seen.add(next);
+  return next;
+}
+
 function sameJson(left: unknown, right: unknown): boolean {
   return JSON.stringify(left) === JSON.stringify(right);
 }
 
-function samePullIdentity(summary: ForgePullRequestSummary, detail: ForgePullRequest): boolean {
+function sameRef(a: ForgePullRequestSummary["base"], b: ForgePullRequestSummary["base"]): boolean {
+  return a.repository === b.repository && a.kind === b.kind && a.name === b.name && a.sha === b.sha;
+}
+
+function samePullIdentity(
+  summary: ForgePullRequestSummary,
+  detail: ForgePullRequestSummary,
+): boolean {
   return (
     summary.number === detail.number &&
     summary.state === detail.state &&
     summary.draft === detail.draft &&
     summary.author === detail.author &&
-    summary.base.repository === detail.base.repository &&
-    summary.base.kind === detail.base.kind &&
-    summary.base.name === detail.base.name &&
-    summary.base.sha === detail.base.sha &&
-    summary.head.repository === detail.head.repository &&
-    summary.head.kind === detail.head.kind &&
-    summary.head.name === detail.head.name &&
-    summary.head.sha === detail.head.sha
+    sameRef(summary.base, detail.base) &&
+    sameRef(summary.head, detail.head)
   );
 }
 
-export async function collectReleaseEvidence(
+function indexReleases(
+  items: readonly ForgeRelease[],
+  releases: Map<string, ForgeRelease>,
+  releaseTags: Map<string, ForgeRelease>,
+): void {
+  for (const release of items) {
+    const existing = releases.get(release.id);
+    if (existing !== undefined && !sameJson(existing, release))
+      throw new ReleaseEvidenceCollectionError(
+        "FORGE_EVIDENCE_INVALID",
+        `Conflicting release ${release.id}`,
+      );
+    const tagged = releaseTags.get(release.tag);
+    if (tagged !== undefined && !sameJson(tagged, release))
+      throw new ReleaseEvidenceCollectionError(
+        "BASELINE_EVIDENCE_CONFLICT",
+        `Conflicting release tag ${release.tag}`,
+      );
+    releases.set(release.id, release);
+    releaseTags.set(release.tag, release);
+  }
+}
+
+async function collectPublishedReleases(
   ports: ReleaseEvidenceCollectionPorts,
-): Promise<ReleasePlanEvidence> {
-  const pageLimit = positiveLimit(ports.limits?.pages, defaultMaximumPages);
-  const recordLimit = positiveLimit(ports.limits?.records, defaultMaximumRecords);
+  pageLimit: number,
+  recordLimit: number,
+) {
+  const releases = new Map<string, ForgeRelease>();
+  const releaseTags = new Map<string, ForgeRelease>();
+  const releaseCursors = new Set<string>();
+  let releaseCursor: string | undefined;
+  for (let page = 0; page < pageLimit; page++) {
+    if (releaseCursor !== undefined) checkedCursor(releaseCursor, "releasePage.cursor");
+    const query: ForgeReleasePageQuery = {
+      repository: ports.repository,
+      ...(releaseCursor === undefined ? {} : { cursor: releaseCursor }),
+    };
+    const result = await ports.forge.readReleasePage(query);
+    if (!result.ok) throw forgeError(result.reason);
+    indexReleases(result.value.items, releases, releaseTags);
+    if (releases.size > recordLimit)
+      throw new ReleaseEvidenceCollectionError(
+        "FORGE_EVIDENCE_INVALID",
+        "Forge release collection is too large",
+      );
+    const next = checkedCursor(result.value.next, "releasePage.next");
+    if (next === null) break;
+    releaseCursor = advance(releaseCursors, next, page, pageLimit);
+  }
+
+  const publishedReleases: PublishedReleaseEvidence[] = [...releases.values()]
+    .toSorted((left, right) => {
+      if (left.tag === right.tag) return 0;
+      return left.tag < right.tag ? -1 : 1;
+    })
+    .map((release) => ({
+      tag: release.tag,
+      targetOid: release.targetOid,
+      draft: release.draft,
+      prerelease: release.prerelease,
+    }));
+
+  return publishedReleases;
+}
+
+function supportsReads(ports: ReleaseEvidenceCollectionPorts): boolean {
+  return !(
+    !ports.forge.supported ||
+    !ports.forge.capabilities.readRepository ||
+    !ports.forge.capabilities.readPullRequests ||
+    !ports.forge.capabilities.readCommits ||
+    !ports.forge.capabilities.readReleases
+  );
+}
+
+async function readSnapshot(ports: ReleaseEvidenceCollectionPorts) {
   const snapshot = await ports.git.readSnapshot();
   if (!snapshot.ok)
     throw new ReleaseEvidenceCollectionError("GIT_UNAVAILABLE", "Local Git snapshot failed");
@@ -116,13 +195,7 @@ export async function collectReleaseEvidence(
 
   const metadata = await ports.forge.readRepository();
   if (!metadata.ok) throw forgeError(metadata.reason);
-  if (
-    !ports.forge.supported ||
-    !ports.forge.capabilities.readRepository ||
-    !ports.forge.capabilities.readPullRequests ||
-    !ports.forge.capabilities.readCommits ||
-    !ports.forge.capabilities.readReleases
-  )
+  if (!supportsReads(ports))
     throw new ReleaseEvidenceCollectionError(
       "FORGE_UNAVAILABLE",
       "Forge repository reads are unsupported",
@@ -138,59 +211,10 @@ export async function collectReleaseEvidence(
       "Forge default branch is not main",
     );
 
-  const releases = new Map<string, ForgeRelease>();
-  const releaseTags = new Map<string, ForgeRelease>();
-  const releaseCursors = new Set<string>();
-  let releaseCursor: string | undefined;
-  for (let page = 0; page < pageLimit; page++) {
-    if (releaseCursor !== undefined) checkedCursor(releaseCursor, "releasePage.cursor");
-    const query: ForgeReleasePageQuery = {
-      repository: ports.repository,
-      ...(releaseCursor === undefined ? {} : { cursor: releaseCursor }),
-    };
-    const result = await ports.forge.readReleasePage(query);
-    if (!result.ok) throw forgeError(result.reason);
-    for (const release of result.value.items) {
-      const existing = releases.get(release.id);
-      if (existing !== undefined && !sameJson(existing, release))
-        throw new ReleaseEvidenceCollectionError(
-          "FORGE_EVIDENCE_INVALID",
-          `Conflicting release ${release.id}`,
-        );
-      const tagged = releaseTags.get(release.tag);
-      if (tagged !== undefined && !sameJson(tagged, release))
-        throw new ReleaseEvidenceCollectionError(
-          "BASELINE_EVIDENCE_CONFLICT",
-          `Conflicting release tag ${release.tag}`,
-        );
-      releases.set(release.id, release);
-      releaseTags.set(release.tag, release);
-    }
-    if (releases.size > recordLimit)
-      throw new ReleaseEvidenceCollectionError(
-        "FORGE_EVIDENCE_INVALID",
-        "Forge release collection is too large",
-      );
-    const next = checkedCursor(result.value.next, "releasePage.next");
-    if (next === null) break;
-    if (releaseCursors.has(next)) throw paginationError();
-    releaseCursors.add(next);
-    releaseCursor = next;
-    if (page === pageLimit - 1) throw paginationError();
-  }
+  return { snapshot, source };
+}
 
-  const publishedReleases: PublishedReleaseEvidence[] = [...releases.values()]
-    .toSorted((left, right) => {
-      if (left.tag === right.tag) return 0;
-      return left.tag < right.tag ? -1 : 1;
-    })
-    .map((release) => ({
-      tag: release.tag,
-      targetOid: release.targetOid,
-      draft: release.draft,
-      prerelease: release.prerelease,
-    }));
-
+async function readConfig(ports: ReleaseEvidenceCollectionPorts, source: string) {
   let config: ReturnType<typeof parseReleaseConfig>;
   try {
     config = parseReleaseConfig(await ports.git.readTrackedFile(source, releaseConfigPath));
@@ -205,15 +229,161 @@ export async function collectReleaseEvidence(
     throw error;
   }
 
+  return config;
+}
+
+interface PullIndex {
+  readonly pulls: Map<number, NativePullRequestEvidence>;
+  readonly landingOwners: Map<string, number>;
+  readonly observations: Map<number, ForgePullRequestSummary>;
+}
+type ReleaseWindow = { readonly range: readonly string[]; readonly source: string };
+async function observePull(
+  summary: ForgePullRequestSummary,
+  ports: ReleaseEvidenceCollectionPorts,
+  window: ReleaseWindow,
+  index: PullIndex,
+) {
+  const { observations } = index;
+  const { range } = window;
+  if (summary.state !== "merged") return;
+  const detail = await ports.forge.readPullRequest(ports.repository, summary.number);
+  if (!detail.ok) throw forgeError(detail.reason);
+  const current = detail.value;
+  if (!samePullIdentity(summary, current))
+    throw new ReleaseEvidenceCollectionError(
+      "ASSOCIATION_AMBIGUOUS",
+      `Conflicting immutable observations for pull request #${summary.number}`,
+    );
+  const observed = observations.get(summary.number);
+  if (observed !== undefined && !samePullIdentity(observed, current))
+    throw new ReleaseEvidenceCollectionError(
+      "ASSOCIATION_AMBIGUOUS",
+      `Conflicting immutable observations for pull request #${summary.number}`,
+    );
+  observations.set(summary.number, summary);
+  if (!inRange(current, summary, range)) return;
+  recordPull(current, summary, ports, index);
+}
+
+function inRange(
+  current: ForgePullRequest,
+  summary: ForgePullRequestSummary,
+  range: readonly string[],
+): boolean {
+  if (current.state !== "merged") return false;
+  if (current.landing === null)
+    throw new ReleaseEvidenceCollectionError(
+      "ASSOCIATION_CONFLICT",
+      `Merged pull request #${summary.number} has no native landing`,
+    );
+  const nativeLanding = current.landing;
+  if (
+    !isFullGitObjectId(nativeLanding.sha) ||
+    !isFullGitObjectId(nativeLanding.tree) ||
+    nativeLanding.parents.some((parent) => !isFullGitObjectId(parent)) ||
+    new Set(nativeLanding.parents).size !== nativeLanding.parents.length
+  )
+    throw new ReleaseEvidenceCollectionError(
+      "ASSOCIATION_CONFLICT",
+      `Merged pull request #${summary.number} has a malformed native landing`,
+    );
+  if (!range.includes(nativeLanding.sha)) return false;
+
+  return true;
+}
+
+function recordPull(
+  current: ForgePullRequest,
+  summary: ForgePullRequestSummary,
+  ports: ReleaseEvidenceCollectionPorts,
+  { pulls, landingOwners }: PullIndex,
+) {
+  let associated: NativePullRequestEvidence;
+  try {
+    associated = associateForgePullRequest(current, ports.repository);
+  } catch (error) {
+    if (error instanceof ForgeAssociationError)
+      throw new ReleaseEvidenceCollectionError(error.code, error.message);
+    throw error;
+  }
+  const existing = pulls.get(summary.number);
+  if (existing !== undefined && !sameJson(existing, associated))
+    throw new ReleaseEvidenceCollectionError(
+      "ASSOCIATION_AMBIGUOUS",
+      `Conflicting pull request #${summary.number}`,
+    );
+  const landing = associated.landings[0];
+  if (landing === undefined)
+    throw new ReleaseEvidenceCollectionError(
+      "ASSOCIATION_CONFLICT",
+      `Pull request #${summary.number} has no landing`,
+    );
+  const owner = landingOwners.get(landing);
+  if (owner !== undefined && owner !== summary.number)
+    throw new ReleaseEvidenceCollectionError(
+      "ASSOCIATION_AMBIGUOUS",
+      `Landing ${landing} has multiple owners`,
+    );
+  landingOwners.set(landing, summary.number);
+  pulls.set(summary.number, associated);
+}
+
+async function readPullPage(ports: ReleaseEvidenceCollectionPorts, pullCursor: string | undefined) {
+  if (pullCursor !== undefined) checkedCursor(pullCursor, "pullRequestPage.cursor");
+  const query: ForgePullRequestPageQuery = {
+    repository: ports.repository,
+    state: "closed",
+    ...(pullCursor === undefined ? {} : { cursor: pullCursor }),
+  };
+  const result = await ports.forge.readPullRequestPage(query);
+  if (!result.ok) throw forgeError(result.reason);
+
+  return result;
+}
+
+async function collectPulls(
+  ports: ReleaseEvidenceCollectionPorts,
+  { source, range }: ReleaseWindow,
+  pageLimit: number,
+  recordLimit: number,
+) {
+  const pulls = new Map<number, NativePullRequestEvidence>();
+  const landingOwners = new Map<string, number>();
+  const observations = new Map<number, ForgePullRequestSummary>();
+  const pullCursors = new Set<string>();
+  let pullCursor: string | undefined;
+  for (let page = 0; page < pageLimit; page++) {
+    const result = await readPullPage(ports, pullCursor);
+    for (const summary of result.value.items)
+      await observePull(summary, ports, { range, source }, { pulls, landingOwners, observations });
+    if (observations.size > recordLimit || pulls.size > recordLimit)
+      throw new ReleaseEvidenceCollectionError(
+        "FORGE_EVIDENCE_INVALID",
+        "Forge pull-request collection is too large",
+      );
+    const next = checkedCursor(result.value.next, "pullRequestPage.next");
+    if (next === null) break;
+    pullCursor = advance(pullCursors, next, page, pageLimit);
+  }
+
+  return pulls;
+}
+
+export async function collectReleaseEvidence(
+  ports: ReleaseEvidenceCollectionPorts,
+): Promise<ReleasePlanEvidence> {
+  const pageLimit = positiveLimit(ports.limits?.pages, defaultMaximumPages);
+  const recordLimit = positiveLimit(ports.limits?.records, defaultMaximumRecords);
+  const { snapshot, source } = await readSnapshot(ports);
+  const publishedReleases = await collectPublishedReleases(ports, pageLimit, recordLimit);
+  const config = await readConfig(ports, source);
   let resolution: ReleaseRangeResolution;
   try {
     resolution = await resolveReleaseRange(
-      { git: ports.git },
-      source,
-      snapshot.tags,
+      { git: ports.git, source: source, tags: snapshot.tags, format: snapshot.objectFormat },
       config,
       publishedReleases,
-      snapshot.objectFormat,
     );
   } catch (error) {
     if (error instanceof ReleaseGitReadError)
@@ -229,98 +399,7 @@ export async function collectReleaseEvidence(
   }
   const range = resolution.range;
 
-  const pulls = new Map<number, NativePullRequestEvidence>();
-  const landingOwners = new Map<string, number>();
-  const observations = new Map<number, ForgePullRequestSummary>();
-  const pullCursors = new Set<string>();
-  let pullCursor: string | undefined;
-  for (let page = 0; page < pageLimit; page++) {
-    if (pullCursor !== undefined) checkedCursor(pullCursor, "pullRequestPage.cursor");
-    const query: ForgePullRequestPageQuery = {
-      repository: ports.repository,
-      state: "closed",
-      ...(pullCursor === undefined ? {} : { cursor: pullCursor }),
-    };
-    const result = await ports.forge.readPullRequestPage(query);
-    if (!result.ok) throw forgeError(result.reason);
-    for (const summary of result.value.items) {
-      if (summary.state !== "merged") continue;
-      const detail = await ports.forge.readPullRequest(ports.repository, summary.number);
-      if (!detail.ok) throw forgeError(detail.reason);
-      const current = detail.value;
-      if (!samePullIdentity(summary, current))
-        throw new ReleaseEvidenceCollectionError(
-          "ASSOCIATION_AMBIGUOUS",
-          `Conflicting immutable observations for pull request #${summary.number}`,
-        );
-      const observed = observations.get(summary.number);
-      if (observed !== undefined && !samePullIdentity(observed, current))
-        throw new ReleaseEvidenceCollectionError(
-          "ASSOCIATION_AMBIGUOUS",
-          `Conflicting immutable observations for pull request #${summary.number}`,
-        );
-      observations.set(summary.number, summary);
-      if (current.state !== "merged") continue;
-      if (current.landing === null)
-        throw new ReleaseEvidenceCollectionError(
-          "ASSOCIATION_CONFLICT",
-          `Merged pull request #${summary.number} has no native landing`,
-        );
-      const nativeLanding = current.landing;
-      if (
-        !isFullGitObjectId(nativeLanding.sha) ||
-        !isFullGitObjectId(nativeLanding.tree) ||
-        nativeLanding.parents.some((parent) => !isFullGitObjectId(parent)) ||
-        new Set(nativeLanding.parents).size !== nativeLanding.parents.length
-      )
-        throw new ReleaseEvidenceCollectionError(
-          "ASSOCIATION_CONFLICT",
-          `Merged pull request #${summary.number} has a malformed native landing`,
-        );
-      if (!range.includes(nativeLanding.sha)) continue;
-
-      let associated: NativePullRequestEvidence;
-      try {
-        associated = associateForgePullRequest(current, ports.repository);
-      } catch (error) {
-        if (error instanceof ForgeAssociationError)
-          throw new ReleaseEvidenceCollectionError(error.code, error.message);
-        throw error;
-      }
-      const existing = pulls.get(summary.number);
-      if (existing !== undefined && !sameJson(existing, associated))
-        throw new ReleaseEvidenceCollectionError(
-          "ASSOCIATION_AMBIGUOUS",
-          `Conflicting pull request #${summary.number}`,
-        );
-      const landing = associated.landings[0];
-      if (landing === undefined)
-        throw new ReleaseEvidenceCollectionError(
-          "ASSOCIATION_CONFLICT",
-          `Pull request #${summary.number} has no landing`,
-        );
-      const owner = landingOwners.get(landing);
-      if (owner !== undefined && owner !== summary.number)
-        throw new ReleaseEvidenceCollectionError(
-          "ASSOCIATION_AMBIGUOUS",
-          `Landing ${landing} has multiple owners`,
-        );
-      landingOwners.set(landing, summary.number);
-      pulls.set(summary.number, associated);
-    }
-    if (observations.size > recordLimit || pulls.size > recordLimit)
-      throw new ReleaseEvidenceCollectionError(
-        "FORGE_EVIDENCE_INVALID",
-        "Forge pull-request collection is too large",
-      );
-    const next = checkedCursor(result.value.next, "pullRequestPage.next");
-    if (next === null) break;
-    if (pullCursors.has(next)) throw paginationError();
-    pullCursors.add(next);
-    pullCursor = next;
-    if (page === pageLimit - 1) throw paginationError();
-  }
-
+  const pulls = await collectPulls(ports, { source, range }, pageLimit, recordLimit);
   const now = ports.clock.now();
   if (!(now instanceof Date) || !Number.isFinite(now.getTime()))
     throw new ReleaseEvidenceCollectionError("EVIDENCE_INVALID", "Collection clock is invalid");

@@ -93,28 +93,37 @@ export function createRegistryPort(options: RegistryAdapterOptions): RegistryPor
           credentialPresent: false,
         };
 
-      const url = new URL(repository);
-      try {
-        const response = await fetcher(`${url.origin}/v2/`, {
-          method: "GET",
-          headers: { authorization, accept: "application/json" },
-          redirect: "error",
-          signal: AbortSignal.timeout(timeoutMs),
-        });
-        await response.body?.cancel();
-        if (response.status === 200)
-          return { enabled: true, status: "ready", repository, credentialPresent: true };
-        if (response.status === 401 || response.status === 403)
-          return {
-            enabled: true,
-            status: "unauthorized",
-            repository,
-            credentialPresent: true,
-          };
-        return { enabled: true, status: "unreachable", repository, credentialPresent: true };
-      } catch {
-        return { enabled: true, status: "unreachable", repository, credentialPresent: true };
-      }
+      return probeEndpoint(repository, authorization, fetcher, timeoutMs);
     },
   };
+}
+
+async function probeEndpoint(
+  repository: string,
+  authorization: string,
+  fetcher: typeof fetch,
+  timeoutMs: number,
+): Promise<RegistryProbe> {
+  const url = new URL(repository);
+  try {
+    const response = await fetcher(`${url.origin}/v2/`, {
+      method: "GET",
+      headers: { authorization, accept: "application/json" },
+      redirect: "error",
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    await response.body?.cancel();
+    if (response.status === 200)
+      return { enabled: true, status: "ready", repository, credentialPresent: true };
+    if (response.status === 401 || response.status === 403)
+      return {
+        enabled: true,
+        status: "unauthorized",
+        repository,
+        credentialPresent: true,
+      };
+    return { enabled: true, status: "unreachable", repository, credentialPresent: true };
+  } catch {
+    return { enabled: true, status: "unreachable", repository, credentialPresent: true };
+  }
 }

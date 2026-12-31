@@ -48,21 +48,15 @@ function reachesBase(commits: readonly ForgeCommit[], head: string, base: string
       continue;
     }
     const commit = bySha.get(sha);
-    if (commit === undefined || visited.has(sha)) {
-      if (commit === undefined) return false;
-      continue;
-    }
+    if (commit === undefined) return false;
+    if (visited.has(sha)) continue;
     visited.add(sha);
     pending.push(...commit.parents);
   }
   return reachedBase && visited.size === commits.length;
 }
 
-/** Convert native forge evidence without using PR titles, bodies, or timestamps as change content. */
-export function associateForgePullRequest(
-  pull: ForgePullRequest,
-  repository: string,
-): NativePullRequestEvidence {
+function mergedIdentity(pull: ForgePullRequest, repository: string) {
   if (pull.base.repository !== repository)
     fail("REPOSITORY_MISMATCH", "pull request base belongs to another repository");
   if (pull.base.name !== "main") fail("ASSOCIATION_CONFLICT", "pull request does not target main");
@@ -74,16 +68,26 @@ export function associateForgePullRequest(
     fail("MISSING_ORIGINAL_EVIDENCE", "merged pull request has no original commits");
   if (pull.mergeBase === null)
     fail("ASSOCIATION_CONFLICT", "merged pull request has no merge base");
+  return { author, landing: pull.landing, mergeBase: pull.mergeBase };
+}
+
+function validateTarget(
+  pull: ForgePullRequest,
+  repository: string,
+  mergeBase: NonNullable<ForgePullRequest["mergeBase"]>,
+): void {
   if (!isFullGitObjectId(pull.base.sha)) fail("ASSOCIATION_CONFLICT", "recorded base is malformed");
-  if (pull.mergeBase.repository !== repository || pull.mergeBase.name !== pull.base.name)
+  if (mergeBase.repository !== repository || mergeBase.name !== pull.base.name)
     fail("ASSOCIATION_CONFLICT", "merge base does not match the recorded target");
   if (!pull.originalCommits.every((commit) => validCommit(commit, pull.head.repository)))
     fail("ASSOCIATION_CONFLICT", "original commit evidence is malformed");
+}
 
+function validateHead(pull: ForgePullRequest, landing: NonNullable<ForgePullRequest["landing"]>) {
   const head = pull.originalCommits.find((commit) => commit.sha === pull.head.sha);
   if (head === undefined || head.tree !== pull.head.tree)
     fail("ASSOCIATION_CONFLICT", "pull request head is absent or has a different tree");
-  const landing = pull.landing;
+
   if (
     !isFullGitObjectId(landing.sha) ||
     !isFullGitObjectId(landing.tree) ||
@@ -91,25 +95,23 @@ export function associateForgePullRequest(
     landing.tree !== head.tree
   )
     fail("ASSOCIATION_CONFLICT", "landing tree or identity does not match the head");
-  if (!isFullGitObjectId(pull.mergeBase.sha))
-    fail("ASSOCIATION_CONFLICT", "merge base is malformed");
+  return head.tree;
+}
+
+function verifyLanding(
+  pull: ForgePullRequest,
+  landing: NonNullable<ForgePullRequest["landing"]>,
+  mergeBase: NonNullable<ForgePullRequest["mergeBase"]>,
+) {
+  if (!isFullGitObjectId(mergeBase.sha)) fail("ASSOCIATION_CONFLICT", "merge base is malformed");
   if (
     landing.sha === pull.head.sha ||
     pull.originalCommits.some((commit) => commit.sha === landing.sha)
   )
     fail("ASSOCIATION_CONFLICT", "landing is not an independent native merge identity");
 
-  let landingKind: ReleaseLandingKind;
-  if (landing.parents.length === 2 && landing.parents[1] === pull.head.sha) {
-    landingKind = "merge";
-  } else if (landing.parents.length === 1) {
-    landingKind = "squash";
-  } else {
-    fail("ASSOCIATION_CONFLICT", "unsupported native landing shape");
-  }
-
   const recordedBase = pull.base.sha;
-  const provenBase = pull.mergeBase.sha;
+  const provenBase = mergeBase.sha;
   const landingParent = landing.parents[0];
   if (landingParent !== recordedBase && landingParent !== provenBase)
     fail("ASSOCIATION_CONFLICT", "landing parent matches neither recorded nor proven base");
@@ -122,6 +124,27 @@ export function associateForgePullRequest(
     fail("ASSOCIATION_CONFLICT", "landing parent has no complete original-commit proof");
   const baseSha = landingParent;
 
+  return baseSha;
+}
+
+/** Convert native forge evidence without using PR titles, bodies, or timestamps as change content. */
+export function associateForgePullRequest(
+  pull: ForgePullRequest,
+  repository: string,
+): NativePullRequestEvidence {
+  const { author, landing, mergeBase } = mergedIdentity(pull, repository);
+  validateTarget(pull, repository, mergeBase);
+  const headTree = validateHead(pull, landing);
+  let landingKind: ReleaseLandingKind;
+  if (landing.parents.length === 2 && landing.parents[1] === pull.head.sha) {
+    landingKind = "merge";
+  } else if (landing.parents.length === 1) {
+    landingKind = "squash";
+  } else {
+    fail("ASSOCIATION_CONFLICT", "unsupported native landing shape");
+  }
+
+  const baseSha = verifyLanding(pull, landing, mergeBase);
   const originalCommits: OriginalCommitEvidence[] = pull.originalCommits.map((commit) => ({
     sha: commit.sha,
     subject: commit.subject,
@@ -141,7 +164,7 @@ export function associateForgePullRequest(
       repository: pull.head.repository,
       ref: pull.head.name,
       sha: pull.head.sha,
-      tree: pull.head.tree,
+      tree: headTree,
     },
     landingKind,
     landings: [landing.sha],

@@ -57,3 +57,10 @@ export interface EcosystemPlan {
   readonly capturedVersion: string | null;
   readonly files: readonly VersionFileChange[];
 }
+
+export function ecosystemReader(input: EcosystemInput) {
+  const prefix = input.root;
+  const repoPath = (relative: string) => (prefix === "" ? relative : `${prefix}/${relative}`);
+  const get = (relative: string) => input.read(repoPath(relative));
+  return { repoPath, get };
+}

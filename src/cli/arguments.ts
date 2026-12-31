@@ -16,6 +16,8 @@ export interface PlanOptions {
 
 export interface ProposeOptions extends PlanOptions {
   readonly output: string | undefined;
+  readonly write: boolean;
+  readonly enableWrites: boolean;
 }
 
 export type ParsedDoctorArguments =
@@ -48,23 +50,61 @@ function optionValue(
   return { ok: true, value, next: index + 1 };
 }
 
-interface DoctorArgumentState {
-  readonly json: boolean;
-  readonly help: boolean;
-  readonly root: string | undefined;
-  readonly repository: string | undefined;
-}
-
-type AppliedArgument =
-  | { readonly ok: true; readonly state: DoctorArgumentState; readonly next: number }
+type AppliedArgument<T> =
+  | { readonly ok: true; readonly state: T; readonly next: number }
   | { readonly ok: false; readonly error: string };
 
-const initialState: DoctorArgumentState = {
+const initialState: DoctorOptions = {
   json: false,
   help: false,
   root: undefined,
   repository: undefined,
 };
+const initialPlanState: PlanOptions = { ...initialState, evidence: undefined, live: false };
+
+function parseOptions<T>(
+  args: readonly string[],
+  initial: T,
+  apply: (state: T, args: readonly string[], index: number) => AppliedArgument<T>,
+) {
+  let state = initial;
+  for (let index = 0; index < args.length; index++) {
+    const applied = apply(state, args, index);
+    if (!applied.ok) return applied;
+    state = applied.state;
+    index = applied.next;
+  }
+  return { ok: true, options: state } as const;
+}
+
+function applyCommonOption<T extends DoctorOptions>(
+  state: T,
+  args: readonly string[],
+  index: number,
+  doctorErrors: boolean,
+): AppliedArgument<T> | undefined {
+  const argument = args[index];
+  switch (argument) {
+    case "--help":
+    case "-h":
+      return { ok: true, state: { ...state, help: true }, next: index };
+    case "--json":
+      return { ok: true, state: { ...state, json: true }, next: index };
+    case "--root":
+    case "--repository": {
+      const parsed = optionValue(args, index, argument);
+      if (!parsed.ok)
+        return { ok: false, error: doctorErrors ? optionError(argument) : parsed.error };
+      return {
+        ok: true,
+        state: { ...state, [argument.slice(2)]: parsed.value },
+        next: parsed.next,
+      };
+    }
+    default:
+      return undefined;
+  }
+}
 
 function optionError(name: string): string {
   if (name === "--root") return "--root requires a path";
@@ -73,26 +113,20 @@ function optionError(name: string): string {
 }
 
 function applyArgument(
-  state: DoctorArgumentState,
+  state: DoctorOptions,
   args: readonly string[],
   index: number,
-): AppliedArgument {
+): AppliedArgument<DoctorOptions> {
   const argument = args[index] ?? "";
   switch (argument) {
     case "--help":
     case "-h":
-      return { ok: true, state: { ...state, help: true }, next: index };
     case "--json":
-      return { ok: true, state: { ...state, json: true }, next: index };
-    case "--root": {
-      const parsed = optionValue(args, index, argument);
-      if (!parsed.ok) return { ok: false, error: optionError(argument) };
-      return { ok: true, state: { ...state, root: parsed.value }, next: parsed.next };
-    }
+    case "--root":
     case "--repository": {
-      const parsed = optionValue(args, index, argument);
-      if (!parsed.ok) return { ok: false, error: optionError(argument) };
-      return { ok: true, state: { ...state, repository: parsed.value }, next: parsed.next };
+      return (
+        applyCommonOption(state, args, index, true) ?? { ok: false, error: optionError(argument) }
+      );
     }
     default:
       return { ok: false, error: `Unknown doctor option: ${safeCliToken(argument)}` };
@@ -100,58 +134,18 @@ function applyArgument(
 }
 
 export function parseDoctorArguments(args: readonly string[]): ParsedDoctorArguments {
-  let state = initialState;
-  for (let index = 0; index < args.length; index++) {
-    const applied = applyArgument(state, args, index);
-    if (!applied.ok) return { ok: false, error: applied.error };
-    state = applied.state;
-    index = applied.next;
-  }
-  return { ok: true, options: state };
+  return parseOptions(args, initialState, applyArgument);
 }
-
-interface PlanArgumentState {
-  readonly json: boolean;
-  readonly help: boolean;
-  readonly root: string | undefined;
-  readonly repository: string | undefined;
-  readonly evidence: string | undefined;
-  readonly live: boolean;
-}
-
-const initialPlanState: PlanArgumentState = {
-  json: false,
-  help: false,
-  root: undefined,
-  repository: undefined,
-  evidence: undefined,
-  live: false,
-};
 
 function applyPlanArgument(
-  state: PlanArgumentState,
+  state: PlanOptions,
   args: readonly string[],
   index: number,
-):
-  | { readonly ok: true; readonly state: PlanArgumentState; readonly next: number }
-  | { readonly ok: false; readonly error: string } {
+): AppliedArgument<PlanOptions> {
   const argument = args[index] ?? "";
+  const common = applyCommonOption(state, args, index, false);
+  if (common) return common;
   switch (argument) {
-    case "--help":
-    case "-h":
-      return { ok: true, state: { ...state, help: true }, next: index };
-    case "--json":
-      return { ok: true, state: { ...state, json: true }, next: index };
-    case "--root": {
-      const parsed = optionValue(args, index, argument);
-      if (!parsed.ok) return { ok: false, error: parsed.error };
-      return { ok: true, state: { ...state, root: parsed.value }, next: parsed.next };
-    }
-    case "--repository": {
-      const parsed = optionValue(args, index, argument);
-      if (!parsed.ok) return { ok: false, error: parsed.error };
-      return { ok: true, state: { ...state, repository: parsed.value }, next: parsed.next };
-    }
     case "--live":
       return { ok: true, state: { ...state, live: true }, next: index };
     case "--evidence": {
@@ -165,42 +159,40 @@ function applyPlanArgument(
 }
 
 export function parsePlanArguments(args: readonly string[]): ParsedPlanArguments {
-  let state = initialPlanState;
-  for (let index = 0; index < args.length; index++) {
-    const applied = applyPlanArgument(state, args, index);
-    if (!applied.ok) return { ok: false, error: applied.error };
-    state = applied.state;
-    index = applied.next;
-  }
-  return { ok: true, options: state };
+  return parseOptions(args, initialPlanState, applyPlanArgument);
+}
+
+const proposalValueOptions = new Set(["--evidence", "--output"]);
+
+function proposalFlag(
+  state: ProposeOptions,
+  args: readonly string[],
+  index: number,
+): AppliedArgument<ProposeOptions> | undefined {
+  const argument = args[index];
+  if (argument === "--write") return { ok: true, state: { ...state, write: true }, next: index };
+  if (argument === "--enable-writes")
+    return { ok: true, state: { ...state, enableWrites: true }, next: index };
+  return applyCommonOption(state, args, index, true);
 }
 
 export function parseProposeArguments(args: readonly string[]): ParsedProposeArguments {
   let state: ProposeOptions = {
-    json: false,
-    help: false,
-    root: undefined,
-    repository: undefined,
-    evidence: undefined,
-    live: false,
+    ...initialPlanState,
     output: undefined,
+    write: false,
+    enableWrites: false,
   };
   for (let index = 0; index < args.length; index++) {
     const argument = args[index] ?? "";
-    if (argument === "--help" || argument === "-h") {
-      state = { ...state, help: true };
+    const applied = proposalFlag(state, args, index);
+    if (applied) {
+      if (!applied.ok) return applied;
+      state = applied.state;
+      index = applied.next;
       continue;
     }
-    if (argument === "--json") {
-      state = { ...state, json: true };
-      continue;
-    }
-    if (
-      argument === "--root" ||
-      argument === "--repository" ||
-      argument === "--evidence" ||
-      argument === "--output"
-    ) {
+    if (proposalValueOptions.has(argument)) {
       const parsed = optionValue(args, index, argument);
       if (!parsed.ok) return { ok: false, error: optionError(argument) };
       state = { ...state, [argument.slice(2)]: parsed.value };

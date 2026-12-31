@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { planVersionUpdates } from "../src/domain/proposal/version-files.ts";
+import { planNodeEcosystem } from "../src/domain/proposal/node-ecosystem.ts";
+import { VersionScopeError, planVersionUpdates } from "../src/domain/proposal/version-files.ts";
 import type { VersionFileInput } from "../src/domain/proposal/version-files.ts";
 
 function fixture(
@@ -138,4 +139,26 @@ void test("[RR-012] Given identical mixed inputs in different orders, When plann
 
   assert.deepEqual(first, reversed);
   assert.deepEqual(first, planVersionUpdates(fixture(files, { directories })));
+});
+
+void test("[RR-009] Missing manifest diagnostics name the lockfile without revealing its contents", () => {
+  for (const lock of ["package-lock.json", "npm-shrinkwrap.json"]) {
+    const marker = "synthetic-lock-body-must-not-be-printed";
+    const result = planVersionUpdates(fixture([[lock, marker]]));
+    assert.equal(result.ok, false);
+    if (result.ok) assert.fail();
+    assert.equal(JSON.stringify(result).includes(marker), false);
+    assert.equal(result.failure.path, "package.json");
+    assert.throws(
+      () =>
+        planNodeEcosystem({
+          root: "app",
+          read: (path) => (path === "app/" + lock ? marker : null),
+          paths: ["app/" + lock],
+          currentVersion: "1.2.0",
+          nextVersion: "1.3.0",
+        }),
+      (error: unknown) => error instanceof VersionScopeError && error.path === "app/" + lock,
+    );
+  }
 });

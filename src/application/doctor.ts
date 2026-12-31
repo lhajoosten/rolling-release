@@ -15,6 +15,10 @@ import { collectPin } from "./doctor/pin.ts";
 import { collectProvider } from "./doctor/provider.ts";
 import { evaluateRegistry } from "./doctor/registry.ts";
 
+async function registryObservation(ports: DoctorPorts, publish: boolean) {
+  return evaluateRegistry(await ports.registry.probe(publish, { credentialFree: true }), publish);
+}
+
 async function collectDoctorObservations(ports: DoctorPorts) {
   const observedAt = ports.clock.now().toISOString();
   const config = await collectConfig(ports.workspace);
@@ -31,8 +35,10 @@ async function collectDoctorObservations(ports: DoctorPorts) {
     ports,
     snapshot,
     config.config.startSha,
-    ports.forge.supported,
-    provider.metadata?.objectFormat ?? null,
+    {
+      providerSupported: ports.forge.supported,
+      providerObjectFormat: provider.metadata?.objectFormat ?? null,
+    },
     provider.releases,
   );
   const headSha = snapshot.ok ? snapshot.headSha : null;
@@ -54,11 +60,7 @@ async function collectDoctorObservations(ports: DoctorPorts) {
   );
 
   const legacyPresent = await ports.workspace.hasLegacyReview();
-  const registry = evaluateRegistry(
-    await ports.registry.probe(config.config.publishImage === true, { credentialFree: true }),
-    config.config.publishImage === true,
-  );
-
+  const registry = await registryObservation(ports, config.config.publishImage === true);
   return {
     observedAt,
     config,

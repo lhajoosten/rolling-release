@@ -38,20 +38,29 @@ function mapCargoError(error: unknown, repoPath: (relative: string) => string): 
   return unsupported(message, repoPath("Cargo.toml"));
 }
 
-function cargoMembers(
-  input: EcosystemInput,
-  rootSource: string,
-  root: string,
-): CargoPath[] | undefined {
-  let data: JsonObject;
+function parseManifest(rootSource: string, root: string): JsonObject {
   try {
-    data = getStaticTOMLValue(parseTOML(rootSource));
+    return getStaticTOMLValue(parseTOML(rootSource));
   } catch {
     throw unsupported(
       "Cargo.toml must be valid TOML.",
       root === "" ? "Cargo.toml" : `${root}/Cargo.toml`,
     );
   }
+}
+
+function relativeMember(root: string, path: string): CargoPath {
+  const relative = root === "" ? path : path.slice(root.length + 1);
+  if (!isCargoManifest(relative)) throw unsupported(`Unsafe Cargo workspace path: ${path}.`, path);
+  return relative;
+}
+
+function cargoMembers(
+  input: EcosystemInput,
+  rootSource: string,
+  root: string,
+): CargoPath[] | undefined {
+  const data = parseManifest(rootSource, root);
   const workspace = data.workspace;
   if (workspace === undefined) return undefined;
   if (!record(workspace)) throw unsupported("workspace must be a TOML table.", root);
@@ -67,8 +76,17 @@ function cargoMembers(
       root === "" ? "Cargo.toml" : `${root}/Cargo.toml`,
     );
 
+  const patterns = assertSafeWorkspacePatterns(members, "cargo workspace member patterns");
+  return expandCargoMembers(input, root, patterns);
+}
+
+function expandCargoMembers(
+  input: EcosystemInput,
+  root: string,
+  patterns: readonly string[],
+): CargoPath[] {
   const expanded = new Set<CargoPath>();
-  for (const pattern of assertSafeWorkspacePatterns(members, "cargo workspace member patterns")) {
+  for (const pattern of patterns) {
     if (pattern === ".") throw unsupported("workspace members must be member directories.", root);
     const matched = expandWorkspaceManifests(pattern, root, input.paths, "Cargo.toml");
     if (!matched.length)
@@ -76,12 +94,7 @@ function cargoMembers(
         `Cargo workspace member matches no manifest: ${pattern}.`,
         root === "" ? pattern : `${root}/${pattern}`,
       );
-    for (const path of matched) {
-      const relative = root === "" ? path : path.slice(root.length + 1);
-      if (!isCargoManifest(relative))
-        throw unsupported(`Unsafe Cargo workspace path: ${path}.`, path);
-      expanded.add(relative);
-    }
+    for (const path of matched) expanded.add(relativeMember(root, path));
   }
   if (expanded.size > maxCargoMembers) throw unsupported("Too many Cargo workspace members.", root);
   return [...expanded].toSorted();

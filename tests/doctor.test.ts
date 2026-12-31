@@ -888,7 +888,13 @@ void test("Given baseline variants, When doctor runs, Then reviewed start SHA an
       tags: [],
     });
     const report = await runDoctor(fixture.ports);
-    assert.deepEqual(codes(report), ["GIT_UNAVAILABLE"]);
+    assert.equal(report.ciIdentity.verified, false);
+    assert.equal(report.branchWriteScope.allowed, false);
+    assert.deepEqual(codes(report).toSorted(), [
+      "BRANCH_WRITE_SCOPE_MISSING",
+      "CI_IDENTITY_UNVERIFIED",
+      "GIT_UNAVAILABLE",
+    ]);
     assert.equal(report.baseline.status, "unavailable");
   }
 });

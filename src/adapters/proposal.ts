@@ -76,10 +76,10 @@ interface ProcessResult {
 
 class ProposalGenerationError extends Error {
   readonly code: ProposalBlockerCode;
-  readonly detail: string;
+  readonly detail: string | undefined;
   readonly path: string | undefined;
 
-  constructor(code: ProposalBlockerCode, detail: string, path?: string) {
+  constructor(code: ProposalBlockerCode, detail?: string, path?: string) {
     super(detail);
     this.name = "ProposalGenerationError";
     this.code = code;
@@ -179,6 +179,42 @@ function proposalMode(mode: RegularMode): ProposalFileMode {
   return mode === "100755" ? "executable" : "regular";
 }
 
+function treeEntry(
+  treeRecord: string,
+  format: GitObjectFormat,
+  paths: ReadonlySet<string>,
+): TreeEntry {
+  const tab = treeRecord.indexOf("\t");
+  if (tab < 0) throw new ProposalGenerationError("GIT_UNAVAILABLE", "Malformed Git tree record.");
+  const header = treeRecord.slice(0, tab);
+  const path = treeRecord.slice(tab + 1);
+  const parts = header.split(" ");
+  if (parts.length !== 3 || !isSafeProposalPath(path) || paths.has(path)) {
+    throw new ProposalGenerationError(
+      "INPUT_UNSAFE",
+      "The Git tree contains an unsafe path.",
+      path,
+    );
+  }
+  const [mode, type, oid] = parts;
+  if (mode !== "100644" && mode !== "100755") {
+    throw new ProposalGenerationError(
+      "INPUT_UNSAFE",
+      "Symlinks and non-regular files are rejected.",
+      path,
+    );
+  }
+  if (type !== "blob" || !isFullGitObjectId(oid) || gitObjectFormat(oid) !== format) {
+    throw new ProposalGenerationError(
+      "GIT_UNAVAILABLE",
+      "The Git tree contains invalid object evidence.",
+      path,
+    );
+  }
+
+  return { path, mode, oid };
+}
+
 function parseTree(buffer: Buffer, format: GitObjectFormat): TreeEntry[] {
   if (!isUtf8(buffer)) {
     throw new ProposalGenerationError("INPUT_UNSAFE", "The Git tree contains non-UTF-8 paths.");
@@ -193,33 +229,7 @@ function parseTree(buffer: Buffer, format: GitObjectFormat): TreeEntry[] {
   const entries: TreeEntry[] = [];
   const paths = new Set<string>();
   for (const treeRecord of records) {
-    const tab = treeRecord.indexOf("\t");
-    if (tab < 0) throw new ProposalGenerationError("GIT_UNAVAILABLE", "Malformed Git tree record.");
-    const header = treeRecord.slice(0, tab);
-    const path = treeRecord.slice(tab + 1);
-    const parts = header.split(" ");
-    if (parts.length !== 3 || !isSafeProposalPath(path) || paths.has(path)) {
-      throw new ProposalGenerationError(
-        "INPUT_UNSAFE",
-        "The Git tree contains an unsafe path.",
-        path,
-      );
-    }
-    const [mode, type, oid] = parts;
-    if (mode !== "100644" && mode !== "100755") {
-      throw new ProposalGenerationError(
-        "INPUT_UNSAFE",
-        "Symlinks and non-regular files are rejected.",
-        path,
-      );
-    }
-    if (type !== "blob" || !isFullGitObjectId(oid) || gitObjectFormat(oid) !== format) {
-      throw new ProposalGenerationError(
-        "GIT_UNAVAILABLE",
-        "The Git tree contains invalid object evidence.",
-        path,
-      );
-    }
+    const { path, mode, oid } = treeEntry(treeRecord, format, paths);
     paths.add(path);
     entries.push({ path, mode, oid });
   }
@@ -327,6 +337,21 @@ function planBinding(plan: PlannedReleasePlan): ProposalManifest["plan"] {
   };
 }
 
+function manifestFlavor(file: OutputFile, path: string): "uv" | "poetry" {
+  let data: unknown;
+  try {
+    data = getStaticTOMLValue(parseTOML(file.bytes.toString("utf8")));
+  } catch {
+    throw new ProposalGenerationError(
+      "LAYOUT_UNSUPPORTED",
+      "The Python manifest is invalid TOML.",
+      path,
+    );
+  }
+  if (!record(data) || !record(data.tool) || !record(data.tool.poetry)) return "uv";
+  return "poetry";
+}
+
 function pythonFlavor(
   files: ReadonlyMap<string, OutputFile>,
   scope: VersionScope,
@@ -342,18 +367,7 @@ function pythonFlavor(
     throw new ProposalGenerationError("TREE_MISMATCH", "The Python manifest is missing.", path);
   if (!isUtf8(file.bytes))
     throw new ProposalGenerationError("INPUT_UNSAFE", "The Python manifest is not UTF-8.", path);
-  let data: unknown;
-  try {
-    data = getStaticTOMLValue(parseTOML(file.bytes.toString("utf8")));
-  } catch {
-    throw new ProposalGenerationError(
-      "LAYOUT_UNSUPPORTED",
-      "The Python manifest is invalid TOML.",
-      path,
-    );
-  }
-  if (!record(data) || !record(data.tool) || !record(data.tool.poetry)) return "uv";
-  return "poetry";
+  return manifestFlavor(file, path);
 }
 
 async function writeTreeFiles(root: string, files: ReadonlyMap<string, OutputFile>): Promise<void> {
@@ -394,13 +408,16 @@ async function writeBlob(
   return oid;
 }
 
+interface ProposalTree {
+  readonly repository: string;
+  readonly sourceRevision: string;
+  readonly source: ReadonlyMap<string, SourceFile>;
+  readonly files: ReadonlyMap<string, OutputFile>;
+  readonly format: GitObjectFormat;
+}
 async function updateIndex(
-  repository: string,
+  { repository, sourceRevision, source, files, format }: ProposalTree,
   environment: NodeJS.ProcessEnv,
-  sourceRevision: string,
-  source: ReadonlyMap<string, SourceFile>,
-  files: ReadonlyMap<string, OutputFile>,
-  format: GitObjectFormat,
 ): Promise<void> {
   await git(repository, ["read-tree", sourceRevision], environment);
   for (const file of files.values()) {
@@ -419,6 +436,32 @@ async function updateIndex(
       await git(repository, ["update-index", "--force-remove", "--", path], environment);
 }
 
+async function inspectOutputComponent(current: string, absolute: string): Promise<void> {
+  try {
+    const stat = await lstat(current);
+    if (stat.isSymbolicLink())
+      throw new ProposalGenerationError("INPUT_UNSAFE", "The proposal output traverses a symlink.");
+    if (current === absolute)
+      throw new ProposalGenerationError(
+        "OUTPUT_CONFLICT",
+        "The proposal output location already exists.",
+      );
+  } catch (error) {
+    if (error instanceof ProposalGenerationError) throw error;
+    const code = errorCode(error);
+    if (code === "ENOENT") return;
+    if (code === "ENOTDIR")
+      throw new ProposalGenerationError(
+        "INPUT_UNSAFE",
+        "The proposal output parent is not a directory.",
+      );
+    throw new ProposalGenerationError(
+      "INPUT_UNSAFE",
+      "The proposal output path cannot be inspected.",
+    );
+  }
+}
+
 async function checkOutput(output: string): Promise<string> {
   if (
     output.length === 0 ||
@@ -433,32 +476,7 @@ async function checkOutput(output: string): Promise<string> {
   let current: string = sep;
   for (const part of parts) {
     current = join(current, part);
-    try {
-      const stat = await lstat(current);
-      if (stat.isSymbolicLink())
-        throw new ProposalGenerationError(
-          "INPUT_UNSAFE",
-          "The proposal output traverses a symlink.",
-        );
-      if (current === absolute)
-        throw new ProposalGenerationError(
-          "OUTPUT_CONFLICT",
-          "The proposal output location already exists.",
-        );
-    } catch (error) {
-      if (error instanceof ProposalGenerationError) throw error;
-      const code = errorCode(error);
-      if (code === "ENOENT") continue;
-      if (code === "ENOTDIR")
-        throw new ProposalGenerationError(
-          "INPUT_UNSAFE",
-          "The proposal output parent is not a directory.",
-        );
-      throw new ProposalGenerationError(
-        "INPUT_UNSAFE",
-        "The proposal output path cannot be inspected.",
-      );
-    }
+    await inspectOutputComponent(current, absolute);
   }
   return absolute;
 }
@@ -481,6 +499,388 @@ function samePaths(left: readonly string[], right: readonly string[]): boolean {
   return left.length === right.length && left.every((path, index) => path === right[index]);
 }
 
+async function checkSource(
+  root: string,
+  input: ProposalGenerationInput,
+  format: GitObjectFormat,
+): Promise<ReleaseProposalResult | null> {
+  if (
+    input.evidence.source !== input.plan.source ||
+    input.evidence.repository !== input.plan.repository ||
+    input.evidence.provider !== input.plan.provider ||
+    input.plan.releaseBranch !== "main"
+  )
+    return blocked("PLAN_BLOCKED", "The plan and evidence identities differ.");
+
+  const head = (await git(root, ["rev-parse", "--verify", "HEAD^{commit}"]))
+    .toString("utf8")
+    .trim();
+  const branch = (await git(root, ["symbolic-ref", "--quiet", "--short", "HEAD"]))
+    .toString("utf8")
+    .trim();
+  if (
+    !isFullGitObjectId(head) ||
+    gitObjectFormat(head) !== format ||
+    head !== input.plan.source ||
+    branch !== input.plan.releaseBranch
+  )
+    return blocked(
+      "PLAN_BLOCKED",
+      "The inspected HEAD or release branch no longer matches the plan.",
+    );
+
+  return null;
+}
+
+async function cloneSource(root: string, temporary: string) {
+  const repository = join(temporary, "repository");
+  await git(root, [
+    "-c",
+    "core.hooksPath=/dev/null",
+    "clone",
+    "--quiet",
+    "--no-local",
+    "--no-checkout",
+    "--",
+    resolve(root),
+    repository,
+  ]);
+
+  return repository;
+}
+
+function planFiles(
+  input: ProposalGenerationInput,
+  currentVersion: string | null,
+  sourceFiles: readonly SourceFile[],
+  source: ReadonlyMap<string, SourceFile>,
+) {
+  const paths = sourceFiles.map((file) => file.path).toSorted(compareProposalPaths);
+  const read = (path: string): string | null => {
+    const file = source.get(path);
+    if (file === undefined) return null;
+    if (!isUtf8(file.bytes) || file.bytes.includes(0)) {
+      throw new VersionScopeError(
+        "input-unsafe",
+        "A version input is binary or invalid UTF-8.",
+        path,
+      );
+    }
+    return file.bytes.toString("utf8");
+  };
+  const versions = planVersionUpdates({
+    paths,
+    read,
+    directories: input.config.versionDirectories ?? {},
+    currentVersion: currentVersion,
+    nextVersion: input.plan.version,
+  });
+
+  return versions;
+}
+
+type PlannedFiles = Extract<ReturnType<typeof planVersionUpdates>, { ok: true }>;
+
+function prepareFiles(
+  input: ProposalGenerationInput,
+  versions: PlannedFiles,
+  source: ReadonlyMap<string, SourceFile>,
+  files: Map<string, OutputFile>,
+) {
+  const plannedPaths = new Set<string>();
+  for (const change of versions.files) {
+    const inputFile = source.get(change.path);
+    if (
+      plannedPaths.has(change.path) ||
+      !isSafeProposalPath(change.path) ||
+      inputFile === undefined
+    )
+      throw new ProposalGenerationError(
+        "TREE_MISMATCH",
+        "The version planner returned an invalid allowlist entry.",
+        change.path,
+      );
+    plannedPaths.add(change.path);
+    files.set(change.path, {
+      path: change.path,
+      mode: inputFile.mode,
+      bytes: textBytes(change.content, change.path),
+    });
+  }
+
+  const changelogMode = source.get(changelogPath)?.mode ?? "100644";
+  files.set(changelogPath, {
+    path: changelogPath,
+    mode: changelogMode,
+    bytes: textBytes(input.plan.changelog, changelogPath),
+  });
+}
+
+async function validateVersions(
+  versions: PlannedFiles,
+  files: ReadonlyMap<string, OutputFile>,
+  {
+    validate,
+    environment,
+    signal,
+  }: { validate: NativeValidator; environment: NodeJS.ProcessEnv; signal: AbortSignal | undefined },
+) {
+  let nativeValidations: readonly ProposalEcosystemValidation[] = [];
+  if (
+    versions.scope.node === null &&
+    versions.scope.python === null &&
+    versions.scope.cargo === null
+  )
+    return [];
+
+  const validationDirectory = await mkdtemp(join(tmpdir(), "rolling-release-proposal-validation-"));
+  try {
+    const validationRoot = join(validationDirectory, "tree");
+    await writeTreeFiles(validationRoot, files);
+    const nativeInput: NativeValidationInput = {
+      root: validationRoot,
+      files: [...files.keys()].toSorted(compareProposalPaths),
+      scope: versions.scope,
+      pythonFlavor: pythonFlavor(files, versions.scope),
+      environment,
+      signal,
+    };
+    try {
+      nativeValidations = await validate(nativeInput);
+    } catch {
+      if (signal?.aborted) throw new ProposalGenerationError("GENERATION_CANCELLED");
+      throw new ProposalGenerationError(
+        "VALIDATION_FAILED",
+        "Native ecosystem validation could not be completed.",
+      );
+    }
+    if (signal?.aborted) throw new ProposalGenerationError("GENERATION_CANCELLED");
+    const failed = nativeValidations.find((validation) => !validation.ok);
+    if (failed !== undefined)
+      throw new ProposalGenerationError("VALIDATION_FAILED", `${failed.command}: ${failed.detail}`);
+    return nativeValidations;
+  } finally {
+    await rm(validationDirectory, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
+function appendReview(
+  input: ProposalGenerationInput,
+  tree: ProposalTree,
+  files: Map<string, OutputFile>,
+  versions: PlannedFiles,
+  nativeValidations: readonly ProposalEcosystemValidation[],
+) {
+  const { source, format } = tree;
+  const sourceFiles = [...source.values()];
+  const reviewFiles = changedPaths(source, files).map((path) => ({
+    path,
+    sha256: sha256(requiredOutput(files, path).bytes),
+  }));
+  const identity = {
+    producer: input.plan.producer,
+    source: input.plan.source,
+    date: input.plan.date,
+    objectFormat: format,
+    publishImage: input.config.publishImage ?? true,
+    plan: planBinding(input.plan),
+    scope: versions.scope,
+    inputs: sourceInputs(sourceFiles),
+  };
+  const review: ProposalReviewRecord = {
+    schema: 1,
+    command: "propose",
+    mode: "generate",
+    repository: input.plan.repository,
+    provider: "source",
+    releaseBranch: "main",
+    ...identity,
+    files: reviewFiles,
+    validation: nativeValidations,
+  };
+  const reviewMode = source.get(reviewPath)?.mode ?? "100644";
+  const reviewFile: OutputFile = {
+    path: reviewPath,
+    mode: reviewMode,
+    bytes: textBytes(`${JSON.stringify(review, null, 2)}\n`, reviewPath),
+  };
+  files.set(reviewPath, reviewFile);
+
+  return identity;
+}
+
+async function writeVerifiedTree(temporary: string, tree: ProposalTree, versions: PlannedFiles) {
+  const { repository, source, files, format, sourceRevision } = tree;
+  const index = join(temporary, "index");
+  const indexEnv = indexEnvironment(index);
+  await updateIndex(tree, indexEnv);
+  const treeOid = (await git(repository, ["write-tree"], indexEnv)).toString("utf8").trim();
+  if (!isFullGitObjectId(treeOid) || gitObjectFormat(treeOid) !== format)
+    throw new ProposalGenerationError(
+      "GIT_UNAVAILABLE",
+      "Git returned an invalid proposal tree OID.",
+    );
+  const actualChanges = parseDiff(
+    await git(
+      repository,
+      [
+        "diff",
+        "--name-only",
+        "-z",
+        "--no-ext-diff",
+        "--no-textconv",
+        sourceRevision,
+        treeOid,
+        "--",
+      ],
+      indexEnv,
+    ),
+  );
+  const expectedChanges = changedPaths(source, files);
+  if (!samePaths(actualChanges, expectedChanges))
+    throw new ProposalGenerationError(
+      "TREE_MISMATCH",
+      "The generated Git diff differs from the exact allowlist.",
+    );
+  const allowedChanges = new Set<string>([
+    ...versions.files.map((change) => change.path),
+    changelogPath,
+    reviewPath,
+  ]);
+  if (actualChanges.some((path) => !allowedChanges.has(path)))
+    throw new ProposalGenerationError(
+      "TREE_MISMATCH",
+      "The generated Git diff contains a path outside the allowlist.",
+    );
+
+  return { treeOid, indexEnv, expectedChanges };
+}
+
+async function verifyEntries({ repository, format, files }: ProposalTree, treeOid: string) {
+  const finalEntries = parseTree(
+    await git(repository, ["ls-tree", "-rz", "--full-tree", treeOid]),
+    format,
+  );
+  const finalByPath = new Map(finalEntries.map((entry) => [entry.path, entry]));
+  if (finalEntries.length !== files.size)
+    throw new ProposalGenerationError("TREE_MISMATCH", "The proposal tree is incomplete.");
+  for (const file of files.values()) {
+    const entry = finalByPath.get(file.path);
+    if (
+      entry === undefined ||
+      entry.mode !== file.mode ||
+      entry.oid !== blobOid(file.bytes, format)
+    )
+      throw new ProposalGenerationError(
+        "TREE_MISMATCH",
+        "A generated file does not match the proposal tree.",
+        file.path,
+      );
+  }
+  for (const entry of finalEntries)
+    if (!files.has(entry.path))
+      throw new ProposalGenerationError(
+        "TREE_MISMATCH",
+        "The proposal tree contains an unexpected file.",
+        entry.path,
+      );
+
+  return finalEntries;
+}
+
+async function commitProposal(
+  { repository, format }: ProposalTree,
+  treeOid: string,
+  indexEnv: NodeJS.ProcessEnv,
+  input: ProposalGenerationInput,
+) {
+  const commitEnvironment = {
+    ...indexEnv,
+    GIT_AUTHOR_NAME: "Rolling Release",
+    GIT_AUTHOR_EMAIL: "rolling-release@example.invalid",
+    GIT_COMMITTER_NAME: "Rolling Release",
+    GIT_COMMITTER_EMAIL: "rolling-release@example.invalid",
+    GIT_AUTHOR_DATE: `${input.plan.date}T00:00:00Z`,
+    GIT_COMMITTER_DATE: `${input.plan.date}T00:00:00Z`,
+  };
+  const proposalHead = (
+    await git(
+      repository,
+      ["commit-tree", treeOid, "-p", input.plan.source],
+      commitEnvironment,
+      Buffer.from(`${input.plan.title}\n`),
+    )
+  )
+    .toString("utf8")
+    .trim();
+  if (!isFullGitObjectId(proposalHead) || gitObjectFormat(proposalHead) !== format)
+    throw new ProposalGenerationError(
+      "GIT_UNAVAILABLE",
+      "Git returned an invalid proposal head OID.",
+    );
+
+  return proposalHead;
+}
+
+function buildManifest(
+  input: ProposalGenerationInput,
+  { source, files, format }: ProposalTree,
+  identity: ReturnType<typeof appendReview>,
+  proof: {
+    expectedChanges: readonly string[];
+    finalEntries: readonly TreeEntry[];
+    treeOid: string;
+    proposalHead: string;
+    nativeValidations: readonly ProposalEcosystemValidation[];
+  },
+) {
+  const { expectedChanges, finalEntries, treeOid, proposalHead, nativeValidations } = proof;
+  const changes = expectedChanges.map((path) => fileChange(source, files, path, format));
+  const treeEntries: ProposalTreeEntry[] = finalEntries
+    .map((entry) => ({ path: entry.path, mode: proposalMode(entry.mode), oid: entry.oid }))
+    .toSorted((left, right) => compareProposalPaths(left.path, right.path));
+  const manifest: ProposalManifest = {
+    schemaVersion: 1,
+    command: "propose",
+    mode: "generate",
+    repository: input.plan.repository,
+    provider: "source",
+    releaseBranch: "main",
+    ...identity,
+    files: changes,
+    tree: { oid: treeOid, entries: treeEntries, digest: digest(treeEntries) },
+    head: proposalHead,
+    validation: nativeValidations,
+  };
+
+  return manifest;
+}
+
+async function publishResult(
+  root: string,
+  tree: ProposalTree,
+  manifest: ProposalManifest,
+  expectedChanges: readonly string[],
+  options: { outputPath: string | null; signal: AbortSignal | undefined },
+): Promise<ReleaseProposalResult> {
+  const { files, sourceRevision } = tree;
+  const { signal, outputPath } = options;
+  const resultDigest = digest(manifest);
+  if (signal?.aborted) return blocked("GENERATION_CANCELLED");
+  if (outputPath !== null) {
+    const outputFiles = new Map(expectedChanges.map((path) => [path, requiredOutput(files, path)]));
+    const failure = await publishProposal({
+      root,
+      source: sourceRevision,
+      output: outputPath,
+      signal,
+      write: (stage) => writeTreeFiles(stage, outputFiles),
+    });
+    if (failure) return blocked(failure);
+  }
+  return { status: "proposed", manifest, digest: resultDigest };
+}
+
 async function generate(
   root: string,
   input: ProposalGenerationInput,
@@ -488,291 +888,75 @@ async function generate(
   environment: NodeJS.ProcessEnv,
   signal?: AbortSignal,
 ): Promise<ReleaseProposalResult> {
-  let temporary: string | null = null;
-  let validationDirectory: string | null = null;
-
   try {
-    const format = input.plan.objectFormat;
-    if (format === null) return blocked("GIT_UNAVAILABLE");
-    if (input.plan.baseline === null)
-      return blocked("PLAN_BLOCKED", "The planned release has no verified baseline.");
-    if (
-      input.evidence.source !== input.plan.source ||
-      input.evidence.repository !== input.plan.repository ||
-      input.evidence.provider !== input.plan.provider ||
-      input.plan.releaseBranch !== "main"
-    )
-      return blocked("PLAN_BLOCKED", "The plan and evidence identities differ.");
-
-    const head = (await git(root, ["rev-parse", "--verify", "HEAD^{commit}"]))
-      .toString("utf8")
-      .trim();
-    const branch = (await git(root, ["symbolic-ref", "--quiet", "--short", "HEAD"]))
-      .toString("utf8")
-      .trim();
-    if (
-      !isFullGitObjectId(head) ||
-      gitObjectFormat(head) !== format ||
-      head !== input.plan.source ||
-      branch !== input.plan.releaseBranch
-    )
-      return blocked(
-        "PLAN_BLOCKED",
-        "The inspected HEAD or release branch no longer matches the plan.",
-      );
-
-    const outputPath = await checkOutput(input.output);
-    if (signal?.aborted) return blocked("GENERATION_CANCELLED");
-    temporary = await mkdtemp(join(tmpdir(), "rolling-release-proposal-tree-"));
-    const repository = join(temporary, "repository");
-    await git(root, [
-      "-c",
-      "core.hooksPath=/dev/null",
-      "clone",
-      "--quiet",
-      "--no-local",
-      "--no-checkout",
-      "--",
-      resolve(root),
-      repository,
-    ]);
-    const sourceFiles = await readSourceFiles(root, input.plan.source, format);
-    const source = new Map(sourceFiles.map((file) => [file.path, file]));
-    const files = outputMap(sourceFiles);
-    const paths = sourceFiles.map((file) => file.path).toSorted(compareProposalPaths);
-    const read = (path: string): string | null => {
-      const file = source.get(path);
-      if (file === undefined) return null;
-      if (!isUtf8(file.bytes) || file.bytes.includes(0)) {
-        throw new VersionScopeError(
-          "input-unsafe",
-          "A version input is binary or invalid UTF-8.",
-          path,
-        );
-      }
-      return file.bytes.toString("utf8");
-    };
-    const versions = planVersionUpdates({
-      paths,
-      read,
-      directories: input.config.versionDirectories ?? {},
-      currentVersion: input.plan.baseline.version,
-      nextVersion: input.plan.version,
-    });
-    if (!versions.ok) {
-      return blocked(
-        proposalCodeForFailure(versions.failure.kind),
-        versions.failure.detail,
-        versions.failure.path,
-      );
-    }
-
-    const plannedPaths = new Set<string>();
-    for (const change of versions.files) {
-      const inputFile = source.get(change.path);
-      if (
-        plannedPaths.has(change.path) ||
-        !isSafeProposalPath(change.path) ||
-        inputFile === undefined
-      )
-        throw new ProposalGenerationError(
-          "TREE_MISMATCH",
-          "The version planner returned an invalid allowlist entry.",
-          change.path,
-        );
-      plannedPaths.add(change.path);
-      files.set(change.path, {
-        path: change.path,
-        mode: inputFile.mode,
-        bytes: textBytes(change.content, change.path),
-      });
-    }
-
-    const changelogMode = source.get(changelogPath)?.mode ?? "100644";
-    files.set(changelogPath, {
-      path: changelogPath,
-      mode: changelogMode,
-      bytes: textBytes(input.plan.changelog, changelogPath),
-    });
-
-    const initialChanges = changedPaths(source, files);
-
-    let nativeValidations: readonly ProposalEcosystemValidation[] = [];
-    if (
-      versions.scope.node !== null ||
-      versions.scope.python !== null ||
-      versions.scope.cargo !== null
-    ) {
-      validationDirectory = await mkdtemp(join(tmpdir(), "rolling-release-proposal-validation-"));
-      const validationRoot = join(validationDirectory, "tree");
-      await writeTreeFiles(validationRoot, files);
-      const nativeInput: NativeValidationInput = {
-        root: validationRoot,
-        files: [...files.keys()].toSorted(compareProposalPaths),
-        scope: versions.scope,
-        pythonFlavor: pythonFlavor(files, versions.scope),
-        environment,
-        signal,
-      };
-      try {
-        nativeValidations = await validate(nativeInput);
-      } catch {
-        if (signal?.aborted) return blocked("GENERATION_CANCELLED");
-        return blocked("VALIDATION_FAILED", "Native ecosystem validation could not be completed.");
-      }
-      if (signal?.aborted) return blocked("GENERATION_CANCELLED");
-      const failed = nativeValidations.find((validation) => !validation.ok);
-      if (failed !== undefined)
-        return blocked("VALIDATION_FAILED", `${failed.command}: ${failed.detail}`);
-    }
-
-    const reviewFiles = initialChanges.map((path) => ({
-      path,
-      sha256: sha256(requiredOutput(files, path).bytes),
-    }));
-    const review: ProposalReviewRecord = {
-      schema: 1,
-      command: "propose",
-      mode: "generate",
-      repository: input.plan.repository,
-      provider: "source",
-      releaseBranch: "main",
-      producer: input.plan.producer,
-      source: input.plan.source,
-      date: input.plan.date,
-      objectFormat: format,
-      publishImage: input.config.publishImage ?? true,
-      plan: planBinding(input.plan),
-      scope: versions.scope,
-      inputs: sourceInputs(sourceFiles),
-      files: reviewFiles,
-      validation: nativeValidations,
-    };
-    const reviewMode = source.get(reviewPath)?.mode ?? "100644";
-    const reviewFile: OutputFile = {
-      path: reviewPath,
-      mode: reviewMode,
-      bytes: textBytes(`${JSON.stringify(review, null, 2)}\n`, reviewPath),
-    };
-    files.set(reviewPath, reviewFile);
-
-    const index = join(temporary, "index");
-    const indexEnv = indexEnvironment(index);
-    await updateIndex(repository, indexEnv, input.plan.source, source, files, format);
-    const treeOid = (await git(repository, ["write-tree"], indexEnv)).toString("utf8").trim();
-    if (!isFullGitObjectId(treeOid) || gitObjectFormat(treeOid) !== format)
-      throw new ProposalGenerationError(
-        "GIT_UNAVAILABLE",
-        "Git returned an invalid proposal tree OID.",
-      );
-    const actualChanges = parseDiff(
-      await git(
-        repository,
-        [
-          "diff",
-          "--name-only",
-          "-z",
-          "--no-ext-diff",
-          "--no-textconv",
-          input.plan.source,
-          treeOid,
-          "--",
-        ],
-        indexEnv,
-      ),
-    );
-    const expectedChanges = changedPaths(source, files);
-    if (!samePaths(actualChanges, expectedChanges))
-      throw new ProposalGenerationError(
-        "TREE_MISMATCH",
-        "The generated Git diff differs from the exact allowlist.",
-      );
-    const allowedChanges = new Set<string>([
-      ...versions.files.map((change) => change.path),
-      changelogPath,
-      reviewPath,
-    ]);
-    if (actualChanges.some((path) => !allowedChanges.has(path)))
-      throw new ProposalGenerationError(
-        "TREE_MISMATCH",
-        "The generated Git diff contains a path outside the allowlist.",
-      );
-
-    const finalEntries = parseTree(
-      await git(repository, ["ls-tree", "-rz", "--full-tree", treeOid]),
-      format,
-    );
-    const finalByPath = new Map(finalEntries.map((entry) => [entry.path, entry]));
-    if (finalEntries.length !== files.size)
-      throw new ProposalGenerationError("TREE_MISMATCH", "The proposal tree is incomplete.");
-    for (const file of files.values()) {
-      const entry = finalByPath.get(file.path);
-      if (
-        entry === undefined ||
-        entry.mode !== file.mode ||
-        entry.oid !== blobOid(file.bytes, format)
-      )
-        throw new ProposalGenerationError(
-          "TREE_MISMATCH",
-          "A generated file does not match the proposal tree.",
-          file.path,
-        );
-    }
-    for (const entry of finalEntries)
-      if (!files.has(entry.path))
-        throw new ProposalGenerationError(
-          "TREE_MISMATCH",
-          "The proposal tree contains an unexpected file.",
-          entry.path,
-        );
-
-    const changes = expectedChanges.map((path) => fileChange(source, files, path, format));
-    const treeEntries: ProposalTreeEntry[] = finalEntries
-      .map((entry) => ({ path: entry.path, mode: proposalMode(entry.mode), oid: entry.oid }))
-      .toSorted((left, right) => compareProposalPaths(left.path, right.path));
-    const manifest: ProposalManifest = {
-      schemaVersion: 1,
-      command: "propose",
-      mode: "generate",
-      repository: input.plan.repository,
-      provider: "source",
-      releaseBranch: "main",
-      producer: input.plan.producer,
-      source: input.plan.source,
-      date: input.plan.date,
-      objectFormat: format,
-      publishImage: input.config.publishImage ?? true,
-      plan: planBinding(input.plan),
-      scope: versions.scope,
-      inputs: sourceInputs(sourceFiles),
-      files: changes,
-      tree: { oid: treeOid, entries: treeEntries, digest: digest(treeEntries) },
-      validation: nativeValidations,
-    };
-    const resultDigest = digest(manifest);
-    if (signal?.aborted) return blocked("GENERATION_CANCELLED");
-    await checkOutput(outputPath);
-    const outputFiles = new Map(expectedChanges.map((path) => [path, requiredOutput(files, path)]));
-    const failure = await publishProposal({
-      root,
-      source: input.plan.source,
-      output: outputPath,
-      signal,
-      write: (stage) => writeTreeFiles(stage, outputFiles),
-    });
-    if (failure) return blocked(failure);
-    return { status: "proposed", manifest, digest: resultDigest };
+    return await generateTree(root, input, validate, environment, signal);
   } catch (error) {
     if (error instanceof ProposalGenerationError)
       return blocked(error.code, error.detail, error.path);
     if (error instanceof VersionScopeError)
       return blocked(proposalCodeForFailure(error.kind), error.message, error.path);
     return blocked("GIT_UNAVAILABLE", "Proposal generation failed.");
+  }
+}
+async function generateTree(
+  root: string,
+  input: ProposalGenerationInput,
+  validate: NativeValidator,
+  environment: NodeJS.ProcessEnv,
+  signal?: AbortSignal,
+): Promise<ReleaseProposalResult> {
+  let temporary: string | null = null;
+
+  try {
+    const format = input.plan.objectFormat;
+    if (format === null) return blocked("GIT_UNAVAILABLE");
+    if (input.plan.baseline === null)
+      return blocked("PLAN_BLOCKED", "The planned release has no verified baseline.");
+    const invalid = await checkSource(root, input, format);
+    if (invalid) return invalid;
+    const outputPath = input.output === null ? null : await checkOutput(input.output);
+    if (signal?.aborted) return blocked("GENERATION_CANCELLED");
+    temporary = await mkdtemp(join(tmpdir(), "rolling-release-proposal-tree-"));
+    const repository = await cloneSource(root, temporary);
+    const sourceFiles = await readSourceFiles(root, input.plan.source, format);
+    const source = new Map(sourceFiles.map((file) => [file.path, file]));
+    const files = outputMap(sourceFiles);
+    const versions = planFiles(input, input.plan.baseline.version, sourceFiles, source);
+    if (!versions.ok) {
+      throw new ProposalGenerationError(
+        proposalCodeForFailure(versions.failure.kind),
+        versions.failure.detail,
+        versions.failure.path,
+      );
+    }
+
+    prepareFiles(input, versions, source, files);
+
+    const nativeValidations = await validateVersions(versions, files, {
+      validate,
+      environment,
+      signal,
+    });
+    const tree = { repository, sourceRevision: input.plan.source, source, files, format };
+    const identity = appendReview(input, tree, files, versions, nativeValidations);
+    const { treeOid, indexEnv, expectedChanges } = await writeVerifiedTree(
+      temporary,
+      tree,
+      versions,
+    );
+    const finalEntries = await verifyEntries(tree, treeOid);
+    const proposalHead = await commitProposal(tree, treeOid, indexEnv, input);
+    const manifest = buildManifest(input, tree, identity, {
+      expectedChanges,
+      finalEntries,
+      treeOid,
+      proposalHead,
+      nativeValidations,
+    });
+    return await publishResult(root, tree, manifest, expectedChanges, { outputPath, signal });
   } finally {
     if (temporary !== null)
       await rm(temporary, { recursive: true, force: true }).catch(() => undefined);
-    if (validationDirectory !== null)
-      await rm(validationDirectory, { recursive: true, force: true }).catch(() => undefined);
   }
 }
 

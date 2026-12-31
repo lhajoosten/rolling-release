@@ -1,3 +1,4 @@
+import { ecosystemReader } from "./scope.ts";
 import { isScalar, parse as parseYaml, parseAllDocuments } from "yaml";
 
 import { parseUniqueJson } from "../config/unique-json.ts";
@@ -87,6 +88,8 @@ function localRanges(
   return updated;
 }
 
+type RepoPath = (relative: string) => string;
+
 interface WorkspaceMember {
   /** Workspace-relative manifest path, for example "packages/foo/package.json". */
   readonly path: string;
@@ -107,39 +110,45 @@ function workspaceKey(path: string): string {
   return path === "package.json" ? "" : path.slice(0, -"/package.json".length);
 }
 
+function updateMember(member: WorkspaceMember, workspace: Workspace, repoPath: RepoPath): string {
+  const { versions } = workspace;
+  // Member versions are pre-validated while the workspace is assembled, so the
+  // frozen transform below cannot reject them and never throws here.
+  let updated = updatePackageVersion(member.source, {
+    currentVersion: versions.previous,
+    nextVersion: versions.next,
+  }).content;
+  for (const field of dependencyFields) {
+    const deps = member.data[field];
+    if (deps === undefined) continue;
+    if (!record(deps))
+      throw unsupported(`Invalid ${field} in ${repoPath(member.path)}.`, repoPath(member.path));
+    for (const [name, value] of localRanges(
+      deps,
+      workspace.members,
+      versions,
+      repoPath(member.path),
+    ))
+      updated = replaceJsonValue(
+        updated,
+        [field, name],
+        JSON.stringify(value),
+        `${repoPath(member.path)} ${field} ${name}`,
+      );
+  }
+
+  return updated;
+}
+
 function updatedManifests(
   workspace: Workspace,
   repoPath: (path: string) => string,
 ): VersionFileChange[] {
-  const { versions } = workspace;
   const files: VersionFileChange[] = [];
   for (const member of [...workspace.members.values()].toSorted((left, right) =>
     left.path < right.path ? -1 : left.path > right.path ? 1 : 0,
   )) {
-    // Member versions are pre-validated while the workspace is assembled, so the
-    // frozen transform below cannot reject them and never throws here.
-    let updated = updatePackageVersion(member.source, {
-      currentVersion: versions.previous,
-      nextVersion: versions.next,
-    }).content;
-    for (const field of dependencyFields) {
-      const deps = member.data[field];
-      if (deps === undefined) continue;
-      if (!record(deps))
-        throw unsupported(`Invalid ${field} in ${repoPath(member.path)}.`, repoPath(member.path));
-      for (const [name, value] of localRanges(
-        deps,
-        workspace.members,
-        versions,
-        repoPath(member.path),
-      ))
-        updated = replaceJsonValue(
-          updated,
-          [field, name],
-          JSON.stringify(value),
-          `${repoPath(member.path)} ${field} ${name}`,
-        );
-    }
+    const updated = updateMember(member, workspace, repoPath);
     if (updated !== member.source) files.push({ path: repoPath(member.path), content: updated });
   }
   return files;
@@ -168,6 +177,27 @@ function updateLockDependencies(
   return updated;
 }
 
+function bunVersion(
+  updated: string,
+  entry: JsonObject,
+  workspace: Workspace,
+  key: string,
+  path: string,
+): string {
+  if (entry.version !== undefined) {
+    if (entry.version !== workspace.versions.previous)
+      throw divergent(`Stale Bun workspace entry ${key === "" ? "." : key}.`, path);
+    updated = replaceJsonValue(
+      updated,
+      ["workspaces", key, "version"],
+      JSON.stringify(workspace.versions.next),
+      `${path} workspace ${key === "" ? "." : key} version`,
+    );
+  }
+
+  return updated;
+}
+
 function updateBunLock(source: string, workspace: Workspace, path: string): string {
   const lock = parseJsonc(source, path, path);
   const lockfileVersion = Number(lock.lockfileVersion);
@@ -180,16 +210,7 @@ function updateBunLock(source: string, workspace: Workspace, path: string): stri
     const entry = workspaces[key];
     if (!record(entry))
       throw unsupported(`Missing Bun workspace entry ${key === "" ? "." : key}.`, path);
-    if (entry.version !== undefined) {
-      if (entry.version !== workspace.versions.previous)
-        throw divergent(`Stale Bun workspace entry ${key === "" ? "." : key}.`, path);
-      updated = replaceJsonValue(
-        updated,
-        ["workspaces", key, "version"],
-        JSON.stringify(workspace.versions.next),
-        `${path} workspace ${key === "" ? "." : key} version`,
-      );
-    }
+    updated = bunVersion(updated, entry, workspace, key, path);
     updated = updateLockDependencies(entry, workspace, updated, path, ["workspaces", key]);
   }
   return updated;
@@ -204,7 +225,34 @@ function legacyLinkMatches(link: unknown, version: unknown): boolean {
   );
 }
 
-function updateNpmWorkspaceLock(source: string, workspace: Workspace, path: string): string {
+function updateLegacyDependencies(
+  updated: string,
+  dependencies: JsonObject,
+  packages: JsonObject,
+  workspace: Workspace,
+  path: string,
+): string {
+  for (const [name, legacy] of Object.entries(dependencies)) {
+    if (!workspace.members.has(name) || !record(legacy) || !record(legacy.requires)) continue;
+    if (!legacyLinkMatches(packages[`node_modules/${name}`], legacy.version)) continue;
+    for (const [dependency, value] of localRanges(
+      legacy.requires,
+      workspace.members,
+      workspace.versions,
+      path,
+    ))
+      updated = replaceJsonValue(
+        updated,
+        ["dependencies", name, "requires", dependency],
+        JSON.stringify(value),
+        `${path} legacy dependency ${name} requires ${dependency}`,
+      );
+  }
+
+  return updated;
+}
+
+function npmPackages(source: string, workspace: Workspace, path: string) {
   const lock = parseJsonObject(source, path, path);
   const lockfileVersion = Number(lock.lockfileVersion);
   if (![2, 3].includes(lockfileVersion) || !record(lock.packages))
@@ -215,6 +263,12 @@ function updateNpmWorkspaceLock(source: string, workspace: Workspace, path: stri
       path,
     );
   const packages = lock.packages;
+
+  return { lock, packages, lockfileVersion };
+}
+
+function updateNpmWorkspaceLock(source: string, workspace: Workspace, path: string): string {
+  const { lock, packages, lockfileVersion } = npmPackages(source, workspace, path);
   let updated = replaceJsonValue(
     source,
     ["version"],
@@ -235,23 +289,7 @@ function updateNpmWorkspaceLock(source: string, workspace: Workspace, path: stri
     updated = updateLockDependencies(entry, workspace, updated, path, ["packages", key]);
   }
   if (lockfileVersion === 2 && record(lock.dependencies)) {
-    const dependencies = lock.dependencies;
-    for (const [name, legacy] of Object.entries(dependencies)) {
-      if (!workspace.members.has(name) || !record(legacy) || !record(legacy.requires)) continue;
-      if (!legacyLinkMatches(packages[`node_modules/${name}`], legacy.version)) continue;
-      for (const [dependency, value] of localRanges(
-        legacy.requires,
-        workspace.members,
-        workspace.versions,
-        path,
-      ))
-        updated = replaceJsonValue(
-          updated,
-          ["dependencies", name, "requires", dependency],
-          JSON.stringify(value),
-          `${path} legacy dependency ${name} requires ${dependency}`,
-        );
-    }
+    updated = updateLegacyDependencies(updated, lock.dependencies, packages, workspace, path);
   }
   return updated;
 }
@@ -267,9 +305,8 @@ function linkTarget(importer: string, version: string): string | null {
   for (const part of version.slice("link:".length).split("/")) {
     if (part === ".") continue;
     if (part === "") return null;
-    if (part === "..") {
-      if (!segments.pop()) return null;
-    } else segments.push(part);
+    if (part !== "..") segments.push(part);
+    else if (!segments.pop()) return null;
   }
   return segments.join("/") || ".";
 }
@@ -340,7 +377,23 @@ function assertDualPnpmLayout(config: JsonObject, project: JsonObject, path: str
     throw unsupported("Unsupported pnpm lockfile document layout.", path);
 }
 
-function updatePnpmLock(source: string, workspace: Workspace, path: string): string {
+function checkImporter(
+  declared: unknown,
+  locked: unknown,
+  workspace: Workspace,
+  key: string,
+  path: string,
+): void {
+  for (const name of workspace.members.keys()) {
+    const requested = record(declared) ? declared[name] : undefined;
+    const entry = record(locked) ? locked[name] : undefined;
+    if (requested === undefined && entry === undefined) continue;
+    if (!record(entry) || entry.specifier !== requested)
+      throw unsupported(`Inconsistent local pnpm dependency ${name} in ${key}.`, path);
+  }
+}
+
+function pnpmProject(source: string, path: string) {
   const documents = parseAllDocuments(source);
 
   if (documents.length < 1 || documents.length > 2 || documents.some((doc) => doc.errors.length))
@@ -359,10 +412,16 @@ function updatePnpmLock(source: string, workspace: Workspace, path: string): str
   if (project) assertDualPnpmLayout(config, project, path);
 
   const document = documents[project ? 1 : 0];
+
+  return { document, projectImporters: project ?? config };
+}
+
+function updatePnpmLock(source: string, workspace: Workspace, path: string): string {
+  const { document, projectImporters } = pnpmProject(source, path);
   const owned = new Map(
     [...workspace.members.values()].map((member) => [workspaceKey(member.path) || ".", member]),
   );
-  const projectImporters = project ?? config;
+
   if (Object.keys(projectImporters).length !== owned.size)
     throw unsupported("Missing or unexpected pnpm workspace importers.", path);
   const changes = Object.entries(projectImporters).flatMap(([key, importer]) => {
@@ -372,13 +431,7 @@ function updatePnpmLock(source: string, workspace: Workspace, path: string): str
     return pnpmDependencyFields.flatMap((field) => {
       const declared = owner.data[field];
       const locked = importer[field];
-      for (const name of workspace.members.keys()) {
-        const requested = record(declared) ? declared[name] : undefined;
-        const entry = record(locked) ? locked[name] : undefined;
-        if (requested === undefined && entry === undefined) continue;
-        if (!record(entry) || entry.specifier !== requested)
-          throw unsupported(`Inconsistent local pnpm dependency ${name} in ${key}.`, path);
-      }
+      checkImporter(declared, locked, workspace, key, path);
       return pnpmFieldSpecifiers(locked, key, field, workspace, path);
     });
   });
@@ -406,41 +459,49 @@ function updatePnpmLock(source: string, workspace: Workspace, path: string): str
   return updated;
 }
 
+function stringEnd(source: string, start: number): number {
+  for (let index = start + 1; index < source.length; index++) {
+    if (source[index] === "\\") index++;
+    else if (source[index] === '"') return index + 1;
+  }
+  return source.length;
+}
+
+function readComment(source: string, start: number, path: string) {
+  if (source[start + 1] === "/") {
+    const end = source.indexOf("\n", start + 2);
+    return { end: end < 0 ? source.length : end, separator: "\n" };
+  }
+  if (source[start + 1] !== "*") return null;
+  const end = source.indexOf("*/", start + 2);
+  if (end < 0) throw unsupported("Unterminated Bun lockfile comment.", path);
+  return { end: end + 1, separator: " " };
+}
+
+function trailingComma(source: string, index: number): boolean {
+  let look = index + 1;
+  while (look < source.length && /\s/u.test(source[look] ?? "")) look++;
+  return source[look] === "]" || source[look] === "}";
+}
+
 /** Bun's text lockfile is JSON with comments and optional trailing commas. */
 function parseJsonc(source: string, path: string, label: string): JsonObject {
   let result = "";
-  let inString = false;
-  let escaped = false;
   for (let index = 0; index < source.length; index++) {
     const char = source[index] ?? "";
-    if (inString) {
-      if (escaped) escaped = false;
-      else if (char === "\\") escaped = true;
-      else if (char === '"') inString = false;
-      result += char;
+    if (char === '"') {
+      const next = stringEnd(source, index);
+      result += source.slice(index, next);
+      index = next - 1;
       continue;
     }
-    if (char === "/" && source[index + 1] === "/") {
-      const end = source.indexOf("\n", index + 2);
-      index = end < 0 ? source.length : end;
-      result += "\n";
+    const comment = char === "/" ? readComment(source, index, path) : null;
+    if (comment) {
+      result += comment.separator;
+      index = comment.end;
       continue;
     }
-    if (char === "/" && source[index + 1] === "*") {
-      const end = source.indexOf("*/", index + 2);
-      if (end < 0) throw unsupported("Unterminated Bun lockfile comment.", path);
-      index = end + 1;
-      result += " ";
-      continue;
-    }
-    if (char === '"') inString = true;
-    if (char === ",") {
-      // A comma directly followed by a closing bracket is a Bun trailing comma.
-      let look = index + 1;
-      while (/\s/u.test(source[look] ?? " ") && look < source.length) look++;
-      if (source[look] === "]" || source[look] === "}") continue;
-    }
-    result += char;
+    if (char !== "," || !trailingComma(source, index)) result += char;
   }
   return parseJsonObject(result, path, label);
 }
@@ -472,25 +533,18 @@ function workspacePatterns(
   return assertSafeWorkspacePatterns(patterns, "workspace member patterns");
 }
 
-function planWorkspace(
-  input: EcosystemInput,
-  manifest: JsonObject,
-  patterns: readonly string[] | null,
-  pnpm: string | null,
-  bunLock: string | null,
-  npm: string | null,
-  shrinkwrap: string | null,
-  manifestSource: string,
-): EcosystemPlan {
-  const prefix = input.root;
-  const repoPath = (relative: string) => (prefix === "" ? relative : `${prefix}/${relative}`);
-  const versions = {
-    previous: capturedVersion(manifest, repoPath("package.json"), input.currentVersion),
-    next: input.nextVersion,
-  };
+interface NodeLocks {
+  readonly npm: string | null;
+  readonly shrinkwrap: string | null;
+  readonly bunLock: string | null;
+  readonly pnpmLock: string | null;
+  readonly pnpmWorkspaceSource: string | null;
+}
 
+function workspacePaths(input: EcosystemInput, patterns: readonly string[], repoPath: RepoPath) {
+  const prefix = input.root;
   const memberPaths = new Set<string>(["package.json"]);
-  for (const pattern of patterns ?? []) {
+  for (const pattern of patterns) {
     if (pattern === ".") continue;
     const matched = expandWorkspaceManifests(pattern, prefix, input.paths, "package.json");
     if (!matched.length)
@@ -499,6 +553,49 @@ function planWorkspace(
   }
   if (memberPaths.size > maxWorkspaceMembers) throw unsupported("Too many workspace packages.");
 
+  return memberPaths;
+}
+
+function rejectMemberLocks(input: EcosystemInput, relative: string, repoPath: RepoPath): void {
+  if (relative !== "package.json") {
+    const directory = workspaceKey(relative);
+    for (const lock of [
+      "package-lock.json",
+      "npm-shrinkwrap.json",
+      "bun.lock",
+      "bun.lockb",
+      "pnpm-lock.yaml",
+    ]) {
+      const memberLock = repoPath(`${directory}/${lock}`);
+      if (input.read(memberLock) !== null)
+        throw unsupported("A member lockfile would be outside the shared lock update.", memberLock);
+    }
+  }
+}
+
+function validateMemberVersion(
+  data: JsonObject,
+  relative: string,
+  versions: Workspace["versions"],
+  repoPath: RepoPath,
+): void {
+  const memberVersion = data.version;
+  if (typeof memberVersion !== "string")
+    throw unsupported(`${repoPath(relative)} requires a string version.`, repoPath(relative));
+  if (memberVersion !== versions.previous)
+    throw divergent(
+      `${repoPath(relative)} version ${memberVersion} does not match the captured current version ${versions.previous}.`,
+      repoPath(relative),
+    );
+}
+
+function collectWorkspace(
+  input: EcosystemInput,
+  manifestSource: string,
+  memberPaths: Set<string>,
+  versions: Workspace["versions"],
+  repoPath: RepoPath,
+): Workspace {
   const byPath = new Map<string, WorkspaceMember>();
   const names = new Set<string>();
   for (const relative of [...memberPaths].toSorted()) {
@@ -508,23 +605,7 @@ function planWorkspace(
         `Tracked member manifest is missing: ${repoPath(relative)}.`,
         repoPath(relative),
       );
-    if (relative !== "package.json") {
-      const directory = workspaceKey(relative);
-      for (const lock of [
-        "package-lock.json",
-        "npm-shrinkwrap.json",
-        "bun.lock",
-        "bun.lockb",
-        "pnpm-lock.yaml",
-      ]) {
-        const memberLock = repoPath(`${directory}/${lock}`);
-        if (input.read(memberLock) !== null)
-          throw unsupported(
-            "A member lockfile would be outside the shared lock update.",
-            memberLock,
-          );
-      }
-    }
+    rejectMemberLocks(input, relative, repoPath);
     const data = parseJsonObject(source, repoPath(relative), repoPath(relative));
     const name = data.name;
     if (typeof name !== "string" || name === "" || names.has(name))
@@ -532,14 +613,7 @@ function planWorkspace(
         `Missing or duplicate package name in ${repoPath(relative)}.`,
         repoPath(relative),
       );
-    const memberVersion = data.version;
-    if (typeof memberVersion !== "string")
-      throw unsupported(`${repoPath(relative)} requires a string version.`, repoPath(relative));
-    if (memberVersion !== versions.previous)
-      throw divergent(
-        `${repoPath(relative)} version ${memberVersion} does not match the captured current version ${versions.previous}.`,
-        repoPath(relative),
-      );
+    validateMemberVersion(data, relative, versions, repoPath);
     names.add(name);
     byPath.set(relative, { path: relative, name, source, data });
   }
@@ -547,9 +621,27 @@ function planWorkspace(
   const members = new Map<string, WorkspaceMember>();
   for (const member of byPath.values()) members.set(member.name, member);
 
-  const workspace: Workspace = { paths: [...byPath.keys()].toSorted(), members, versions };
+  return { paths: [...byPath.keys()].toSorted(), members, versions };
+}
+
+function planWorkspace(
+  input: EcosystemInput,
+  manifest: JsonObject,
+  patterns: readonly string[],
+  locks: NodeLocks,
+  manifestSource: string,
+): EcosystemPlan {
+  const { repoPath } = ecosystemReader(input);
+  const versions = {
+    previous: capturedVersion(manifest, repoPath("package.json"), input.currentVersion),
+    next: input.nextVersion,
+  };
+
+  const memberPaths = workspacePaths(input, patterns, repoPath);
+  const workspace = collectWorkspace(input, manifestSource, memberPaths, versions, repoPath);
   const files: VersionFileChange[] = updatedManifests(workspace, repoPath);
 
+  const { npm, shrinkwrap, bunLock, pnpmLock } = locks;
   const npmLock = npm !== null ? npm : shrinkwrap;
   if (bunLock !== null) {
     const updated = updateBunLock(bunLock, workspace, repoPath("bun.lock"));
@@ -560,14 +652,39 @@ function planWorkspace(
     const updated = updateNpmWorkspaceLock(npmLock, workspace, repoPath(lockRelative));
     if (updated !== npmLock) files.push({ path: repoPath(lockRelative), content: updated });
   }
-  if (pnpm !== null) {
-    const pnpmLock = input.read(repoPath("pnpm-lock.yaml"));
-    if (pnpmLock !== null) {
-      const updated = updatePnpmLock(pnpmLock, workspace, repoPath("pnpm-lock.yaml"));
-      if (updated !== pnpmLock) files.push({ path: repoPath("pnpm-lock.yaml"), content: updated });
-    }
+  if (pnpmLock !== null) {
+    const updated = updatePnpmLock(pnpmLock, workspace, repoPath("pnpm-lock.yaml"));
+    if (updated !== pnpmLock) files.push({ path: repoPath("pnpm-lock.yaml"), content: updated });
   }
   return { present: true, capturedVersion: versions.previous, files };
+}
+
+function checkNpmRoot(parsed: JsonObject, captured: string, lockPath: string): void {
+  const lockfileVersion = parsed.lockfileVersion;
+  if (typeof lockfileVersion !== "number" || ![1, 2, 3].includes(lockfileVersion))
+    throw unsupported(
+      `${lockPath} requires npm lockfile format 1, 2, or 3. Regenerate and commit the lockfile before retrying.`,
+      lockPath,
+    );
+  if (lockfileVersion === 1 && "packages" in parsed)
+    throw unsupported(
+      `${lockPath} format 1 must not contain a packages object. Regenerate and commit the lockfile before retrying.`,
+      lockPath,
+    );
+  if (parsed.version !== captured)
+    throw divergent(
+      `${lockPath} root version must match package.json. Regenerate and commit the lockfile before retrying.`,
+      lockPath,
+    );
+  if (lockfileVersion !== 1) {
+    const packages = parsed.packages;
+    const rootPackage = record(packages) ? packages[""] : undefined;
+    if (!record(rootPackage) || rootPackage.version !== captured)
+      throw divergent(
+        `${lockPath} root version must match package.json. Regenerate and commit the lockfile before retrying.`,
+        lockPath,
+      );
+  }
 }
 
 function planSinglePackage(
@@ -577,8 +694,7 @@ function planSinglePackage(
   npm: string | null,
   shrinkwrap: string | null,
 ): EcosystemPlan {
-  const prefix = input.root;
-  const repoPath = (relative: string) => (prefix === "" ? relative : `${prefix}/${relative}`);
+  const { repoPath } = ecosystemReader(input);
   const captured = capturedVersion(manifest, repoPath("package.json"), input.currentVersion);
   const plan = { currentVersion: input.currentVersion, nextVersion: input.nextVersion };
   const files: VersionFileChange[] = [];
@@ -592,31 +708,7 @@ function planSinglePackage(
   if (lock !== null) {
     const lockPath = repoPath(lockRelative);
     const parsed = parseJsonObject(lock, lockPath, lockPath);
-    const lockfileVersion = parsed.lockfileVersion;
-    if (lockfileVersion !== 1 && lockfileVersion !== 2 && lockfileVersion !== 3)
-      throw unsupported(
-        `${lockPath} requires npm lockfile format 1, 2, or 3. Regenerate and commit the lockfile before retrying.`,
-        lockPath,
-      );
-    if (lockfileVersion === 1 && "packages" in parsed)
-      throw unsupported(
-        `${lockPath} format 1 must not contain a packages object. Regenerate and commit the lockfile before retrying.`,
-        lockPath,
-      );
-    if (parsed.version !== captured)
-      throw divergent(
-        `${lockPath} root version must match package.json. Regenerate and commit the lockfile before retrying.`,
-        lockPath,
-      );
-    if (lockfileVersion !== 1) {
-      const packages = parsed.packages;
-      const rootPackage = record(packages) ? packages[""] : undefined;
-      if (!record(rootPackage) || rootPackage.version !== captured)
-        throw divergent(
-          `${lockPath} root version must match package.json. Regenerate and commit the lockfile before retrying.`,
-          lockPath,
-        );
-    }
+    checkNpmRoot(parsed, captured, lockPath);
     const updated = updateNpmLockVersion(lock, lockRelative, captured, plan);
     if (updated !== lock) files.push({ path: lockPath, content: updated });
   }
@@ -624,43 +716,25 @@ function planSinglePackage(
   return { present: true, capturedVersion: captured, files };
 }
 
-/** Plan the Node ecosystem: one package or a shared workspace with its lockfiles. */
-export function planNodeEcosystem(input: EcosystemInput): EcosystemPlan {
-  const prefix = input.root;
-  const repoPath = (relative: string) => (prefix === "" ? relative : `${prefix}/${relative}`);
-  const get = (relative: string) => input.read(repoPath(relative));
-
-  const manifestSource = get("package.json");
-  const npm = get("package-lock.json");
-  const shrinkwrap = get("npm-shrinkwrap.json");
-  const bunLock = get("bun.lock");
-  const pnpmLock = get("pnpm-lock.yaml");
-  const pnpmWorkspaceSource = get("pnpm-workspace.yaml");
-  if (get("bun.lockb") !== null)
-    throw unsupported(
-      "Binary bun.lockb is unsupported; migrate to bun.lock first.",
-      repoPath("bun.lockb"),
-    );
-  if (npm !== null && shrinkwrap !== null)
-    throw unsupported("Only one npm lockfile is supported.", repoPath("package-lock.json"));
-  if (manifestSource === null) {
-    if (pnpmLock !== null || pnpmWorkspaceSource !== null) {
-      const path = pnpmLock !== null ? "pnpm-lock.yaml" : "pnpm-workspace.yaml";
-      throw unsupported("A pnpm lockfile or workspace requires package.json.", repoPath(path));
-    }
-    if (npm !== null || shrinkwrap !== null || bunLock !== null)
-      throw unsupported(
-        "A package lockfile requires package.json.",
-        repoPath(npm ?? shrinkwrap ?? "bun.lock"),
-      );
-    return { present: false, capturedVersion: null, files: [] };
+function absentNode(locks: NodeLocks, repoPath: RepoPath): EcosystemPlan {
+  if (locks.pnpmLock !== null || locks.pnpmWorkspaceSource !== null) {
+    const path = locks.pnpmLock !== null ? "pnpm-lock.yaml" : "pnpm-workspace.yaml";
+    throw unsupported("A pnpm lockfile or workspace requires package.json.", repoPath(path));
   }
+  if (locks.npm !== null || locks.shrinkwrap !== null || locks.bunLock !== null) {
+    const path =
+      locks.npm !== null
+        ? "package-lock.json"
+        : locks.shrinkwrap !== null
+          ? "npm-shrinkwrap.json"
+          : "bun.lock";
+    throw unsupported("A package lockfile requires package.json.", repoPath(path));
+  }
+  return { present: false, capturedVersion: null, files: [] };
+}
 
-  const manifest = parseJsonObject(
-    manifestSource,
-    repoPath("package.json"),
-    repoPath("package.json"),
-  );
+function nodePatterns(manifest: JsonObject, locks: NodeLocks, repoPath: RepoPath) {
+  const { pnpmLock, pnpmWorkspaceSource } = locks;
   const patterns = workspacePatterns(
     manifest,
     pnpmWorkspaceSource,
@@ -676,28 +750,38 @@ export function planNodeEcosystem(input: EcosystemInput): EcosystemPlan {
       "The pnpm workspace has no package patterns; refusing to ignore its configuration.",
       repoPath("pnpm-workspace.yaml"),
     );
-  if (patterns === null && bunLock !== null) {
-    // A Bun lock without an explicit workspace definition describes a root-only workspace.
-    return planWorkspace(
-      input,
-      manifest,
-      [],
-      pnpmWorkspaceSource,
-      bunLock,
-      npm,
-      shrinkwrap,
-      manifestSource,
+
+  return patterns;
+}
+
+/** Plan the Node ecosystem: one package or a shared workspace with its lockfiles. */
+export function planNodeEcosystem(input: EcosystemInput): EcosystemPlan {
+  const { repoPath, get } = ecosystemReader(input);
+
+  const manifestSource = get("package.json");
+  const npm = get("package-lock.json");
+  const shrinkwrap = get("npm-shrinkwrap.json");
+  const bunLock = get("bun.lock");
+  const pnpmLock = get("pnpm-lock.yaml");
+  const pnpmWorkspaceSource = get("pnpm-workspace.yaml");
+  if (get("bun.lockb") !== null)
+    throw unsupported(
+      "Binary bun.lockb is unsupported; migrate to bun.lock first.",
+      repoPath("bun.lockb"),
     );
-  }
-  if (patterns === null) return planSinglePackage(input, manifest, manifestSource, npm, shrinkwrap);
-  return planWorkspace(
-    input,
-    manifest,
-    patterns,
-    pnpmWorkspaceSource,
-    bunLock,
-    npm,
-    shrinkwrap,
+  if (npm !== null && shrinkwrap !== null)
+    throw unsupported("Only one npm lockfile is supported.", repoPath("package-lock.json"));
+  const locks = { npm, shrinkwrap, bunLock, pnpmLock, pnpmWorkspaceSource };
+  if (manifestSource === null) return absentNode(locks, repoPath);
+
+  const manifest = parseJsonObject(
     manifestSource,
+    repoPath("package.json"),
+    repoPath("package.json"),
   );
+  const patterns = nodePatterns(manifest, locks, repoPath);
+  if (patterns === null && bunLock === null)
+    return planSinglePackage(input, manifest, manifestSource, npm, shrinkwrap);
+  // A Bun lock without explicit members describes the root package only.
+  return planWorkspace(input, manifest, patterns ?? [], locks, manifestSource);
 }

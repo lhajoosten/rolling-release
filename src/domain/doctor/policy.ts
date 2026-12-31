@@ -108,6 +108,47 @@ export interface WriteScopeCorroboration {
   readonly branches: readonly string[];
 }
 
+function trustedSourceJob(ci: CiIdentityObservation): boolean {
+  return (
+    ci.kind === "source" &&
+    ci.detected &&
+    ci.trust === "protected" &&
+    ci.protectedInvocation &&
+    ci.actor !== null &&
+    ci.actor.length > 0 &&
+    ci.jobId !== null &&
+    ci.jobId.length > 0 &&
+    ci.credentialPresent
+  );
+}
+
+// Both environment revisions can come from the same runner variable. Require
+// a separate local HEAD before reporting either verified CI or write scope.
+function checkoutMatches(ci: CiIdentityObservation, headSha: string | null): boolean {
+  return (
+    headSha !== null &&
+    /^[a-f0-9]{40}$/u.test(headSha) &&
+    ci.sourceRevision === headSha &&
+    ci.contextRevision === headSha &&
+    ci.ref === "refs/heads/main" &&
+    ci.sourceRef === ci.ref
+  );
+}
+
+function verifiedInvocation(
+  ci: CiIdentityObservation,
+  repository: string,
+  headSha: string | null,
+): boolean {
+  return (
+    trustedSourceJob(ci) &&
+    ci.event === "push" &&
+    ci.repository === repository &&
+    ci.sourceRepository === repository &&
+    checkoutMatches(ci, headSha)
+  );
+}
+
 export function evaluateWriteScope(
   metadata: WriteScopeMetadata | null,
   ci: CiIdentityObservation,
@@ -118,40 +159,13 @@ export function evaluateWriteScope(
 } {
   const proposalBranch = "release/next";
 
-  // Branch write permission is granted only when the CI identity is independently
-  // corroborated: the actor and credential are present, the checkout and context
-  // refs agree, and the CI revision matches the local Git HEAD. CI values are never
-  // compared against themselves, and an unverifiable permission stays unknown.
-  const actorPresent = ci.actor !== null && ci.actor.length > 0;
-  const headCorroborated = context.headSha === null || ci.sourceRevision === context.headSha;
-
   const providerCorroborated =
     metadata !== null &&
     !metadata.archived &&
     metadata.viewerCanAdminister &&
-    actorPresent &&
     context.branches.includes(proposalBranch);
-
-  const ciCorroborated =
-    ci.kind === "source" &&
-    ci.detected &&
-    ci.trust === "protected" &&
-    ci.protectedInvocation &&
-    ci.repository === context.repository &&
-    ci.sourceRepository === context.repository &&
-    actorPresent &&
-    ci.jobId !== null &&
-    ci.jobId.length > 0 &&
-    ci.ref === "refs/heads/main" &&
-    ci.sourceRef === "refs/heads/main" &&
-    ci.event === "push" &&
-    ci.credentialPresent &&
-    ci.sourceRevision !== null &&
-    /^[a-f0-9]{40}$/u.test(ci.sourceRevision) &&
-    ci.contextRevision === ci.sourceRevision &&
-    headCorroborated;
-
-  const allowed = providerCorroborated && ciCorroborated;
+  const allowed =
+    providerCorroborated && verifiedInvocation(ci, context.repository, context.headSha);
 
   return {
     branchWriteScope: {
@@ -180,28 +194,7 @@ export function evaluateCiIdentity(
       blocker: "CI_IDENTITY_REPOSITORY_MISMATCH",
     };
   }
-  // The CI-reported revision is only meaningful when it independently matches the
-  // local checkout HEAD. The two CI revision env values originate from the same
-  // value, so comparing them to each other is circular and proves nothing.
-  const headCorroborated = headSha === null || observation.sourceRevision === headSha;
-  const verified =
-    observation.kind === "source" &&
-    observation.detected &&
-    observation.actor !== null &&
-    observation.actor.length > 0 &&
-    observation.jobId !== null &&
-    observation.jobId.length > 0 &&
-    observation.sourceRepository === repository &&
-    observation.ref === "refs/heads/main" &&
-    observation.sourceRef === "refs/heads/main" &&
-    observation.event === "push" &&
-    observation.sourceRevision !== null &&
-    /^[a-f0-9]{40}$/u.test(observation.sourceRevision) &&
-    observation.contextRevision === observation.sourceRevision &&
-    observation.trust === "protected" &&
-    observation.protectedInvocation &&
-    observation.credentialPresent &&
-    headCorroborated;
+  const verified = verifiedInvocation(observation, repository, headSha);
 
   return {
     ciIdentity: { ...observation, verified },

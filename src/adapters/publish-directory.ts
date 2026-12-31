@@ -13,10 +13,31 @@ function git(...args: string[]): string {
   ).trim();
 }
 
+function safeName(name: string | undefined): name is string {
+  return (
+    name !== undefined &&
+    name.length > 0 &&
+    basename(name) === name &&
+    name !== "." &&
+    name !== ".."
+  );
+}
+
+function sourceMatches(source: string): boolean {
+  try {
+    return (
+      git("symbolic-ref", "--quiet", "HEAD") === "refs/heads/main" &&
+      git("rev-parse", "--verify", "HEAD^{commit}") === source
+    );
+  } catch {
+    // A detached or deleted HEAD cannot prove the reviewed plan is current.
+    return false;
+  }
+}
+
 function publish(): number {
   const [, , parent, name, source] = process.argv;
-  if (!parent || !name || !source || basename(name) !== name || name === "." || name === "..")
-    return 4;
+  if (!parent || !safeName(name) || !source) return 4;
   // node:ffi is an optional prefix-only builtin. A runtime without FFI must
   // report publication unavailable, never substitute a replacing rename.
   const ffi = process.getBuiltinModule("node:ffi");
@@ -25,16 +46,7 @@ function publish(): number {
     renameat2: { return: "i32", arguments: ["i32", "string", "i32", "string", "u32"] },
   });
   try {
-    try {
-      if (
-        git("symbolic-ref", "--quiet", "HEAD") !== "refs/heads/main" ||
-        git("rev-parse", "--verify", "HEAD^{commit}") !== source
-      )
-        return 3;
-    } catch {
-      // A detached or deleted HEAD cannot prove the reviewed plan is current.
-      return 3;
-    }
+    if (!sourceMatches(source)) return 3;
     if (realpathSync("/proc/self/fd/4") !== parent || realpathSync(parent) !== parent) return 4;
     const renameNoReplace = 1;
     if (functions.renameat2(3, "files", 4, name, renameNoReplace) === 0) return 0;

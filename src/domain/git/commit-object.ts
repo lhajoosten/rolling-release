@@ -44,28 +44,9 @@ export function parseGitCommitObject(value: string): ParsedGitCommitObject | nul
   const first = headers[0] ?? "";
   if (!first.startsWith("tree ") || !isFullGitObjectId(first.slice(5))) return null;
   const tree = first.slice(5);
-  const parents: string[] = [];
-  let author: { readonly name: string; readonly email: string } | null = null;
-  let committer: { readonly name: string; readonly email: string } | null = null;
-
-  for (const line of headers.slice(1)) {
-    if (line.startsWith("parent ")) {
-      const parent = line.slice(7);
-      if (!isFullGitObjectId(parent) || parents.includes(parent)) return null;
-      parents.push(parent);
-      continue;
-    }
-    const identity = parseGitIdentity(line);
-    if (identity === null) return null;
-    if (identity.kind === "author") {
-      if (author !== null) return null;
-      author = { name: identity.name, email: identity.email };
-    } else {
-      if (committer !== null) return null;
-      committer = { name: identity.name, email: identity.email };
-    }
-  }
-  if (author === null || committer === null) return null;
+  const fields = parseHeaders(headers.slice(1));
+  if (!fields) return null;
+  const { parents, author } = fields;
   return {
     tree,
     parents,
@@ -73,4 +54,22 @@ export function parseGitCommitObject(value: string): ParsedGitCommitObject | nul
     authorEmail: author.email,
     subject,
   };
+}
+
+function parseHeaders(headers: readonly string[]) {
+  const parents: string[] = [];
+  const identities: Partial<Record<GitIdentity["kind"], GitIdentity>> = {};
+  for (const line of headers) {
+    if (line.startsWith("parent ")) {
+      const parent = line.slice(7);
+      if (!isFullGitObjectId(parent) || parents.includes(parent)) return null;
+      parents.push(parent);
+      continue;
+    }
+    const identity = parseGitIdentity(line);
+    if (identity === null || identities[identity.kind] !== undefined) return null;
+    identities[identity.kind] = identity;
+  }
+  if (!identities.author || !identities.committer) return null;
+  return { parents, author: identities.author };
 }

@@ -135,6 +135,15 @@ function sameCommit(left: ForgeCommit, right: ForgeCommit): boolean {
   );
 }
 
+function matchesCommitFields(commit: ForgeCommit, fields: SourceCommitFields): boolean {
+  return (
+    commit.subject === fields.subject &&
+    commit.authorName === fields.authorName &&
+    commit.authorEmail === fields.authorEmail &&
+    sameOids(commit.parents, fields.parents)
+  );
+}
+
 function commitFromFields(repository: string, fields: SourceCommitFields): ForgeCommit {
   if (fields.tree === null) throw new SourceRecordError("commit.tree is missing");
   return {
@@ -159,6 +168,23 @@ interface CommitListPage {
 interface CommitListResult {
   readonly mergeBaseSha: string;
   readonly commits: readonly ForgeCommit[];
+}
+
+function finishCommitList(
+  commits: ReadonlyMap<string, ForgeCommit>,
+  head: string,
+  mergeBaseSha: string,
+): ForgeReadResult<CommitListResult> {
+  if (!commits.has(head)) return failure("invalid");
+  return { ok: true, value: { mergeBaseSha, commits: [...commits.values()] } };
+}
+
+function sameCommitPage(first: CommitListPage, current: CommitListPage): boolean {
+  return (
+    first.mergeBaseSha === current.mergeBaseSha &&
+    first.baseSha === current.baseSha &&
+    first.headSha === current.headSha
+  );
 }
 
 function parseCommitListPage(value: unknown, repository: string, head: string): CommitListPage {
@@ -228,9 +254,39 @@ function matchesImmutableListItem(
   );
 }
 
-export function createSourceForgePort(options: SourceForgeOptions): SourceForgePort {
-  if (!validRepository(options.repository))
+function parseReleases(raw: unknown): ForgeReadResult<ForgePage<ForgeRelease>> {
+  const data = record(raw, "releasePage");
+  if (!Array.isArray(data.releases) || data.releases.length > maximumRecords)
+    throw new SourceRecordError("releasePage.releases must be a bounded array");
+  const next = cursor(data.next, "releasePage.next");
+  const releases = new Map<string, ForgeRelease>();
+  const releaseTags = new Map<string, ForgeRelease>();
+  for (const item of data.releases) {
+    const release = parseRelease(item);
+    const existing = releases.get(release.id);
+    if (existing !== undefined && JSON.stringify(existing) !== JSON.stringify(release))
+      return failure("invalid");
+    const tagged = releaseTags.get(release.tag);
+    if (tagged !== undefined && JSON.stringify(tagged) !== JSON.stringify(release))
+      return failure("invalid");
+    releases.set(release.id, release);
+    releaseTags.set(release.tag, release);
+  }
+  return { ok: true, value: { items: [...releases.values()], next } };
+}
+
+async function confirmsCommit(response: Response, sha: string): Promise<boolean> {
+  const json = await readJson(response);
+  return json.ok && isRecord(json.value) && json.value.sha === sha;
+}
+
+const repositoryPath = (repository: string): string => {
+  if (!validRepository(repository))
     throw new Error("Source repository must be an exact owner/name value.");
+  return `repos/${repository}`;
+};
+
+function sourceTransport(options: SourceForgeOptions) {
   const base = normalizeBaseUrl(options.baseUrl ?? defaultBaseUrl);
   const fetcher = options.fetch ?? fetch;
   const pause = options.pause;
@@ -272,7 +328,7 @@ export function createSourceForgePort(options: SourceForgeOptions): SourceForgeP
     );
   };
 
-  const readRaw = async (path: string): Promise<ForgeReadResult<unknown>> => {
+  const readResponse = async (path: string): Promise<ForgeReadResult<Response>> => {
     let response: Response;
     try {
       response = await request(path);
@@ -281,6 +337,12 @@ export function createSourceForgePort(options: SourceForgeOptions): SourceForgeP
       return failure("unavailable");
     }
     if (await cancelUnauthorized(response)) return failure("unauthenticated");
+    return { ok: true, value: response };
+  };
+  const readRaw = async (path: string): Promise<ForgeReadResult<unknown>> => {
+    const result = await readResponse(path);
+    if (!result.ok) return failure(result.reason);
+    const response = result.value;
     if (response.status !== 200) {
       await cancelBody(response);
       return failure("unavailable");
@@ -302,12 +364,13 @@ export function createSourceForgePort(options: SourceForgeOptions): SourceForgeP
     }
   };
 
-  const repositoryPath = (repository: string): string => {
-    if (!validRepository(repository))
-      throw new Error("Source repository must be an exact owner/name value.");
-    return `repos/${repository}`;
-  };
+  return { readResponse, readRaw, readParsed };
+}
 
+export function createSourceForgePort(options: SourceForgeOptions): SourceForgePort {
+  if (!validRepository(options.repository))
+    throw new Error("Source repository must be an exact owner/name value.");
+  const { readResponse, readParsed, readRaw } = sourceTransport(options);
   const readRepository = async (): Promise<ForgeReadResult<ForgeRepository>> =>
     readParsed(repositoryPath(options.repository), (value) =>
       parseRepository(value, options.repository),
@@ -321,6 +384,29 @@ export function createSourceForgePort(options: SourceForgeOptions): SourceForgeP
     return readParsed(`${repositoryPath(repository)}/commits/${sha}`, (value) =>
       parseCommit(value, repository, sha),
     );
+  };
+
+  const appendEntries = async (
+    commits: Map<string, ForgeCommit>,
+    commitRepository: string,
+    entries: readonly SourceCommitFields[],
+  ): Promise<ForgeReadResult<null>> => {
+    for (const fields of entries) {
+      let commitResult: ForgeReadResult<ForgeCommit>;
+      if (fields.tree === null) {
+        commitResult = await readCommit(commitRepository, fields.sha);
+      } else {
+        commitResult = { ok: true, value: commitFromFields(commitRepository, fields) };
+      }
+      if (!commitResult.ok) return failure(commitResult.reason);
+      const commit = commitResult.value;
+      if (!matchesCommitFields(commit, fields)) return failure("invalid");
+      const existing = commits.get(commit.sha);
+      if (existing !== undefined && !sameCommit(existing, commit)) return failure("invalid");
+      commits.set(commit.sha, commit);
+    }
+    if (commits.size > maximumRecords) return failure("invalid");
+    return { ok: true, value: null };
   };
 
   const readCommitList = async (
@@ -337,55 +423,31 @@ export function createSourceForgePort(options: SourceForgeOptions): SourceForgeP
       number <= 0
     )
       return failure("invalid");
+    return collectCommits(repository, number, head, commitRepository);
+  };
+
+  const collectCommits = async (
+    repository: string,
+    number: number,
+    head: string,
+    commitRepository: string,
+  ): Promise<ForgeReadResult<CommitListResult>> => {
     let path = `${repositoryPath(repository)}/pulls/${String(number)}/commits`;
     const seenCursors = new Set<string>();
     const commits = new Map<string, ForgeCommit>();
-    let mergeBaseSha: string | null = null;
-    let baseSha: string | null = null;
-
+    let identity: CommitListPage | undefined;
     for (let page = 0; page < maximumPages; page++) {
       const result = await readParsed(path, (value) =>
         parseCommitListPage(value, commitRepository, head),
       );
       if (!result.ok) return failure(result.reason);
       const current = result.value;
-      if (mergeBaseSha === null) {
-        mergeBaseSha = current.mergeBaseSha;
-        baseSha = current.baseSha;
-      } else if (
-        mergeBaseSha !== current.mergeBaseSha ||
-        baseSha !== current.baseSha ||
-        current.headSha !== head
-      )
-        return failure("invalid");
+      identity ??= current;
+      if (!sameCommitPage(identity, current)) return failure("invalid");
+      const appended = await appendEntries(commits, commitRepository, current.entries);
+      if (!appended.ok) return failure(appended.reason);
 
-      for (const fields of current.entries) {
-        let commitResult: ForgeReadResult<ForgeCommit>;
-        if (fields.tree === null) {
-          commitResult = await readCommit(commitRepository, fields.sha);
-        } else {
-          commitResult = { ok: true, value: commitFromFields(commitRepository, fields) };
-        }
-        if (!commitResult.ok) return failure(commitResult.reason);
-        const commit = commitResult.value;
-        if (
-          commit.subject !== fields.subject ||
-          commit.authorName !== fields.authorName ||
-          commit.authorEmail !== fields.authorEmail ||
-          !sameOids(commit.parents, fields.parents)
-        )
-          return failure("invalid");
-        const existing = commits.get(commit.sha);
-        if (existing !== undefined && !sameCommit(existing, commit)) return failure("invalid");
-        commits.set(commit.sha, commit);
-      }
-      if (commits.size > maximumRecords) return failure("invalid");
-
-      if (current.next === null) {
-        if (mergeBaseSha === null || baseSha === null) return failure("invalid");
-        if (!commits.has(head)) return failure("invalid");
-        return { ok: true, value: { mergeBaseSha, commits: [...commits.values()] } };
-      }
+      if (current.next === null) return finishCommitList(commits, head, current.mergeBaseSha);
       if (seenCursors.has(current.next)) return failure("invalid");
       seenCursors.add(current.next);
       path = `${repositoryPath(repository)}/pulls/${String(number)}/commits?cursor=${encodeURIComponent(current.next)}`;
@@ -403,47 +465,79 @@ export function createSourceForgePort(options: SourceForgeOptions): SourceForgeP
     return { ok: true, value: result.value.commits };
   };
 
+  const readSummary = async (
+    repository: string,
+    item: unknown,
+  ): Promise<ForgeReadResult<ForgePullRequestSummary>> => {
+    try {
+      const listItem = record(item, "pullRequestPage.item");
+      const number = positiveInteger(listItem.number, "pullRequestPage.item.number");
+      const detail = await readParsed(
+        `${repositoryPath(repository)}/pulls/${String(number)}`,
+        parsePullMetadata,
+      );
+      if (!detail.ok) return failure(detail.reason);
+      if (detail.value.number !== number || !matchesImmutableListItem(listItem, detail.value))
+        return failure("invalid");
+      return { ok: true, value: summaryFromMetadata(detail.value, repository) };
+    } catch {
+      return failure("invalid");
+    }
+  };
+
+  // Source list rows omit the merge SHA. Resolve bounded groups under the same
+  // monotonic deadline, then validate in list order regardless of response order.
+  const readSummaries = async (
+    repository: string,
+    items: readonly unknown[],
+  ): Promise<ForgeReadResult<ForgePullRequestSummary[]>> => {
+    const summaries = new Map<number, ForgePullRequestSummary>();
+    const width = 4;
+    for (let start = 0; start < items.length; start += width) {
+      const batch = items.slice(start, start + width);
+      const results = await Promise.all(batch.map((item) => readSummary(repository, item)));
+      for (const result of results) {
+        if (!result.ok) return failure(result.reason);
+        const summary = result.value;
+        const existing = summaries.get(summary.number);
+        if (existing !== undefined && JSON.stringify(existing) !== JSON.stringify(summary))
+          return failure("invalid");
+        summaries.set(summary.number, summary);
+      }
+    }
+    return { ok: true, value: [...summaries.values()] };
+  };
+
+  const readPage = async (
+    query: { readonly repository: string; readonly cursor?: string | undefined },
+    suffix: string,
+  ): Promise<ForgeReadResult<unknown>> => {
+    if (!validRepository(query.repository)) return failure("invalid");
+    const path = repositoryPath(query.repository) + "/" + suffix;
+    if (query.cursor === undefined) return readRaw(path);
+    try {
+      cursor(query.cursor, "page.cursor");
+      return readRaw(path + "&cursor=" + encodeURIComponent(query.cursor));
+    } catch {
+      return failure("invalid");
+    }
+  };
+
   const readPullRequestPage = async (query: {
     readonly repository: string;
     readonly state: ForgePullState;
     readonly cursor?: string | undefined;
   }): Promise<ForgeReadResult<ForgePage<ForgePullRequestSummary>>> => {
-    if (!validRepository(query.repository)) return failure("invalid");
-    if (query.cursor !== undefined) {
-      try {
-        cursor(query.cursor, "pullRequestPage.cursor");
-      } catch {
-        return failure("invalid");
-      }
-    }
-    let path = `${repositoryPath(query.repository)}/pulls?state=${query.state}`;
-    if (query.cursor !== undefined) path += `&cursor=${encodeURIComponent(query.cursor)}`;
-    const result = await readRaw(path);
+    const result = await readPage(query, `pulls?state=${query.state}`);
     if (!result.ok) return failure(result.reason);
     try {
       const data = record(result.value, "pullRequestPage");
       if (!Array.isArray(data.items) || data.items.length > maximumRecords)
         throw new SourceRecordError("pullRequestPage.items must be a bounded array");
       const next = cursor(data.next, "pullRequestPage.next");
-      const summaries = new Map<number, ForgePullRequestSummary>();
-      for (const item of data.items) {
-        const listItem = record(item, "pullRequestPage.item");
-        const number = positiveInteger(listItem.number, "pullRequestPage.item.number");
-        const detail = await readParsed(
-          `${repositoryPath(query.repository)}/pulls/${String(number)}`,
-          parsePullMetadata,
-        );
-        if (!detail.ok) return failure(detail.reason);
-        const metadata = detail.value;
-        if (metadata.number !== number) return failure("invalid");
-        if (!matchesImmutableListItem(listItem, metadata)) return failure("invalid");
-        const summary = summaryFromMetadata(metadata, query.repository);
-        const existing = summaries.get(number);
-        if (existing !== undefined && JSON.stringify(existing) !== JSON.stringify(summary))
-          return failure("invalid");
-        summaries.set(number, summary);
-      }
-      return { ok: true, value: { items: [...summaries.values()], next } };
+      const summaries = await readSummaries(query.repository, data.items);
+      if (!summaries.ok) return failure(summaries.reason);
+      return { ok: true, value: { items: summaries.value, next } };
     } catch {
       return failure("invalid");
     }
@@ -482,6 +576,17 @@ export function createSourceForgePort(options: SourceForgeOptions): SourceForgeP
         },
       };
     }
+    return readMergedPull(repository, metadata, summary, headCommit);
+  };
+
+  const readMergedPull = async (
+    repository: string,
+    metadata: SourcePullMetadata,
+    summary: ForgePullRequestSummary,
+    headCommit: ForgeCommit,
+  ): Promise<ForgeReadResult<ForgePullRequest>> => {
+    const number = metadata.number;
+    const head = { ...summary.head, tree: headCommit.tree };
     if (metadata.mergeCommitSha === null) return failure("invalid");
 
     const landingResult = await readCommit(repository, metadata.mergeCommitSha);
@@ -533,37 +638,10 @@ export function createSourceForgePort(options: SourceForgeOptions): SourceForgeP
     readonly repository: string;
     readonly cursor?: string | undefined;
   }): Promise<ForgeReadResult<ForgePage<ForgeRelease>>> => {
-    if (!validRepository(query.repository)) return failure("invalid");
-    if (query.cursor !== undefined) {
-      try {
-        cursor(query.cursor, "releasePage.cursor");
-      } catch {
-        return failure("invalid");
-      }
-    }
-    let path = `${repositoryPath(query.repository)}/releases?limit=100`;
-    if (query.cursor !== undefined) path += `&cursor=${encodeURIComponent(query.cursor)}`;
-    const result = await readRaw(path);
+    const result = await readPage(query, "releases?limit=100");
     if (!result.ok) return failure(result.reason);
     try {
-      const data = record(result.value, "releasePage");
-      if (!Array.isArray(data.releases) || data.releases.length > maximumRecords)
-        throw new SourceRecordError("releasePage.releases must be a bounded array");
-      const next = cursor(data.next, "releasePage.next");
-      const releases = new Map<string, ForgeRelease>();
-      const releaseTags = new Map<string, ForgeRelease>();
-      for (const item of data.releases) {
-        const release = parseRelease(item);
-        const existing = releases.get(release.id);
-        if (existing !== undefined && JSON.stringify(existing) !== JSON.stringify(release))
-          return failure("invalid");
-        const tagged = releaseTags.get(release.tag);
-        if (tagged !== undefined && JSON.stringify(tagged) !== JSON.stringify(release))
-          return failure("invalid");
-        releases.set(release.id, release);
-        releaseTags.set(release.tag, release);
-      }
-      return { ok: true, value: { items: [...releases.values()], next } };
+      return parseReleases(result.value);
     } catch {
       return failure("invalid");
     }
@@ -596,14 +674,9 @@ export function createSourceForgePort(options: SourceForgeOptions): SourceForgeP
       sha: string,
     ): Promise<ForgeReadResult<"exists" | "missing">> {
       if (!isFullGitObjectId(sha) || !validRepository(repository)) return failure("unavailable");
-      let response: Response;
-      try {
-        response = await request(`${repositoryPath(repository)}/commits/${sha}`);
-      } catch (error) {
-        if (error instanceof SourceReadBudgetError) return failure("budget-exceeded");
-        return failure("unavailable");
-      }
-      if (await cancelUnauthorized(response)) return failure("unauthenticated");
+      const result = await readResponse(`${repositoryPath(repository)}/commits/${sha}`);
+      if (!result.ok) return failure(result.reason);
+      const response = result.value;
       if (response.status === 404) {
         await cancelBody(response);
         return { ok: true, value: "missing" };
@@ -612,9 +685,7 @@ export function createSourceForgePort(options: SourceForgeOptions): SourceForgeP
         await cancelBody(response);
         return failure("unavailable");
       }
-      const json = await readJson(response);
-      if (json.ok && isRecord(json.value) && json.value.sha === sha)
-        return { ok: true, value: "exists" };
+      if (await confirmsCommit(response, sha)) return { ok: true, value: "exists" };
       return failure("unavailable");
     },
     async commitTree(repository: string, sha: string): Promise<ForgeReadResult<string>> {

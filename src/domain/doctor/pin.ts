@@ -69,6 +69,19 @@ export function sourceReferences(workflows: readonly WorkflowSource[]): SourceRe
   return sortedWorkflows.flatMap(referencesIn);
 }
 
+function collectRevisions(args: readonly unknown[], references: string[]): void {
+  for (const arg of args) {
+    if (!isRecord(arg)) continue;
+    if (arg["type"] !== "ObjectExpression") continue;
+    const properties = arg["properties"];
+    if (!Array.isArray(properties)) continue;
+    for (const property of properties) {
+      const revision = revisionFromProperty(property);
+      if (revision !== null) references.push(revision);
+    }
+  }
+}
+
 function revisionFromProperty(property: unknown): string | null {
   if (!isRecord(property)) return null;
   if (property["type"] !== "Property") return null;
@@ -93,16 +106,7 @@ export function runtimeReferences(workflow: WorkflowSource): string[] {
     if (typeof calleeName !== "string" || !runtimeEntryPoints.has(calleeName)) return;
     const args = node["arguments"];
     if (!Array.isArray(args)) return;
-    for (const arg of args) {
-      if (!isRecord(arg)) continue;
-      if (arg["type"] !== "ObjectExpression") continue;
-      const properties = arg["properties"];
-      if (!Array.isArray(properties)) continue;
-      for (const property of properties) {
-        const revision = revisionFromProperty(property);
-        if (revision !== null) references.push(revision);
-      }
-    }
+    collectRevisions(args, references);
   });
   return references;
 }

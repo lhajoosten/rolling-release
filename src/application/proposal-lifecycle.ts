@@ -1,0 +1,188 @@
+import {
+  makeImmutableProposal,
+  makeProposalLifecycleBlocker,
+  proposalIdempotencyKey,
+  releaseConfigDigest,
+  reconcileProposalObservation,
+  type BlockedProposalLifecycle,
+  type ImmutableProposalRecord,
+  type ProposalLifecycleBlockerCode,
+  type ProposalLifecycleBlockerDetails,
+  type ProposalLifecycleResult,
+  type ProposalObservation,
+} from "../domain/proposal/lifecycle.ts";
+import type { ReleaseProposalResult } from "../domain/proposal/model.ts";
+import type {
+  ProposalCreateResult,
+  ProposalLifecyclePort,
+  ReleaseLifecyclePorts,
+} from "../ports/lifecycle.ts";
+import { prepareProposal } from "./propose-release.ts";
+
+function blocked(
+  code: ProposalLifecycleBlockerCode,
+  proposal?: ImmutableProposalRecord,
+  detail?: string,
+): BlockedProposalLifecycle {
+  const details: ProposalLifecycleBlockerDetails | undefined =
+    proposal === undefined && detail === undefined
+      ? undefined
+      : {
+          ...(proposal === undefined ? {} : { proposal }),
+          ...(detail === undefined ? {} : { detail }),
+        };
+  return { status: "blocked", blockers: [makeProposalLifecycleBlocker(code, details)] };
+}
+
+function proposed(
+  action: "created" | "existing",
+  proposal: ImmutableProposalRecord,
+): ProposalLifecycleResult {
+  return { status: "proposed", action, proposal };
+}
+
+async function observe(
+  port: ProposalLifecyclePort,
+  desired: ImmutableProposalRecord,
+): Promise<ProposalObservation> {
+  try {
+    return await port.observe({ repository: desired.repository, stream: desired.stream });
+  } catch {
+    return { state: "unknown", detail: "The proposal observation transport failed." };
+  }
+}
+
+async function source(currentSource: () => Promise<string | null>): Promise<string | null> {
+  try {
+    return await currentSource();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Reconciles one immutable identity. A lost write is never followed by another create in this call.
+ */
+export async function reconcileProposalLifecycle(
+  desired: ImmutableProposalRecord,
+  currentSource: () => Promise<string | null>,
+  port: ProposalLifecyclePort,
+): Promise<ProposalLifecycleResult> {
+  if (
+    !port.capabilities.createDraft ||
+    !port.capabilities.atomicCreate ||
+    !port.capabilities.immutableRefs
+  )
+    return blocked("PROPOSAL_WRITE_UNSUPPORTED");
+
+  const initial = await observe(port, desired);
+  const initialSource = await source(currentSource);
+  const decision = reconcileProposalObservation(desired, initial, initialSource, port.capabilities);
+  if (decision.action === "noop") return proposed("existing", decision.proposal);
+  if (decision.action === "blocked") return { status: "blocked", blockers: [decision.blocker] };
+
+  const beforeWrite = await source(currentSource);
+  if (beforeWrite === null || beforeWrite !== desired.source) return blocked("STALE_PROPOSAL");
+
+  const write = await createOnce(port, desired);
+  if (write.status === "denied") return blocked("PROPOSAL_WRITE_DENIED", undefined, write.detail);
+  if (write.status === "conflict")
+    return blocked(
+      "PROPOSAL_CONFLICT",
+      write.proposal,
+      "Another writer created a conflicting proposal.",
+    );
+  return verifyCreation(port, desired, currentSource, write.status);
+}
+
+async function createOnce(
+  port: ProposalLifecyclePort,
+  desired: ImmutableProposalRecord,
+): Promise<ProposalCreateResult> {
+  try {
+    return await port.create({ record: desired, idempotencyKey: proposalIdempotencyKey(desired) });
+  } catch {
+    return { status: "lost", detail: "The proposal write response was lost." };
+  }
+}
+
+async function verifyCreation(
+  port: ProposalLifecyclePort,
+  desired: ImmutableProposalRecord,
+  currentSource: () => Promise<string | null>,
+  status: ProposalCreateResult["status"],
+): Promise<ProposalLifecycleResult> {
+  const after = await observe(port, desired);
+  const afterSource = await source(currentSource);
+  if (after.state === "unknown") return blocked("PROPOSAL_UNKNOWN", undefined, after.detail);
+  if (afterSource === null || afterSource !== desired.source)
+    return blocked("STALE_PROPOSAL", after.state === "present" ? after.proposal : undefined);
+
+  if (after.state === "present") return verifyObserved(port, desired, after, afterSource, status);
+  return blocked(status === "lost" ? "PROPOSAL_WRITE_UNVERIFIED" : "PROPOSAL_WRITE_FAILED");
+}
+
+function verifyObserved(
+  port: ProposalLifecyclePort,
+  desired: ImmutableProposalRecord,
+  after: ProposalObservation,
+  afterSource: string,
+  status: ProposalCreateResult["status"],
+): ProposalLifecycleResult {
+  const verified = reconcileProposalObservation(desired, after, afterSource, port.capabilities);
+  if (verified.action === "noop")
+    return proposed(status === "created" ? "created" : "existing", verified.proposal);
+  if (verified.action === "blocked") return { status: "blocked", blockers: [verified.blocker] };
+
+  if (status === "lost") return blocked("PROPOSAL_WRITE_UNVERIFIED");
+  return blocked("PROPOSAL_WRITE_FAILED");
+}
+
+/** Hosted proposal mode generates in memory, reconciles, and never publishes a local directory. */
+export async function proposeHostedRelease(
+  ports: ReleaseLifecyclePorts,
+  enableWrites: boolean,
+): Promise<ReleaseProposalResult | ProposalLifecycleResult> {
+  if (!enableWrites) return blocked("WRITES_DISABLED");
+  if (
+    !ports.lifecycle.capabilities.createDraft ||
+    !ports.lifecycle.capabilities.atomicCreate ||
+    !ports.lifecycle.capabilities.immutableRefs
+  )
+    return blocked("PROPOSAL_WRITE_UNSUPPORTED");
+  if (!ports.lifecycle.capabilities.consistentReads) return blocked("PROPOSAL_UNKNOWN");
+
+  const prepared = await prepareProposal(ports);
+  if (!prepared.ok) return prepared.result;
+
+  const generated = await ports.proposal.generate({
+    plan: prepared.plan,
+    evidence: prepared.evidence,
+    config: prepared.config,
+    output: null,
+  });
+  if (generated.status === "blocked") return generated;
+
+  let desired: ImmutableProposalRecord;
+  try {
+    desired = makeImmutableProposal(
+      generated.manifest,
+      prepared.plan,
+      releaseConfigDigest(prepared.config),
+    );
+  } catch {
+    return blocked("PROPOSAL_MANIFEST_INVALID");
+  }
+
+  const currentSource = async (): Promise<string | null> => {
+    const snapshot = await ports.git.readSnapshot();
+    if (
+      !snapshot.ok ||
+      snapshot.branch !== prepared.plan.releaseBranch ||
+      snapshot.headSha === null
+    )
+      return null;
+    return snapshot.headSha;
+  };
+  return reconcileProposalLifecycle(desired, currentSource, ports.lifecycle);
+}

@@ -7,7 +7,8 @@ export interface ProposalGenerationInput {
   readonly plan: PlannedReleasePlan;
   readonly evidence: ReleasePlanEvidence;
   readonly config: ReleaseConfig;
-  readonly output: string;
+  /** Null generates and verifies the tree without publishing a local directory. */
+  readonly output: string | null;
 }
 
 export interface ProposalPort {

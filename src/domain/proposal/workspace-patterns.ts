@@ -6,6 +6,20 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 }
 
+function safePattern(pattern: string): boolean {
+  if (pattern.startsWith("!") || pattern.includes("\\")) return false;
+  return pattern.split("/").every((segment) => {
+    if (segment === "*") return true;
+    return (
+      segment !== "" &&
+      segment !== "." &&
+      segment !== ".." &&
+      !unsafeGlobSegment.test(segment) &&
+      !segment.includes("*")
+    );
+  });
+}
+
 /**
  * Validate explicit workspace member patterns. Only literal segments and single
  * `*` segments are supported; traversal, negation, absolute paths, `**`, `?`,
@@ -20,29 +34,11 @@ export function assertSafeWorkspacePatterns(patterns: unknown, label: string): r
         "layout-unsupported",
         `${label} member patterns must be strings.`,
       );
-    if (
-      pattern.startsWith("!") ||
-      pattern.startsWith("/") ||
-      pattern.endsWith("/") ||
-      pattern.includes("\\")
-    )
+    if (pattern !== "." && !safePattern(pattern))
       throw new VersionScopeError(
         "layout-unsupported",
         `Unsupported workspace member pattern: ${pattern}.`,
       );
-    if (pattern === ".") continue;
-    for (const segment of pattern.split("/")) {
-      if (segment === "" || segment === "." || segment === "..")
-        throw new VersionScopeError(
-          "layout-unsupported",
-          `Unsupported workspace member pattern: ${pattern}.`,
-        );
-      if (segment !== "*" && (unsafeGlobSegment.test(segment) || segment.includes("*")))
-        throw new VersionScopeError(
-          "layout-unsupported",
-          `Unsupported workspace member pattern: ${pattern}.`,
-        );
-    }
   }
   return [...patterns];
 }

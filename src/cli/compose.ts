@@ -9,10 +9,12 @@ import { createReleaseGitPort } from "../adapters/release-git.ts";
 import { createProposalPort } from "../adapters/proposal.ts";
 import { createRegistryPort } from "../adapters/registry.ts";
 import { createSourceForgePort } from "../adapters/source/forge.ts";
+import { createSourceProposalLifecyclePort } from "../adapters/source/lifecycle.ts";
 import { createWorkspacePort } from "../adapters/workspace.ts";
 import type { Clock, DoctorPorts } from "../ports/doctor.ts";
 import type { ReleasePlanPorts } from "../ports/release-plan.ts";
 import type { ReleaseProposalPorts } from "../ports/proposal.ts";
+import type { ProposalLifecyclePort, ReleaseLifecyclePorts } from "../ports/lifecycle.ts";
 
 function nonEmpty(value: string | undefined): string | undefined {
   return value === undefined || value.length === 0 ? undefined : value;
@@ -107,5 +109,21 @@ export function createProposalPorts(
   return {
     ...createPlanPorts(root, repository, evidencePath),
     proposal: createProposalPort(root, { environment, signal }),
+  };
+}
+
+export function createProposalLifecyclePorts(
+  root: string,
+  repository: string,
+  evidencePath: string,
+  environment: NodeJS.ProcessEnv = process.env,
+  {
+    signal,
+    lifecycle,
+  }: { readonly signal?: AbortSignal; readonly lifecycle?: ProposalLifecyclePort | undefined } = {},
+): ReleaseLifecyclePorts {
+  return {
+    ...createProposalPorts(root, repository, evidencePath, environment, signal),
+    lifecycle: lifecycle ?? createSourceProposalLifecyclePort(),
   };
 }

@@ -1511,3 +1511,27 @@ void test("[M3 review] Given a provider landing parent contradicted by Git, When
   assert.equal(result.status, "blocked", JSON.stringify(result, null, 2));
   assert.equal(result.blockers[0]?.code, "ASSOCIATION_CONFLICT");
 });
+
+void test("A missing original blocks with its exact identity while a different object remains a conflict", async () => {
+  const original = gitPort();
+  for (const replacement of [
+    null,
+    commit("d".repeat(64), [baseline], "feat(export): add CSV export"),
+  ]) {
+    const plan = await planRelease(
+      ports({
+        git: gitPort({
+          async readCommit(sha) {
+            return sha === head ? replacement : original.readCommit(sha);
+          },
+        }),
+      }),
+    );
+    assert.equal(plan.status, "blocked");
+    assert.equal(
+      plan.blockers[0]?.code,
+      replacement === null ? "MISSING_ORIGINAL_EVIDENCE" : "ASSOCIATION_CONFLICT",
+    );
+    if (replacement === null) assert.equal(plan.blockers[0]?.details?.commitSha, head);
+  }
+});

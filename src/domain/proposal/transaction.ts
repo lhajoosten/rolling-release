@@ -41,6 +41,10 @@ export function observeLineEndings(content: string): ProposalLineEndingKind {
       cr += 1;
     }
   }
+  return lineEndingKind(lf, crlf, cr);
+}
+
+function lineEndingKind(lf: number, crlf: number, cr: number): ProposalLineEndingKind {
   if (lf + crlf + cr === 0) return "none";
   if (cr > 0 || (lf > 0 && crlf > 0)) return "mixed";
   return crlf > 0 ? "crlf" : "lf";

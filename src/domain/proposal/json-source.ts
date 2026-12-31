@@ -71,6 +71,29 @@ function keyName(token: Token, label: string): string {
   return key;
 }
 
+function readKey(tokens: readonly Token[], cursor: Cursor, label: string): string {
+  const keyToken = next(tokens, cursor, label);
+  const key = keyName(keyToken, label);
+  const colon = tokens[cursor.index];
+  if (colon?.value !== ":") throw unsupported(label, "has a malformed property");
+  cursor.index++;
+  return key;
+}
+
+function readRange(tokens: readonly Token[], cursor: Cursor, label: string): JsonValueRange {
+  const value = tokens[cursor.index];
+  if (!value) throw unsupported(label, "is truncated");
+  cursor.index++;
+  return { start: value.start, end: value.end };
+}
+
+function atObjectEnd(tokens: readonly Token[], cursor: Cursor, label: string): boolean {
+  if (tokens[cursor.index]?.value === ",") cursor.index++;
+  const peek = tokens[cursor.index];
+  if (!peek) throw unsupported(label, "is truncated");
+  return peek.value === "}";
+}
+
 function parseObject(
   tokens: readonly Token[],
   cursor: Cursor,
@@ -85,29 +108,18 @@ function parseObject(
   let matches = 0;
   let result: JsonValueRange | null = null;
   for (;;) {
-    if (tokens[cursor.index]?.value === ",") cursor.index++;
-    const peek = tokens[cursor.index];
-    if (peek === undefined) throw unsupported(label, "is truncated");
-    if (peek.value === "}") break;
-    const keyToken = next(tokens, cursor, label);
-    const key = keyName(keyToken, label);
-    const colon = tokens[cursor.index];
-    if (colon?.value !== ":") throw unsupported(label, "has a malformed property");
-    cursor.index++;
-    if (key === head) {
-      matches++;
-      if (matches > 1) throw unsupported(label, `has a duplicate ${JSON.stringify(key)} property`);
-      if (rest.length === 0) {
-        const value = tokens[cursor.index];
-        if (value === undefined) throw unsupported(label, "is truncated");
-        result = { start: value.start, end: value.end };
-        cursor.index++;
-      } else {
-        result = parseObject(tokens, cursor, rest, `${label} ${JSON.stringify(key)}`);
-      }
+    if (atObjectEnd(tokens, cursor, label)) break;
+    const key = readKey(tokens, cursor, label);
+    if (key !== head) {
+      skipValue(tokens, cursor, label);
       continue;
     }
-    skipValue(tokens, cursor, label);
+    matches++;
+    if (matches > 1) throw unsupported(label, `has a duplicate ${JSON.stringify(key)} property`);
+    result =
+      rest.length === 0
+        ? readRange(tokens, cursor, label)
+        : parseObject(tokens, cursor, rest, `${label} ${JSON.stringify(key)}`);
   }
   cursor.index++;
   return result;
