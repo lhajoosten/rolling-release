@@ -1,186 +1,177 @@
 # Rolling Release
 
-Rolling Release builds a version plan and changelog from verified Git history and merged pull requests. Use the stable release for existing automation and the V2 preview for isolated evaluation.
-
-**V2 preview:** [v2.0.0-rc.7](https://source.tanstack.com/@lhajoosten/rolling-release/releases/tag/v2.0.0-rc.7) is available for isolated evaluation. See the [RC7 quickstart and vendor examples](docs/v2-prerelease.md). V1.3.3 remains stable.
+For maintainers shipping from a protected branch, Rolling Release turns merged pull requests into one reviewable release. It checks the original commits against Git, selects a version, updates the changelog and validates the package files before anyone publishes a tag.
 
 ![Rolling Release prepares a release PR with a changelog and tags the merged commit.](docs/assets/rolling-release-header.webp)
 
-## Choose a version
+[Quickstart](#quickstart) · [Configuration](#configuration) · [Source](#tanstack-source) · [GitHub](#github-actions) · [Azure DevOps](#azure-devops) · [Migrating from V1](#migrating-from-v1)
 
-| Version                                                                                         | Use                                                | Docker Hub tag                           |
-| ----------------------------------------------------------------------------------------------- | -------------------------------------------------- | ---------------------------------------- |
-| [v1.3.3](https://source.tanstack.com/@lhajoosten/rolling-release/releases/tag/v1.3.3)           | Stable release and current production CLI          | `lhajoosten/rolling-release:v1.3.3`      |
-| [v2.0.0-rc.7](https://source.tanstack.com/@lhajoosten/rolling-release/releases/tag/v2.0.0-rc.7) | Prerelease for read-only plans and local proposals | `lhajoosten/rolling-release:v2.0.0-rc.7` |
+**V2 is in preview.** Try [RC7](docs/v2-prerelease.md) in an isolated checkout. Keep existing production callers on [v1.3.3](https://source.tanstack.com/@lhajoosten/rolling-release/releases/tag/v1.3.3). The hosted workflow and release description below reflect the current main branch, which includes changes since RC7.
 
-For the V2 preview, verify the digest in the [RC7 release notes](https://source.tanstack.com/@lhajoosten/rolling-release/releases/tag/v2.0.0-rc.7) before running the image.
+## How a release works
+
+1. **Merge a change.** Give the original commits Conventional Commit subjects. Keep the PR and its original Git objects available for verification.
+2. **Plan on protected main.** Rolling Release finds the latest reachable stable release, checks each landing against its native PR and computes the next version. A manual preview stops here.
+3. **Review the release PR.** A trusted controller stages the generated tree. The provider identity opens a draft with the proposed version, changelog and validation record. A maintainer checks the diff and required CI before merging.
+4. **Publish the exact landing.** A protected job checks the bot identity, reviewed head, base, tree and resulting merge commit. The release tag points to that landing. Image publication requires a separately authorized registry writer.
+
+The CLI handles planning and local proposal generation for Source, GitHub and Azure Repos. Hosted writes need a provider-specific controller. Copying a preview workflow does not install an App or grant publication privileges.
+
+## Quickstart
+
+Use [v2.0.0-rc.7 on Source](https://source.tanstack.com/@lhajoosten/rolling-release/releases/tag/v2.0.0-rc.7) or the [GitHub release](https://github.com/lhajoosten/rolling-release/releases/tag/v2.0.0-rc.7). Docker Hub publishes `lhajoosten/rolling-release:v2.0.0-rc.7`. Pin the verified digest for reproducible runs.
 
 ```sh
-image=lhajoosten/rolling-release:v2.0.0-rc.7
+image=lhajoosten/rolling-release@sha256:1ee9a663b2b525ad4eb1293616f30137bcdda40e0a788d3ce83e9f279c9796b2
 docker pull "$image"
-docker run --rm --network none --read-only "$image" --version
+docker run --rm --network none --read-only --cap-drop ALL "$image" --version
 ```
 
-For offline replay, set `input` to a directory with a clean full clone in `repo/` and its reviewed `evidence.json`. Match the repository name to the evidence. The container runs as UID 1000. It needs read access and Git must trust the checkout ownership. No forge or registry credentials go into the container.
+For the CLI, use Git, Node.js 26.13 or newer within Node 26, and pnpm 12.31.0. Build the pinned source outside the repository you plan to release.
 
 ```sh
-input="$PWD/input"
+tool=$(mktemp -d)
+git clone --branch v2.0.0-rc.7 --single-branch https://source.tanstack.com/@lhajoosten/rolling-release.git "$tool"
+test "$(git -C "$tool" rev-parse HEAD)" = "9a66ae6904ae9ca37a293e7cbded19e2d5743a99"
+(cd "$tool" && pnpm install --ignore-scripts --frozen-lockfile && pnpm build)
+export RR_CLI="$tool/dist/src/cli.js"
+node "$RR_CLI" --version
+```
+
+From a clean, full checkout of your own repository on `main`, select the matching provider and repository identity. This public Source example reads the current live history.
+
+```sh
+git fetch --tags origin
+export ROLLING_RELEASE_PROVIDER=source
+repo=lhajoosten/rolling-release
+node "$RR_CLI" plan --repository "$repo" --live --json
+```
+
+For a private repository, supply a narrowly scoped read token only to the planning step. Use `--status-json` as the last argument for a compact CI result. A `planned` result contains a version. `pending` means the changes do not yet call for a release. A `blocked` result identifies evidence or configuration that must be resolved.
+
+### Generate a local proposal
+
+Start with [captured release evidence](docs/v2/m1-release-plan.md) for the exact checkout. The JSON emitted by `plan` is a result. It cannot replace the input evidence.
+
+```sh
+evidence="$HOME/release-inputs/evidence.json"
+out=$(mktemp -d)
+node "$RR_CLI" propose --root "$PWD" --repository "$repo" \
+  --evidence "$evidence" --output "$out/proposal" --json > "$out/manifest.json"
+```
+
+The output directory must be new. Inspect the changed files, `.rolling-release/review.json`, the manifest and `pullRequestBody`. Native package validation runs in isolation. Prepare matching tooling and cached metadata for offline checks. A missing dependency or divergent package version blocks the proposal.
+
+For deleted Source squash heads, supply the [verified capture](docs/v2/vendor-planning.md#preserve-source-originals-before-a-squash) via `ROLLING_RELEASE_SOURCE_CAPTURES`. For a fully offline plan, mount a directory containing `repo/` and `evidence.json`. The container runs as UID 1000 and needs read access and trusted Git ownership.
+
+```sh
 docker run --rm --network none --read-only --cap-drop ALL \
-  --mount "type=bind,src=$input,dst=/input,readonly" "$image" \
-  plan --root /input/repo --repository lhajoosten/rolling-release \
-  --evidence /input/evidence.json --status-json
+  --mount "type=bind,src=$PWD/input,dst=/input,readonly" "$image" \
+  plan --root /input/repo --repository "$repo" --evidence /input/evidence.json --status-json
 ```
 
-**Qualification.** Isolated Source, GitHub and Azure Repos canaries demonstrated an App or service-authored proposal, human merge, publication and replay on earlier candidate revisions. The [GitHub release](https://github.com/lhajoosten/rr-qualification-cae28736/releases/tag/v0.2.2) has no extra downloads. Its [read-only replay](https://github.com/lhajoosten/rolling-release/actions/runs/53196067373/attempts/2) reconstructed the receipt from native records and tracked files. Production writes still require independent provider configuration and authorization.
+## Configuration
 
-The example uses Source. For a deleted squash head, also mount the [reviewed original-commit capture](docs/v2/vendor-planning.md#preserve-source-originals-before-a-squash) and set `ROLLING_RELEASE_SOURCE_CAPTURES` to its container path and verified digest. For GitHub, add `-e ROLLING_RELEASE_PROVIDER=github` before the image. Azure Repos requires `-e ROLLING_RELEASE_PROVIDER=ado` even for offline parsing of `--repository organization/project/repository`. Live Azure reads also require the project and repository IDs listed below.
+Commit `.rolling-release/config.json` alongside the code it governs. For example, this config requests the move from 1.x to 2.0.0 and records the intent to publish an image.
 
-**Stable V1.3.3 only.** The provider table describes the stable workflows. For RC7, use the protected preview and read-only examples below.
+```json
+{
+  "targetMajor": 2,
+  "publishImage": true
+}
+```
 
-## Choose a provider
+| Input                                    | Effect                                                                                                                                  |
+| ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `fix:`, `perf:`, `revert:`               | Patch release                                                                                                                           |
+| `feat:`                                  | Minor release                                                                                                                           |
+| `feat(api)!: remove the legacy endpoint` | Breaking change. From stable 1.x, the next version is 2.0.0                                                                             |
+| `docs:` or `chore(deps):` alone          | No bump on an established stable line                                                                                                   |
+| `targetMajor`                            | Request the next major. A target already reached has no further effect. Skipping major versions is rejected                             |
+| `startSha`                               | Full Git object ID to establish the starting point when adopting a repository without a stable baseline                                 |
+| `versionDirectories`                     | Select repository-relative version directories by ecosystem, for example `{"node":"packages/cli","python":"sdk","cargo":"crates/core"}` |
+| `publishImage`                           | Include image intent in the review. Registry credentials and the publication job are separate                                           |
 
-| Provider        | Proposal and authentication                                                                                                      | Publication                                                              |
-| --------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| GitHub Actions  | The release GitHub App maintains the release PR. Configure the app credentials in Actions.                                       | GitHub tag and release, with optional image publication to GHCR.         |
-| TanStack Source | In this repository, a protected CI job creates a draft with the native job identity. The branch and PR are checked before reuse. | Source tag and release, with separately verified Docker Hub publication. |
+The largest impact wins. Prerelease tags do not replace the stable baseline. For a squash, put `!` on the original breaking commit and preserve it in the PR title and squash subject. The planner reads the original subjects. A rewritten PR title alone cannot establish the change history. Preserve [Source originals](docs/v2/vendor-planning.md#preserve-source-originals-before-a-squash) before deleting a branch.
 
-## Current commands
+## CI and identities
 
-The V2 CLI exposes read-only inspection and explicitly gated write commands:
+Start with a manual, read-only preview. Run on the exact protected revision with full history and tags. Keep provider credentials out of untrusted PR jobs. The examples below assume a disposable Linux worker with Git and Node 26. The installed CLI path refers to the pinned build above. The RC7 example helper still selects RC6. The copy commands below explicitly set its revision to RC7.
+
+### TanStack Source
+
+For a local preview, run the quickstart from your Source checkout with `TSS_READ_TOKEN` only where needed. For the manual [protected Source example](examples/integrations/source.ts), copy the workflow and its helper into your repository from the pinned source.
 
 ```sh
-node src/cli.ts doctor --repository lhajoosten/rolling-release
-node src/cli.ts doctor --repository lhajoosten/rolling-release --json
-node src/cli.ts plan --repository lhajoosten/rolling-release --evidence ./plan-evidence.json --json
-node src/cli.ts plan --repository lhajoosten/rolling-release --live --json
-node src/cli.ts migrate --dry-run --repository lhajoosten/rolling-release --mapping ./legacy-mappings.json --observation ./legacy-observation.json --json
-node src/cli.ts migrate --dry-run --repository lhajoosten/rolling-release --start-sha <full-commit-oid> --json
-node src/cli.ts migrate --dry-run --repository lhajoosten/rolling-release --consumers ./consumer-pins.json --json
-node src/cli.ts propose --repository lhajoosten/rolling-release --evidence ./plan-evidence.json --output ./proposal-output --json
-node src/cli.ts propose --repository lhajoosten/rolling-release --evidence ./plan-evidence.json --write --enable-writes --json
-node src/cli.ts publish --repository lhajoosten/rolling-release --evidence ./plan-evidence.json --input ./publication-input.json --enable-writes --json
-node src/cli.ts image --repository lhajoosten/rolling-release --evidence ./plan-evidence.json --input ./image-input.json --enable-writes --json
+mkdir -p .source/workflows examples/integrations
+cp "$tool/examples/integrations/source.ts" .source/workflows/rolling-release-preview.ts
+sed 's/^revision=.*/revision=9a66ae6904ae9ca37a293e7cbded19e2d5743a99/' "$tool/examples/integrations/plan.sh" > examples/integrations/plan.sh
 ```
 
-`doctor` reports provider capabilities, `main` and `v*` policy, proposal-branch write scope, CI identity, source-pin reachability, release baseline, manifests, registry readiness and legacy review state. It exits `0` when the report is ready and `1` when it is blocked. It never writes to Git, the forge or a registry, and it never prints credential values.
+In **this repository**, a [protected push workflow](.source/workflows/rolling-release.ts) generates the proposal. The [separate App worker](scripts/source-app-draft.ts) checks the successful push run, regenerates the same head and digest, and opens the draft as `rolling-release[app]`. The worker runs outside CI with the installed App credential. Grant contents read/write and pull request read/create for staging. For draft updates, the tested installation also had issue read, create, comment and triage permissions. Check the worker’s exact grant list against the installation before running it. Keep App credentials out of PR jobs. The native publication job uses the protected job token and tag permission. The standalone [manual Source draft example](docs/v2/source-draft.md) instead uses `tanstack-source` and a pre-staged branch.
 
-`plan` computes a deterministic release plan from an exact local Git history and either a captured typed evidence file or a bounded live Source, GitHub or Azure Repos read (`--live`). It exits `0` for planned, pending and no-release results and `1` for blocked results. It never writes to Git, the forge or a registry. See [the release-plan contract](docs/v2/m1-release-plan.md) for the evidence schema and operational limits.
+Source may classify an installed App’s PR as untrusted even after a maintainer authorizes CI. Check that every required job can obtain its pinned inputs at that trust level before enabling unattended proposals.
 
-`migrate --dry-run` verifies legacy proposal state, exact historical mappings, an explicit baseline and historical changelog identities without writing. The `--consumers` mode evaluates captured pin/lock evidence only and reports `live: "not-performed"`. See [M8 historical adoption and migration](docs/v2/m8-historical-adoption.md) for evidence schemas, states and operational limits.
+### GitHub Actions
 
-**Available in RC7.** A successful local `propose --json` includes `pullRequestBody` for draft creation. The description starts with a level-one version and date heading. Summary and What changed use level three, and grouped changes use level four. A horizontal rule separates summary from changes. The final line is the native tag comparison, for example `v1.2.3...v1.3.0`, after any truncation notice. The target tag resolves when the release is published; the first release has no comparison. The 4,000-character limit includes headings and links. Oversized notes retain complete PRs and one footer counting omitted PRs with a link to the complete `CHANGELOG.md` at the proposal commit. The full file, manifest digest and publication notes remain complete. The description is never evidence of approval. The changelog preserves its title and prior releases, inserts the new version beneath the title using `Release: vX.Y.Z - (YYYY-MM-DD)`, and ends the entry with **Full changelog** and a native comparison link. Optional AI-assisted highlights appear only in the draft description.
-
-### Requirements for bot-created release PRs
-
-Read-only planning and local proposal generation need no PR write access. For hosted drafts, use a repository-scoped CI identity and require approval from a different person on the current head. Protect the target branch, dismiss stale approvals and keep publication credentials out of the draft job.
-
-- **Source** supports a [protected manual draft](docs/v2/source-draft.md) from a pre-staged commit. Grant read access and `pulls: create` only. An operator completed the reviewed test merge, tag and release.
-- **GitHub** requires a repository-scoped identity able to read contents and write pull requests. Keep independent review mandatory. If Actions cannot create PRs, use a dedicated GitHub App restricted to this repository or keep the integration read-only. Do not enable self-approval.
-- **Azure Repos** requires repository read access and **Contribute to pull requests** (`PullRequestContribute`) for the project Build Service. Limit the job token to the project and referenced repository. Require at least one reviewer, exclude the creator’s vote and reset votes on new commits. The draft job needs no push, force-push, policy bypass or administration rights.
-
-RC7 generates proposal text for all three providers. Separate trusted Source, GitHub App and Azure draft writers were exercised on isolated canaries. Granting permissions alone does not enable production delivery. If a separate publisher is used, verify the approved commit and landed tree before creating a tag. Reuse an existing tag only when it already points to the exact landing. Stop on a mismatch. Readback and reversible locks do not guarantee immutability.
-
-### Protected Source draft preview (RC7)
-
-A separate [manual Source job](docs/v2/source-draft.md) can open one bot-owned draft from reviewed, pre-staged proposal inputs. It needs pull request creation and read access. The controller runs separately from the image and does not approve, merge, tag or publish. RC7 is a prerelease for isolated evaluation, not automatic production publication.
-
-## Configure a read-only V2 preview
-
-Use the V2 checkout with Node 26.15.1, pnpm 12.31.0 and Git. The examples below use the V2 CLI. Use a trusted full checkout of the actual repository with tags, original commits and matching origin. Live planning requires a local branch named `main`. Fetch missing originals from the trusted forge before planning. A shallow clone, detached branch, inconsistent history or missing capability should block the job.
-
-A full main checkout alone can lack deleted squash heads. If the result is `MISSING_ORIGINAL_EVIDENCE`, inspect the private plan JSON for `details.commitSha`. Obtain that exact object from a trusted retained clone or a verified captured commit object in the evidence bundle. Check the full object identity before replay. A forge summary, title or patch is insufficient. If the original is unavailable, keep the result blocked.
-
-For captured replay, keep the reviewed evidence outside the checkout. Match its repository, source commit, Git format and provider to the checkout. No token is needed.
+The [manual preview](examples/integrations/github-actions.yml) uses `workflow_dispatch` on `main` with `contents: read` and `pull-requests: read`. It passes the job token only to the plan step and checks out without persisting credentials.
 
 ```sh
-pnpm install --frozen-lockfile --ignore-scripts
-pnpm build
-node dist/src/cli.js plan --root /input/repo --repository lhajoosten/rolling-release --evidence /input/evidence.json --status-json
+mkdir -p .github/workflows examples/integrations
+cp "$tool/examples/integrations/github-actions.yml" .github/workflows/rolling-release-preview.yml
+sed 's/^revision=.*/revision=9a66ae6904ae9ca37a293e7cbded19e2d5743a99/' "$tool/examples/integrations/plan.sh" > examples/integrations/plan.sh
 ```
 
-For a live public Source preview from the consumer repository, point `RR_CLI` at the absolute path of the built `dist/src/cli.js`. This is a shell variable in this example. The CLI does not read it.
+For a hosted proposal, install the GitHub App on the intended repository. Keep its private key in a protected secret and mint a short-lived installation token. The writer needs contents write for the proposal branch and pull requests write for the draft. Keep tag and release authority on the protected publisher. The qualification used `rolling-release-log[bot]`. Verify the actual actor, head and raw squash subject, including the PR number.
 
-```sh
-ROLLING_RELEASE_PROVIDER=source node "$RR_CLI" plan --repository lhajoosten/lint-gate --live --status-json
+### Azure DevOps
+
+For native Azure Repos, use a manually queued pipeline on `main`. Set `RR_CLI` to the absolute installed CLI path on the agent and replace the three repository slugs. Map the job token only to the trusted step.
+
+```yaml
+trigger: none
+pr: none
+steps:
+  - checkout: self
+    fetchDepth: 0
+    fetchTags: true
+    persistCredentials: false
+  - bash: |
+      set -euo pipefail
+      test "$BUILD_SOURCEBRANCH" = refs/heads/main
+      test "$(git rev-parse HEAD)" = "$BUILD_SOURCEVERSION"
+      git switch -c main "$BUILD_SOURCEVERSION" || git switch main
+      test "$(git rev-parse HEAD)" = "$BUILD_SOURCEVERSION"
+      node "$RR_CLI" plan --repository example-org/example-project/example-repo --live --status-json
+    env:
+      RR_CLI: $(RR_CLI)
+      ROLLING_RELEASE_PROVIDER: ado
+      ROLLING_RELEASE_AZURE_PROJECT_ID: $(System.TeamProjectId)
+      ROLLING_RELEASE_AZURE_REPOSITORY_ID: $(Build.Repository.ID)
+      SYSTEM_ACCESSTOKEN: $(System.AccessToken)
 ```
 
-Use `--status-json` as the final argument for the redacted status. Exit 0 can mean planned, pending or no release. Exit 1 means blocked. Inspect the code before retrying with the same inputs. Full `--json` may contain private subjects and evidence. Keep it out of public logs.
+Grant the project Build Service project visibility and repository Read. A separate proposal writer needs scoped branch creation and contribution plus **Contribute to pull requests**. A publisher needs tag creation and access to the designated Azure Artifacts feed. The [Azure adapter](docs/v2/ado-artifacts-publication.md) stores a versioned Universal Package receipt. The [Azure Pipelines example](examples/integrations/azure-pipelines.yml) demonstrates a different setup, where Azure runs the job against a public Source repository.
 
-### Workflow files
+## Review, publication and replay
 
-For the first three examples, copy [plan.sh](examples/integrations/plan.sh) to `examples/integrations/plan.sh` in the workflow repository. Run on a dedicated Linux runner with Bash, Git, Node and npm. The helper verifies the checkout SHA and fetches the pinned public tool commit into scratch space. It installs only production dependencies from the frozen lock with scripts disabled and runs the TypeScript CLI. Verify the pinned revision before rollout. Allow outbound HTTPS to Source, npm and the selected forge API. The runner setup also needs access to its Node distribution. No example proposes, tags, pushes or publishes.
+- Compare the proposed version, source SHA, generated tree and validation results before marking a draft ready. Wait for required scans and resolve current-head change requests.
+- Dependency updates appear under their original commit subjects. The draft shows a summary, grouped changes and a comparison link. The 4,000-character limit keeps whole changelog bullets in order and counts each partly or fully omitted PR once. A shortened draft links to the complete `CHANGELOG.md` on the proposal head.
+- A release publishes notes in the provider body. Only distribution files belong in downloads. Keep the review in Git and the receipt with CI or the provider.
+- Before replay, verify the original landing, tag target, release and recorded evidence. Reuse exact matches. Stop on missing authority or conflicting records. Never move an existing release tag to repair a mismatch.
+- In this repository, a protected manual `retryLanding` request must match the current release commit on `main`. Registry publication and verification are separate operations.
 
-| File and destination                                                                                          | Required inputs and minimum access                                                                                                                                                                                                          | Qualification                                                                                                                                                                                             |
-| ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [Source](examples/integrations/source.ts) to `.source/workflows/rolling-release-preview.ts`                   | Manual on protected main. Source supplies the checkout, repository and head. Allow checkout and tag reads. Public API reads use no secret.                                                                                                  | Validate with `src ci plan --json`. The example grants no push or PR creation permission.                                                                                                                 |
-| [GitHub Actions](examples/integrations/github-actions.yml) to `.github/workflows/rolling-release-preview.yml` | Run manually on main. Allow only contents and pull requests read access. The built-in job token is mapped only to the plan step.                                                                                                            | Native GitHub read path. No write jobs or personal access token required.                                                                                                                                 |
-| [Azure Pipelines](examples/integrations/azure-pipelines.yml) as a manually selected pipeline file             | The agent needs read access to its workflow checkout and a public Source repository selected by `sourceRepository`. No Azure service connection or system token passed to the script.                                                       | Azure runs the preview. The example clones public Source main. For native Azure Repos reads, use the [Azure Repos example](docs/v2/vendor-planning.md#azure-repos).                                       |
-| [Kubernetes Job](examples/integrations/kubernetes-job.yml) as a local manifest                                | Uses a pinned preview digest above. Mount a prepared read-only PVC at `/input` containing the full `repo/` including .git and reviewed `evidence.json`. Match the repository argument. UID 1000 must own the checkout and have read access. | Offline replay. The workload needs no service account token, registry push rights or forge network access. Configure a pull-only image secret externally if required. No cluster was used for validation. |
+**Native evidence.** Follow the [Source migration](https://source.tanstack.com/@lhajoosten/rolling-release/pull/306), [protected proposal run](https://source.tanstack.com/@lhajoosten/rolling-release/ci/3f33a547-b2f2-d91a-5491-938dd6a86ff0) and [App draft](https://source.tanstack.com/@lhajoosten/rolling-release/pull/342). Earlier isolated qualification runs covered Source, GitHub and Azure Repos. The [GitHub canary PR](https://github.com/lhajoosten/rr-qualification-cae28736/pull/2), [release](https://github.com/lhajoosten/rr-qualification-cae28736/releases/tag/v0.2.2) and [replay](https://github.com/lhajoosten/rolling-release/actions/runs/53196067373/attempts/2) show those earlier revisions. The Source and Azure canaries are private.
 
-The workflow helper requires `RR_EXPECTED_SHA` from the trusted checkout and the matching provider repository variable. These workflows set them automatically. Use a protected workflow definition and trusted code only. Never pass secrets to fork or untrusted PR jobs. These read-only workflow examples have not been independently requalified for RC7. Production provider writes remain unqualified.
+## Migrating from V1
 
-### Environment and minimum permissions
+Keep existing [V1.3.3 callers](https://source.tanstack.com/@lhajoosten/rolling-release/blob/v1.3.3/README.md) pinned until you have compared their release history and version files with a V2 preview. Use `migrate --dry-run` for [historical adoption](docs/v2/m8-historical-adoption.md). Review the first local proposal and verify provider permissions before enabling a hosted writer. The V1 workflow entry points and V2 CLI are different interfaces.
 
-See [native planning and reviewed Source captures](docs/v2/vendor-planning.md) for the RC7 commands, permissions, limits and container checks. The Azure Pipelines workflow example uses a Source checkout. The Azure Repos adapter has its own read-only example in the guide.
-
-| Azure Repos and Source input                                              | Purpose                                                                                                      |
-| ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `ROLLING_RELEASE_AZURE_PROJECT_ID`, `ROLLING_RELEASE_AZURE_REPOSITORY_ID` | Required GUIDs for live Azure planning. Use protected settings.                                              |
-| `SYSTEM_ACCESSTOKEN`                                                      | Azure Pipelines job secret for private Azure Repos reads only.                                               |
-| `ROLLING_RELEASE_SOURCE_CAPTURES`                                         | Optional reviewed JSON list of absolute receipt paths and trusted SHA-256 digests. Keep commit data private. |
-
-| Input                                        | When required                                                                                                                                                                                                      | Scope                                                                                                                                                        |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `ROLLING_RELEASE_PROVIDER`                   | Optional `source`, `github` or `ado` for planning. Default Source unless `GITHUB_ACTIONS=true` and `GITHUB_REPOSITORY` is set.                                                                                     | Select the matching provider for live reads and repository parsing. Captured evidence retains its provider.                                                  |
-| `--repository`, `ROLLING_RELEASE_REPOSITORY` | Supply one exact `owner/name` identity or `organization/project/repository` for Azure Repos. The flag wins, then the environment override, then provider defaults.                                                 | Source falls back to `TSS_REPO` then `ROLLING_RELEASE_SOURCE_REPOSITORY`. GitHub falls back only to `GITHUB_REPOSITORY`.                                     |
-| `TSS_READ_TOKEN`                             | Optional Source live plan secret for authorized non-public reads.                                                                                                                                                  | Read only repository metadata, PRs, commits and releases. The planner never falls back to `TSS_TOKEN`.                                                       |
-| `TSS_TOKEN`                                  | Source doctor and migration reads when authentication is necessary.                                                                                                                                                | Use a read-only identity. Inspect policy and ref metadata only when needed. Token presence does not prove a protected invocation or write scope.             |
-| `GITHUB_TOKEN`, fallback `GH_TOKEN`          | Optional GitHub GET authentication for doctor, plan or migration.                                                                                                                                                  | Read repository metadata, contents, PRs and releases. A missing policy read must remain unverified.                                                          |
-| `TSS_FORGE_URL`, `GITHUB_API_URL`            | Optional trusted API root overrides.                                                                                                                                                                               | Keep provider defaults unless using a verified host. Never route a token to an endpoint supplied by a PR.                                                    |
-| `ROLLING_RELEASE_REGISTRY_REPOSITORY`        | Optional HTTPS destination such as `https://registry.example.org/team/tool` with `publishImage: true`. Legacy fallback is `ROLLING_RELEASE_SOURCE_OCI_REPOSITORY`.                                                 | No registry secret or permission is needed by `doctor`. It validates the destination locally and reports `unverified` without contacting the registry.       |
-| `ROLLING_RELEASE_REGISTRY_AUTHORIZATION`     | Only a caller explicitly invoking the registry adapter in authenticated mode passes a complete authorization header as a secret. Pair the legacy destination only with `ROLLING_RELEASE_SOURCE_OCI_AUTHORIZATION`. | Registry read only. An authenticated `GET /v2/` cannot prove push permission or image identity. Never provide registry credentials to the example workflows. |
-
-Source identity diagnostics consume runner evidence from `TSS_REPO`, `TANSTACK_SOURCE_REPOSITORY`, `TANSTACK_SOURCE_JOB_ID`, `TANSTACK_SOURCE_SHA`, `TANSTACK_SOURCE_REF` and `TANSTACK_SOURCE_EVENT`. The actor comes from `TSS_ACTOR`, `TANSTACK_SOURCE_ACTOR` or `ROLLING_RELEASE_SOURCE_CONTEXT_ACTOR`. A trusted wrapper supplies `ROLLING_RELEASE_SOURCE_CONTEXT_REF`, `ROLLING_RELEASE_SOURCE_CONTEXT_TRUST` and `ROLLING_RELEASE_SOURCE_CONTEXT_PROTECTED_INVOCATION`. Never synthesize these values to make doctor pass. No environment variable qualifies a writer.
-
-[Optional AI normalization](docs/v2/optional-normalization.md) defaults off. There is no CLI model switch or built-in API key variable. An independently authorized caller supplies the TanStack AI adapter, provider identifier, verified model list and request budget. The preferred model identifier is `gpt-6-luna` only if available. Keep provider inference credentials in that caller's secret manager. Hosted use requires independently authorized BYOK. Never forward a personal Codex session or subscription. Ordinary planning and frozen replay need no AI credential.
-
-Draft descriptions use a short deterministic summary by default. A trusted host can opt into [reviewed AI-assisted highlights](docs/v2/optional-normalization.md#optional-draft-highlights). The proposal retains the approved selection for replay.
-
-## Preserved deterministic behavior
-
-The pure V1.3.3 release core remains under `src/domain/`:
-
-| Verified commit subject                           | Effect from `v1.2.3`                                                    |
-| ------------------------------------------------- | ----------------------------------------------------------------------- |
-| `feat(export): add CSV export`                    | Minor → `v1.3.0`                                                        |
-| `fix(export): retain export settings`             | Patch → `v1.2.4`. Performance improvements and reverts also bump patch. |
-| `feat(api)!: remove the old endpoint`             | Major → `v2.0.0`. A breaking change before 1.0 bumps minor.             |
-| `docs: explain exports` or `chore: update checks` | Waits for the next releasable batch.                                    |
-
-The highest bump in a batch wins. Release membership is derived from Git history rather than forge response or merge order. The planner uses verified original commit subjects. PR titles and bodies cannot supply release notes.
-
-## Architecture and evidence
-
-- `src/domain/` contains pure release, version, configuration, doctor and migration evaluation logic.
-- `src/ports/` contains read-only capability contracts.
-- `src/application/` orchestrates doctor and migration use cases without importing adapters or CLI code.
-- `src/adapters/` contains Git, Source, GitHub, shared HTTP, registry, image, workspace, CI and clock boundaries.
-- `src/cli/` parses arguments, composes injected ports and formats output.
-- `pnpm check:architecture` enforces the boundary rules with dependency-cruiser.
-
-RR-001 evidence is recorded in [the V1.3.3 baseline](docs/v2/baseline-evidence.md), [the whole-codebase inventory](docs/v2/v1-inventory.md) and `tests/fixtures/captured/`. The captures cover the required Source PRs, policies, consumer pins and public GitHub flows while explicitly recording unverified private, hosted SHA-256 and OCI claims. RR-004–RR-008 are documented in [the M1 release-plan contract](docs/v2/m1-release-plan.md); M7 provider parity and its qualification limits are documented in [M7 GitHub parity](docs/v2/m7-github-parity.md); [M8 historical adoption and migration](docs/v2/m8-historical-adoption.md) records legacy evidence, consumer qualification and remaining operational gaps.
-
-Historical V1 guides remain under `docs/` for reference. They describe the published V1.3.3 lifecycle, not commands available on this V2 branch.
-
-## Development
-
-Use Node 26 and pnpm 12.31.0:
+## Development and reference
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm verify
 ```
 
-`pnpm verify` runs formatting, type-aware lint, strict TypeScript, architecture checks, the test suite with coverage, CLI compilation and the documentation build. See [CONTRIBUTING.md](CONTRIBUTING.md) for focused tests and contribution rules.
-
-[Source self-release transition and remaining gates](docs/v2/source-transition.md)
+[Provider evidence](docs/v2/vendor-planning.md) · [Version files](docs/v2/m2-proposal-tree.md) · [Proposal lifecycle](docs/v2/m4-proposal-lifecycle.md) · [Publication](docs/v2/m5-publication.md) · [Optional normalization](docs/v2/optional-normalization.md) · [Kubernetes example](examples/integrations/kubernetes-job.yml) · [Contributing](CONTRIBUTING.md) · [MIT license](LICENSE.md)
