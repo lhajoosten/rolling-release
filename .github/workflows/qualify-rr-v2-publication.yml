@@ -81,7 +81,7 @@ jobs:
         id: guard
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          RR_V2_CANARY_SOURCE_PR: "256"
+          RR_V2_CANARY_SOURCE_PR: "257"
           RR_V2_CANARY_IMAGE: "docker.io/lhajoosten/rolling-release@sha256:2cb3aa8f7f7fad0f90080a780750e81f15d6f9120e0cb260d999a2db7873a96d"
           RR_V2_CANARY_SEED_PR: "1"
           RR_V2_CANARY_SEED_HEAD_SHA: "b5b2b2f9220752f56cd81c7d37ac5fc5815b2801"
@@ -101,9 +101,9 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/rr-native"
-          git -c core.hooksPath=/dev/null clone --quiet --no-checkout \
+          git -c core.hooksPath=/dev/null clone --quiet --no-checkout --no-tags \
             https://github.com/lhajoosten/rr-qualification-cae28736.git "$RUNNER_TEMP/rr-native/canary"
-          git -C "$RUNNER_TEMP/rr-native/canary" fetch --quiet origin "refs/pull/$RR_CANARY_SEED_PR/head"
+          git -C "$RUNNER_TEMP/rr-native/canary" fetch --quiet --no-tags origin refs/tags/v0.2.1:refs/tags/v0.2.1 "refs/pull/$RR_CANARY_SEED_PR/head"
           node --check scripts/qualify-rr-v2-publication.mjs
           docker pull --platform linux/amd64 "$RR_V2_CANARY_IMAGE"
 
@@ -115,7 +115,7 @@ jobs:
           private-key: ${{ secrets.ROLLING_RELEASE_PRIVATE_KEY }}
           owner: lhajoosten
           repositories: rr-qualification-cae28736
-          permission-contents: write
+          permission-contents: ${{ inputs.phase == 'draft' && 'write' || 'read' }}
           permission-pull-requests: ${{ inputs.phase == 'draft' && 'write' || 'read' }}
 
       - name: Run the immutable approved image with the reviewed canary provider adapter
