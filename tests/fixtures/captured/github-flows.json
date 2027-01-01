@@ -1,0 +1,202 @@
+{
+  "schema": 1,
+  "capturedAt": "2026-12-30T09:45:57Z",
+  "captureMethod": "Unauthenticated read-only GitHub REST API capture (public repository)",
+  "repository": {
+    "id": 1449550207,
+    "full_name": "lhajoosten/rolling-release",
+    "private": false,
+    "default_branch": "main",
+    "archived": false,
+    "owner": "lhajoosten"
+  },
+  "releases": [
+    {
+      "id": 489283063,
+      "tag_name": "v1.2.0",
+      "name": "v1.2.0",
+      "draft": false,
+      "prerelease": false,
+      "target_commitish": "1319b2c6e9e7fc74cd2d63184635aef99546ddc7",
+      "author": "rolling-release-log[bot]",
+      "authorType": "Bot",
+      "assets": 0,
+      "published_at": "2026-12-19T17:14:12Z",
+      "body": "## v1.2.0\n\n### ✨ Features\n\n- recover releases after a metadata-only history rewrite ([#244](https://github.com/lhajoosten/rolling-release/pull/244)) by [@lhajoosten](https://github.com/lhajoosten)\n\n[Full changelog v1.1.1...v1.2.0](https://github.com/lhajoosten/rolling-release/compare/v1.1.1...v1.2.0)\n"
+    },
+    {
+      "id": 489038081,
+      "tag_name": "v1.1.1",
+      "name": "v1.1.1",
+      "draft": false,
+      "prerelease": false,
+      "target_commitish": "8a37c8a53c9cb30c8f5303ed9ceace6e83c03a1b",
+      "author": "rolling-release-log[bot]",
+      "authorType": "Bot",
+      "assets": 0,
+      "published_at": "2026-12-19T11:42:55Z",
+      "body": "## v1.1.1\n\n### 🐛 Fixes\n\n- resolve strict lint gate findings ([#241](https://github.com/lhajoosten/rolling-release/pull/241)) by [@lhajoosten](https://github.com/lhajoosten)\n\n### 🔧 Internal maintenance\n\n- Update @types/node from 26.6.6 to 26.6.12 ([#237](https://github.com/lhajoosten/rolling-release/pull/237)) by [@up-keep-bot&#91;bot&#93;](https://github.com/up-keep-bot%5Bbot%5D)\n- pin upkeep v0.11.0 ([#238](https://github.com/lhajoosten/rolling-release/pull/238)) by [@lhajoosten](https://github.com/lhajoosten)\n- enforce lint and configure dependency maintenance ([#239](https://github.com/lhajoosten/rolling-release/pull/239)) by [@lhajoosten](https://github.com/lhajoosten)\n\n[Full changelog v1.1.0...v1.1.1](https://github.com/lhajoosten/rolling-release/compare/v1.1.0...v1.1.1)\n"
+    },
+    {
+      "id": 488090651,
+      "tag_name": "v1.1.0",
+      "name": "v1.1.0",
+      "draft": false,
+      "prerelease": false,
+      "target_commitish": "98d74f7baf4977d3275f63a4dea05804e6fe2d80",
+      "author": "rolling-release-log[bot]",
+      "authorType": "Bot",
+      "assets": 0,
+      "published_at": "2026-12-18T15:25:51Z",
+      "body": "## v1.1.0\n\n### ✨ Features\n\n- correct unambiguous PR titles with the release App ([#234](https://github.com/lhajoosten/rolling-release/pull/234)) by [@lhajoosten](https://github.com/lhajoosten)\n\n### 🐛 Fixes\n\n- recover interrupted release proposals ([#231](https://github.com/lhajoosten/rolling-release/pull/231)) by [@lhajoosten](https://github.com/lhajoosten)\n\n### 📚 Documentation\n\n- document App-only branch protection ([#232](https://github.com/lhajoosten/rolling-release/pull/232)) by [@lhajoosten](https://github.com/lhajoosten)\n\n### 🔧 Internal maintenance\n\n- pin Lint Gate v0.8.0 and report nesting and parameter counts ([#235](https://github.com/lhajoosten/rolling-release/pull/235)) by [@lhajoosten](https://github.com/lhajoosten)\n\n[Full changelog v1.0.0...v1.1.0](https://github.com/lhajoosten/rolling-release/compare/v1.0.0...v1.1.0)\n"
+    }
+  ],
+  "pullRequests": [
+    {
+      "number": 246,
+      "title": "chore(deps): Update 2 packages in commitlint",
+      "state": "closed",
+      "merged_at": "2026-12-21T22:28:05Z",
+      "merge_commit_sha": "65117e21637e93b5e2c643aa706843e7fc43ed2a",
+      "base": "main",
+      "head": "upkeep/e4b70d77c572c858b9c73927703db67e",
+      "headRepo": "lhajoosten/rolling-release",
+      "author": "up-keep-bot[bot]",
+      "authorType": "Bot",
+      "bodyLength": 1170
+    },
+    {
+      "number": 245,
+      "title": "chore(release): prepare v1.2.0",
+      "state": "closed",
+      "merged_at": "2026-12-19T17:11:26Z",
+      "merge_commit_sha": "1319b2c6e9e7fc74cd2d63184635aef99546ddc7",
+      "base": "main",
+      "head": "release/next",
+      "headRepo": "lhajoosten/rolling-release",
+      "author": "rolling-release-log[bot]",
+      "authorType": "Bot",
+      "bodyLength": 302
+    },
+    {
+      "number": 244,
+      "title": "feat(controller): recover releases after a metadata-only history rewrite",
+      "state": "closed",
+      "merged_at": "2026-12-19T17:07:30Z",
+      "merge_commit_sha": "799dfeddf558a1906cbacbf5c4b85310920156b9",
+      "base": "main",
+      "head": "feat/243-history-rewrite-recovery",
+      "headRepo": "lhajoosten/rolling-release",
+      "author": "lhajoosten",
+      "authorType": "User",
+      "bodyLength": 1131
+    },
+    {
+      "number": 242,
+      "title": "chore(release): prepare v1.1.1",
+      "state": "closed",
+      "merged_at": "2026-12-19T11:39:43Z",
+      "merge_commit_sha": "8a37c8a53c9cb30c8f5303ed9ceace6e83c03a1b",
+      "base": "main",
+      "head": "release/next",
+      "headRepo": "lhajoosten/rolling-release",
+      "author": "rolling-release-log[bot]",
+      "authorType": "Bot",
+      "bodyLength": 787
+    },
+    {
+      "number": 237,
+      "title": "chore(deps): Update @types/node from 26.6.6 to 26.6.12",
+      "state": "closed",
+      "merged_at": "2026-12-19T11:34:59Z",
+      "merge_commit_sha": "2f9b16d6704ec273128ef162afc627df7cb3c856",
+      "base": "main",
+      "head": "upkeep/9c8fbb0d89819fd4d88c7b81e21e915b",
+      "headRepo": "lhajoosten/rolling-release",
+      "author": "up-keep-bot[bot]",
+      "authorType": "Bot",
+      "bodyLength": 731
+    }
+  ],
+  "tags": [
+    {
+      "name": "v1.2.0",
+      "commitSha": "1319b2c6e9e7fc74cd2d63184635aef99546ddc7"
+    },
+    {
+      "name": "v1.1.1",
+      "commitSha": "8a37c8a53c9cb30c8f5303ed9ceace6e83c03a1b"
+    },
+    {
+      "name": "v1.1.0",
+      "commitSha": "98d74f7baf4977d3275f63a4dea05804e6fe2d80"
+    }
+  ],
+  "commits": [
+    {
+      "sha": "65117e21637e93b5e2c643aa706843e7fc43ed2a",
+      "parents": ["1319b2c6e9e7fc74cd2d63184635aef99546ddc7"],
+      "subject": "chore(deps): Update 2 packages in commitlint (#246)",
+      "author": "up-keep-bot[bot]",
+      "authorType": "Bot",
+      "committer": "web-flow",
+      "verified": true,
+      "reason": "valid",
+      "signaturePresent": true
+    },
+    {
+      "sha": "1319b2c6e9e7fc74cd2d63184635aef99546ddc7",
+      "parents": ["799dfeddf558a1906cbacbf5c4b85310920156b9"],
+      "subject": "chore(release): prepare v1.2.0 (#245)",
+      "author": "rolling-release-log[bot]",
+      "authorType": "Bot",
+      "committer": "web-flow",
+      "verified": true,
+      "reason": "valid",
+      "signaturePresent": true
+    },
+    {
+      "sha": "799dfeddf558a1906cbacbf5c4b85310920156b9",
+      "parents": ["8a37c8a53c9cb30c8f5303ed9ceace6e83c03a1b"],
+      "subject": "feat(controller): recover releases after a metadata-only history rewrite (#244)",
+      "author": "lhajoosten",
+      "authorType": "User",
+      "committer": "web-flow",
+      "verified": true,
+      "reason": "valid",
+      "signaturePresent": true
+    }
+  ],
+  "releaseLandingCommit": {
+    "sha": "1319b2c6e9e7fc74cd2d63184635aef99546ddc7",
+    "parents": ["799dfeddf558a1906cbacbf5c4b85310920156b9"],
+    "subject": "chore(release): prepare v1.2.0 (#245)",
+    "author": "rolling-release-log[bot]",
+    "committer": "web-flow",
+    "verified": true,
+    "signaturePresent": true,
+    "files": [
+      {
+        "filename": ".rolling-release/review.json",
+        "status": "modified",
+        "additions": 9,
+        "deletions": 27,
+        "changes": 36
+      },
+      {
+        "filename": "CHANGELOG.md",
+        "status": "modified",
+        "additions": 8,
+        "deletions": 0,
+        "changes": 8
+      },
+      {
+        "filename": "package.json",
+        "status": "modified",
+        "additions": 1,
+        "deletions": 1,
+        "changes": 2
+      }
+    ]
+  }
+}

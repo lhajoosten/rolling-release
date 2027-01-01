@@ -11,3 +11,8 @@
 !src/**/*.ts
 !container/
 !container/Dockerfile
+
+!container/validators.apks
+!container/PNPM-LICENSE
+!container/BUN-LICENSE
+!container/NOTICES

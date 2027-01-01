@@ -1,0 +1,43 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: rolling-release-preview
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: plan
+          # Published v2.0.0-rc.6, for offline planning only.
+          image: lhajoosten/rolling-release@sha256:8a854c1ddf5c14e2428fdcbe94d31dfa79188c2dea9834814538740731567f23
+          args:
+            - plan
+            - --root
+            - /input/repo
+            - --repository
+            - lhajoosten/rolling-release
+            - --evidence
+            - /input/evidence.json
+            - --status-json
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: input
+              mountPath: /input
+              readOnly: true
+      volumes:
+        - name: input
+          persistentVolumeClaim:
+            claimName: rolling-release-input
+            readOnly: true

@@ -35,7 +35,7 @@ The current request defines authorized scope. Implement roadmap items and introd
 
 ## Git and publication
 
-- Use unscoped conventional commit messages (`type: description`), such as `chore: configure repository tooling` or `feat: generate a changelog`. PR titles must include a feature or component scope (`type(scope): description`), such as `fix(ci): validate merged commit ranges`.
+- Use scoped Conventional Commits (`type(scope): description`) with a meaningful component or domain scope and an imperative one-line summary, such as `chore(ci): pin the release workflow` or `feat(release): plan versions from verified landings`. Mark intentional breaking changes with `!` (`type(scope)!: description`). PR titles follow the same convention. Keep the subject single-line; do not add a commit description or body by default.
 - Do not commit, push, create a PR, change branches, merge, or deploy unless the current request authorizes it.
 - Do not rewrite history, force-push, or bypass hooks to make checks pass. Report blockers and fix their causes.
 - Keep unrelated changes out of commits. A request to publish is not approval to merge or release.
@@ -45,3 +45,12 @@ The current request defines authorized scope. Implement roadmap items and introd
 - Never read, print, or commit secrets from `.env` files, credential stores, or private configuration. Use synthetic fixtures and example configuration.
 - Keep GitHub Actions permissions minimal, pin external actions to immutable SHAs, and do not use privileged PR events to execute untrusted code.
 - Keep provider integrations explicit about credentials, network use, costs, and data sent to third parties.
+
+## Quality
+
+- use native toolings via `pnpm` such as linting, formatting, test and check commands
+- resolve all lint issues
+- always to `pnpm format` after an edit
+- TDD/BDD by default with red-green-refactor methodology
+- Test scenario's drive desired outcomes which derive the necessary business logic to make the test succeed on expected outcome
+- keep branch coverage as close to 95%+ as possible during development, so we dont blind side bugs

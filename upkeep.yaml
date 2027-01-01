@@ -12,3 +12,7 @@ updates:
       ecosystem: npm
       packages: ["@commitlint/cli", "@commitlint/config-conventional"]
       manifests: [package.json]
+    oxc:
+      ecosystem: npm
+      packages: ["oxfmt", "oxlint", "oxlint-tsgolint"]
+      manifests: [package.json]

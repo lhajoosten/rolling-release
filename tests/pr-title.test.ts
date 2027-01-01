@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
-import { planRelease, pullRequestImpact } from "../src/release/core.ts";
+import { planRelease, pullRequestImpact } from "../src/domain/release/core.ts";
 
 void test("the PR gate and release planner agree on version impact", () => {
   for (const [prefix, impact, version] of [

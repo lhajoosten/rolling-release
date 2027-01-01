@@ -1,0 +1,116 @@
+import { execFileSync } from "node:child_process";
+
+import { join } from "node:path";
+import { createLivePlanPorts } from "../src/cli/compose.ts";
+import { parseReleasePlanEvidence } from "../src/domain/release-plan/evidence.ts";
+import { createProposalPort } from "../src/adapters/proposal.ts";
+import { planRelease } from "../src/application/plan-release.ts";
+import { proposeRelease } from "../src/application/propose-release.ts";
+import type { ProposalManifest } from "../src/domain/proposal/model.ts";
+
+const repository = "lhajoosten/rolling-release";
+function git(args: string[], input?: string) {
+  return execFileSync("git", args, { encoding: "utf8", input }).trim();
+}
+function requireMatch(condition: unknown): asserts condition {
+  if (!condition) throw Error("Source self-release identity mismatch");
+}
+
+// Only materialize a missing object in the disposable checkout when its exact
+// bytes match the independently observed native Git identity.
+export function originalObject(sha: string, raw: unknown) {
+  requireMatch(raw && typeof raw === "object");
+  const v = Object.fromEntries(Object.entries(raw)) as Record<string, unknown>;
+  requireMatch(v.sha === sha && Array.isArray(v.parents) && v.parents.length === 1);
+  requireMatch(typeof v.message === "string" && v.author && typeof v.author === "object");
+  const a = Object.fromEntries(Object.entries(v.author)) as Record<string, unknown>;
+  const who =
+    String(a.name) + " <" + String(a.email) + "> " + String(a.timestamp) + " " + String(a.tz);
+  const bytes =
+    "tree " +
+    String(v.tree) +
+    "\nparent " +
+    String(v.parents[0]) +
+    "\nauthor " +
+    who +
+    "\ncommitter " +
+    who +
+    "\n\n" +
+    v.message.trimEnd() +
+    "\n";
+  requireMatch(git(["hash-object", "-t", "commit", "--stdin"], bytes) === sha);
+  return bytes;
+}
+
+async function restore(sha: string) {
+  requireMatch(/^[0-9a-f]{40}$/u.test(sha));
+  const url = "https://source.tanstack.com/api/v1/repos/" + repository + "/commits/" + sha;
+  const response = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(10000) });
+  requireMatch(response.ok);
+  const bytes = originalObject(sha, await response.json());
+  requireMatch(git(["hash-object", "-w", "-t", "commit", "--stdin"], bytes) === sha);
+}
+
+function stage(manifest: ProposalManifest, output: string, title: string) {
+  const paths = manifest.files.map((f) => f.path).toSorted();
+  requireMatch(paths.join(",") === ".rolling-release/review.json,CHANGELOG.md,package.json");
+  git(["read-tree", manifest.source]);
+  for (const f of manifest.files) {
+    const oid = git(["hash-object", "-w", "--", join(output, f.path)]);
+    requireMatch(oid === f.outputOid && f.mode === "regular");
+    git(["update-index", "--add", "--cacheinfo", "100644", oid, f.path]);
+  }
+  requireMatch(git(["write-tree"]) === manifest.tree.oid);
+  const date = manifest.date + "T00:00:00Z";
+  const name = "rolling-release[app]";
+  const env = {
+    ...process.env,
+    GIT_AUTHOR_NAME: name,
+    GIT_COMMITTER_NAME: name,
+    GIT_AUTHOR_EMAIL: "",
+    GIT_COMMITTER_EMAIL: "",
+    GIT_AUTHOR_DATE: date,
+    GIT_COMMITTER_DATE: date,
+  };
+  const head = execFileSync("git", ["commit-tree", manifest.tree.oid, "-p", manifest.source], {
+    env,
+    input: title + "\n",
+    encoding: "utf8",
+  }).trim();
+  requireMatch(head === manifest.head);
+}
+
+async function collect(expected: string) {
+  const ports = createLivePlanPorts(process.cwd(), repository, {});
+  const evidence = parseReleasePlanEvidence(await ports.readEvidence());
+  requireMatch(evidence.source === expected && evidence.repository === repository);
+  for (const pull of evidence.pullRequests)
+    for (const commit of pull.originalCommits)
+      if (!(await ports.git.readCommit(commit.sha))) await restore(commit.sha);
+  return { ...ports, readEvidence: () => Promise.resolve(evidence) };
+}
+
+export async function selfProposal(expected: string, mode: string, home: string) {
+  requireMatch(mode === "push" || mode === "preview");
+  const pinned = await collect(expected);
+  const plan = await planRelease(pinned);
+  console.log(plan.status, plan.version);
+  if (plan.status === "no-release" || plan.status === "pending") return undefined;
+  if (plan.status !== "planned") throw Error(JSON.stringify(plan.blockers.map((b) => b.code)));
+  if (mode === "preview") return undefined;
+  const output = join(home, "proposal");
+  const proposal = createProposalPort(process.cwd(), {
+    commitIdentity: { name: "rolling-release[app]" },
+  });
+  const result = await proposeRelease({ ...pinned, proposal }, output);
+  if (result.status !== "proposed") throw Error(JSON.stringify(result.blockers.map((b) => b.code)));
+  requireMatch(
+    result.manifest.source === expected && result.manifest.plan.version === plan.version,
+  );
+  stage(result.manifest, output, plan.title);
+  console.log("RR_PROPOSAL_READY", expected, result.manifest.head, result.digest);
+  return result;
+}
+
+if (import.meta.main)
+  await selfProposal(process.argv[2] ?? "", process.argv[3] ?? "", process.env.HOME ?? "");

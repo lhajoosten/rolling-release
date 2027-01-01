@@ -1,5 +1,62 @@
 # Changelog
 
+## v2.0.0-rc.7
+
+- Verify the GitHub App identity, original squash message and landing before publishing. Reconstruct a sealed release from its original baseline and require the existing native records for replay.
+- Verify Source App proposals and Azure Build Service authority. Store the Azure receipt separately in a versioned Universal Package.
+- Reserve release downloads for distribution files. Keep release notes in Git and the release body, and keep review and receipt evidence with the provider or CI.
+
+The isolated native canaries ran on earlier candidate revisions. Hosted writes require separately configured trusted controllers.
+
+## v2.0.0-rc.6
+
+Experimental prerelease for isolated canaries. V1.3.3 remains stable.
+
+- Insert each release under the existing changelog title, ahead of prior releases. Use the `Release: vX.Y.Z - (YYYY-MM-DD)` heading and end the entry with a link to the native tag comparison.
+- Summarize changes by category while keeping the complete change list and history. The same captured inputs reproduced identical proposals across GitHub, Source, and Azure Repos.
+- Carry the protected GitHub App canary workflow into Source. The App opened the draft and reused it on replay. [#327](https://source.tanstack.com/@lhajoosten/rolling-release/pull/327)
+
+## v2.0.0-rc.5
+
+Experimental prerelease for isolated canaries. V1.3.3 remains stable.
+
+- Drafts summarize changes by category and call out breaking changes. Full changelog entries, review requirements, and comparison links are preserved.
+- An authorized host can select up to three highlights from verified changes. The proposal records the selection for repeatable output without another model request. The default uses no model. [#323](https://source.tanstack.com/@lhajoosten/rolling-release/pull/323)
+
+## v2.0.0-rc.4
+
+Experimental prerelease for isolated canaries. V1.3.3 remains stable. Keep production consumers on V1.3.3.
+
+- Start the proposal with the version and date. Separate the summary, grouped changes and final tag comparison. Preserve the complete changelog and the 4,000-character PR limit.
+- Link the native Source, GitHub or Azure Repos tag comparison after any truncation notice. The target tag resolves after publication.
+- Add an optional standalone protected Source draft controller to the repository. It uses reviewed, pre-staged inputs. The image generates the proposal and does not approve, merge or publish it. Automated cross-provider writes remain unqualified.
+
+## v2.0.0-rc.3
+
+Experimental prerelease for isolated canaries. V1.3.3 remains the stable release. Keep production consumers on V1.3.3.
+
+- Include the version range and generated changelog in the proposal description. Fit complete pull requests within 4,000 characters and link omitted entries to the proposal commit.
+- Recheck protected main and writer authority before draft creation. Reject conflicting receipts during reconciliation.
+- Hosted draft ownership, independent approval, publication and registry writes remain unqualified.
+
+## v2.0.0-rc.2
+
+Experimental prerelease for isolated canaries. V1.3.3 remains the stable release. Keep production consumers on V1.3.3.
+
+- Plan releases from GitHub and Azure Repos using native repository, ref and commit evidence. Reject stale snapshots, missing originals and contradictory trees.
+- Preserve verified Source commits with `capture-source` before a squash deletes the branch. Replay requires the independently reviewed receipt digest.
+- Validate proposals offline in the Linux amd64 image with pinned npm, pnpm, Bun, uv, Poetry and Cargo tooling. Dependency data must be available offline.
+- Hosted proposal and publication writes remain disabled pending provider qualification. RC2 does not authorize automatic publication or production migration.
+
+## v2.0.0-rc.1
+
+Experimental prerelease candidate for isolated canaries. V1.3.3 remains the stable release. Keep production consumers and stable aliases on V1.3.3.
+
+- Inspect release readiness and legacy adoption with the read-only doctor and migration commands.
+- Plan releases from verified Git objects and original commit subjects, and prepare transactional version and lockfile updates.
+- Exercise immutable proposal, publication and image reconciliation with controlled evidence. Missing originals, uncertain authority and unsupported operations block the release.
+- Hosted writers, self-release parity, registry immutability, consumer rollback and Azure Repos remain unqualified. Optional subject normalization stays off by default.
+
 ## v1.3.3
 
 ### 🐛 Fixes

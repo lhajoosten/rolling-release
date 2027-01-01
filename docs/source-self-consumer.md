@@ -1,5 +1,7 @@
 # Rolling Release on Source
 
+> **Historical V1.3.3 reference:** the native Source workflow and preview/proposal commands were removed on the V2 M0 branch. The current Source adapter is read-only and powers `release-log doctor`; planning and writes are later milestones.
+
 The repository's workflow at `.source/workflows/rolling-release.ts` plans from native Source main. It can also run manually from main. When Source grants the run protected trust, it can create a draft using the native job token. Other runs only plan.
 
 ## Migrated release boundary

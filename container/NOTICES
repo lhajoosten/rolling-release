@@ -1,0 +1,21 @@
+Rolling Release validator runtime for Linux x86-64
+
+The base image and bundled npm come from the pinned official Node Alpine image.
+Node license and component notices: https://github.com/nodejs/node/blob/v26.13.1/LICENSE
+npm notices are retained under /usr/local/lib/node_modules/npm.
+
+Alpine 3.24 main and community repositories supply Git, Rust, Cargo, Python,
+uv, Poetry and their system dependencies. APK signatures are checked at build
+time. validators.apks records the exact installed package list, architecture,
+versions and SPDX license expressions. Build fails on any list difference.
+Alpine package recipes, source references and patches:
+https://gitlab.alpinelinux.org/alpine/aports/-/tree/3.24-stable
+https://distfiles.alpinelinux.org/distfiles/v3.24/
+
+pnpm and @pnpm/exe.linux-x64-musl 12.31.0 and @oven/bun-linux-x64-musl 1.5.0 use the official npm
+tarballs with SHA-512 integrity checks in the Dockerfile.
+PNPM-LICENSE: https://github.com/pnpm/pnpm/blob/v12.31.0/LICENSE
+Additional pnpm notices: /usr/local/lib/node_modules/pnpm/THIRD-PARTY-NOTICES.md
+BUN-LICENSE: https://github.com/oven-sh/bun/blob/bun-v1.5.0/LICENSE.md
+See BUN-LICENSE for linked components and JavaScriptCore relinking instructions.
+Source and build instructions: https://github.com/oven-sh/bun/tree/bun-v1.5.0

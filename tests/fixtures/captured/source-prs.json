@@ -1,0 +1,395 @@
+{
+  "schema": 1,
+  "capturedAt": "2026-12-30T12:05:12Z",
+  "captureMethod": "Read-only TanStack Source REST API via authenticated src CLI; original PR head commit and tree evidence captured for squash-landing corroboration",
+  "pullRequests": [
+    {
+      "repository": "lhajoosten/rolling-release",
+      "number": 275,
+      "title": "docs: refresh project banner",
+      "state": "merged",
+      "author": "lhajoosten",
+      "base": "main",
+      "baseSha": "e858286a34fa519e7176863989b57272a7a4967d",
+      "head": "docs/project-banner",
+      "headSha": "933a5e853c7d08840bff5661008f8fd06ef19cf3",
+      "headRepo": "lhajoosten/rolling-release",
+      "mergeCommitSha": "17668115e4d831a40de20823848c5ac39de06f2c",
+      "mergedAt": 1798556517690,
+      "mergedBy": "lhajoosten",
+      "body": "## Summary\nRefresh the project artwork so the README matches the portfolio.\n\n## Changes\nReplace the existing banner with a full-resolution lossless WebP. Keep the README wording, alt text and asset path unchanged.\n\n## Verification\nThe decoded RGB pixels matched the supplied artwork. SHA-256 verification of the committed WebP passed. The README references the existing path. Running git diff --name-only HEAD^ HEAD returned only that WebP. Application tests were omitted for this image-only update.\n\n## Risks & Impact\nThe full-size image can increase download size. The existing alt text can describe the earlier illustration. Rendering on Source still needs a visual check.\n\n## Related Issues\nNone.\n\n## Checklist\n- [x] Only the linked documentation image changed.\n- [x] No runtime, licensing or dependency changes.\n- [x] Checked the asset, reference and commit scope.\n"
+    },
+    {
+      "repository": "lhajoosten/rolling-release",
+      "number": 276,
+      "title": "docs(governance): standardize Source repository governance",
+      "state": "merged",
+      "author": "lhajoosten",
+      "base": "main",
+      "baseSha": "17668115e4d831a40de20823848c5ac39de06f2c",
+      "head": "docs/source-governance",
+      "headSha": "220c8fa56360445d5f0a1b1f70712a5298d058ea",
+      "headRepo": "lhajoosten/rolling-release",
+      "mergeCommitSha": "92af41ad5f0164dd2f86d59fd914f9482ee734bd",
+      "mergedAt": 1798570557033,
+      "mergedBy": "lhajoosten",
+      "body": "## Summary\n\nStandardizes Source CODEOWNERS, the pull request template and both issue forms. Updates development guidance for Source, preserves external reusable workflows and their tested dependencies, and removes obsolete internal checks.\n\n## Verification\n\nChecked exact template bytes, YAML form fields, ownership, local documentation links and the staged diff against current Source main. Retained workflows and relocated examples were compared against the base.\r\n"
+    },
+    {
+      "repository": "lhajoosten/rolling-release",
+      "number": 277,
+      "title": "fix(source): refresh stable release drafts safely",
+      "state": "merged",
+      "author": "lhajoosten",
+      "base": "main",
+      "baseSha": "92af41ad5f0164dd2f86d59fd914f9482ee734bd",
+      "head": "fix/source-native-release-landings",
+      "headSha": "1c3355c70920dcc5efd9289b879974f027e46590",
+      "headRepo": "lhajoosten/rolling-release",
+      "mergeCommitSha": "afa72e193f0e05007260df0e43c02195b98dcbf1",
+      "mergedAt": 1798583020519,
+      "mergedBy": "lhajoosten",
+      "body": "## Summary\n\nThe shared Source provider resolves merged PRs by native landing identity, including custom squash subjects, and independently verifies every landing in the release range.\n\nProtected Lint Gate and Upkeep pushes create or refresh one stable draft per release cycle. The versioned record and generated tree carry the exact release evidence. Refresh compares the prior branch head, rebuilds the prior and new plans, and refuses a draft that is ready or has review activity. Publication verifies a current-head approval and the exact landed tree. Historical versioned drafts keep their historical verification path.\n\n## Verification\n\n- Full `pnpm verify` on Ubuntu WSL, including draft creation, repeat, changed-version refresh, stale compare-and-swap, review races, record tampering, legacy handling, and exact-head publication checks.\n- Real read-only Lint Gate preview at `4c7c8cda4db31711e0ba2175172876b28f1365fc` finds #175, #176 and #177 and calculates `v0.12.0` from `v0.11.1`.\n\n## Rollout\n\nRequire at least one approval and stale-approval dismissal on protected consumer main. Current Lint Gate and Upkeep rules require zero approvals, so the stable writer will refuse activation until the rule is updated. Source Git compares the branch head atomically. Source review rules invalidate approvals if a review races with the push.\n\nAfter this provider PR lands, use the same reachable immutable revision for the workflow import and runtime checkout in each supported consumer.\r\n"
+    },
+    {
+      "repository": "lhajoosten/rolling-release",
+      "number": 278,
+      "title": "fix(source): recover transient reads and verify updated squash landings",
+      "state": "merged",
+      "author": "lhajoosten",
+      "base": "main",
+      "baseSha": "afa72e193f0e05007260df0e43c02195b98dcbf1",
+      "head": "fix/source-landing-read-resilience",
+      "headSha": "9fcc428e3fecc9eac6047db148e226c83e324a98",
+      "headRepo": "lhajoosten/rolling-release",
+      "mergeCommitSha": "82dfcb0c1540294c45eef0072909a5a6343a8fb0",
+      "mergedAt": 1798584517783,
+      "mergedBy": "lhajoosten",
+      "body": "## Summary\n\n- Retry transient Source reads with bounded backoff, validate closed-PR cursor order, and limit concurrent PR detail reads. Draft and publication writes still make one attempt.\n- Accept a synchronized squash with an older recorded comparison base only when that base is on main’s first-parent history and Source’s exact original head independently proves the actual Git parent and landed tree. Other mismatches stop with an actionable migration diagnostic.\n\n## Verification\n\n- Full `pnpm verify` on Ubuntu WSL and the exact pinned hidden Lint Gate comparison.\n- The normal Rolling Release preview on `afa72e1` returned `v1.3.3` from `v1.3.2`, including #274–277. Lint Gate #175–177 returned `v0.12.0`, and Upkeep #298–299 remained pending. All were read-only.\n- Fixtures replay transient cursor failures, reject pagination gaps or reordering, verify updated squash evidence, and confirm writes are never replayed.\n\n## Separate migration blockers\n\nProduct Tree’s imported #497 targets a topic branch although its landing is in main’s range. Observabot has no stable tag or configured bootstrap revision. Both existing planner workflows still import the unreachable `04f7932` revision. No consumer settings or pins changed.\r\n"
+    },
+    {
+      "repository": "lhajoosten/lint-gate",
+      "number": 175,
+      "title": "docs: refresh project banner",
+      "state": "merged",
+      "author": "lhajoosten",
+      "base": "main",
+      "baseSha": "d13555373562bb9f8718069c3e6bc600db6aabda",
+      "head": "docs/project-banner",
+      "headSha": "95e5d13994c9ec051083826a5b3c94d0b624b721",
+      "headRepo": "lhajoosten/lint-gate",
+      "mergeCommitSha": "1ab6f32f53a4887591ca467e1a7ef60f2d8d1089",
+      "mergedAt": 1798556328214,
+      "mergedBy": "lhajoosten",
+      "body": "## Summary\nRefresh the project artwork so the README matches the portfolio.\n\n## Changes\nReplace the existing banner with a full-resolution lossless WebP. Keep the README wording, alt text and asset path unchanged.\n\n## Validation\nThe decoded RGB pixels matched the supplied artwork. SHA-256 verification of the committed WebP passed. The README references the existing path. Running git diff --name-only HEAD^ HEAD returned only that WebP. Application tests were omitted for this image-only update.\n\n## Risks & Impact\nThe full-size image can increase download size. The existing alt text can describe the earlier illustration. Rendering on Source still needs a visual check.\n\n## Related Issues\nNone.\n\n## Checklist\n- [x] Only the linked documentation image changed.\n- [x] No runtime, licensing or dependency changes.\n- [x] Checked the asset, reference and commit scope.\n"
+    },
+    {
+      "repository": "lhajoosten/lint-gate",
+      "number": 176,
+      "title": "docs(governance): standardize Source repository governance",
+      "state": "merged",
+      "author": "lhajoosten",
+      "base": "main",
+      "baseSha": "1ab6f32f53a4887591ca467e1a7ef60f2d8d1089",
+      "head": "docs/source-governance",
+      "headSha": "5093402c4768158edeb1fa6f374faf541c848176",
+      "headRepo": "lhajoosten/lint-gate",
+      "mergeCommitSha": "80519ccd65c76f5d934f7beafaed29d84ae59ed6",
+      "mergedAt": 1798570547211,
+      "mergedBy": "lhajoosten",
+      "body": "## Summary\n\nStandardizes Source CODEOWNERS, the pull request template and both issue forms. Removes former internal GitHub checks and presents provider examples in the docs. Preserves published reusable workflows, attestation and compatibility tooling. Licensing is tracked by the separate implementation effort.\n\n## Verification\n\nChecked exact template bytes, YAML form fields, ownership, local documentation links and the staged diff against current Source main. Retained workflows and relocated examples were compared against the base.\r\n"
+    },
+    {
+      "repository": "lhajoosten/lint-gate",
+      "number": 177,
+      "title": "feat(check)!: verify native engines and architecture profiles against trusted policy",
+      "state": "merged",
+      "author": "lhajoosten",
+      "base": "main",
+      "baseSha": "80519ccd65c76f5d934f7beafaed29d84ae59ed6",
+      "head": "astra/lint-gate-2-review",
+      "headSha": "cca53b2ee9d6c00f213e76fba0165d377bfe4a30",
+      "headRepo": "lhajoosten/lint-gate",
+      "mergeCommitSha": "4c7c8cda4db31711e0ba2175172876b28f1365fc",
+      "mergedAt": 1798580021057,
+      "mergedBy": "lhajoosten",
+      "body": "## Summary\n\nIntroduce `lint-gate check` as an opt-in, provider-neutral verifier of signed native results. Keep source scanning, baseline comparison, changed-line coverage, HTTP and adapter checks available. Exit 0 means the required work passed, 1 means verified blocking findings, and 2 means the analysis could not be completed.\n\n- Compile versioned Clean Architecture and modular profiles to Dependency Cruiser, Import Linter and Cargo workspace constraints. Show the effective roles, directed edges, cycle rules, engine pins and input scopes in `--plan`.\n- Bind native diagnostics, paths and locations to the protected policy, revisions, configuration, job inventory and runtime. Keep errors blocking and reject unexpected rules, missing results or inconsistent evidence.\n- Batch immutable Git reads and reuse per-file analysis during a comparison. Recompute cross-file rules on the full inputs.\n- Apply MIT to Luc-controlled work in `6f42402`. Retain earlier permissions and third-party terms. Include the license and applicable notices in the protected Source and fallback Linux build contexts.\n\n## Verification\n\n- Base `80519ccd65c76f5d934f7beafaed29d84ae59ed6` includes the banner from #175 and the Source governance changes. Head `cca53b2ee9d6c00f213e76fba0165d377bfe4a30` descends directly from that base through four linear commits. The patch is byte-identical to the original review and the tree matches the previously tested merge. The original and proposed `source-scan` returned identical strict reports on the reproduced merge. They scanned 49 files with no findings or diagnostics. The unconfigured base correctly refused an implicit opt-in to the new verifier.\n- The updated head passed a fresh locked build, formatting, strict all-target Clippy and 139 tests with Rust 1.101.0 and the actual pinned Dependency Cruiser 17.3.8 binary. The earlier release suite also reported 139 passing tests. Both Dependency Cruiser suites were also run with the exact 17.3.8 executable, exercising all ten conditional cases. The packaged Action accepted unchanged debt and blocked a new violation. Rust 1.88.0 passed the full release suite and Rust 1.100.0 passed the merged-tree suite. Both passed formatting and strict all-target Clippy. Each run included the real 17.3.8 binary and all 139 tests.\n- The final override-only patch changes no Rust or build inputs. All 13 collector tests, Ruff and ty passed. Two real Oxlint 1.98.0 cases accepted the owner and blocked a non-owner despite a candidate attempt to disable that rule.\n- Before this narrow patch the core passed 18 local fixture groups. All 57 signed reports replayed exactly and 286 malformed or inconsistent evidence controls returned 2. Measured added executable Rust lines reached 99.42% coverage and branch outcomes reached 96.18%. Some process-error and defensive paths remain uncovered.\n- Across the measured inputs, the combined checks detected all 29 seeded labels with no extra labels on eight controls. Both small-PR timing series preserved bytes and exits. Median scanner time fell on all four datasets while peak memory rose 2.2–6.6 MiB. Full native pipelines still took seconds or minutes.\n- Checked the normalized Cargo package, the protected producer’s prepare and staging logic, and the local image context. The executable reported `0.11.1`. All four notice files matched the expected bytes. No Docker or Podman runtime was available for an OCI build.\n\n## Impact\n\nRequired action: Before adopting this breaking version, remove explicit C++ or header entries from scanner policies and baselines and provide a separate reviewed check wherever that coverage is needed.\n\nRust, Python and TypeScript/TSX scanning remain supported. The scanner rejects retired C++ configuration explicitly. This change leaves the new Source governance files, examples, existing policy limits and release version intact.\n\nKeep independent native checks enabled. Enforcement requires a protected policy and an external signer using isolated, credential-free workers without network access. The collector produces unsigned results. A plan alone cannot approve a change. Rust architecture checks cover crates and supported target declarations. They do not resolve every Rust module.\n\nThis review includes the root-relative Oxlint fix. The worker stages a self-contained protected JSON config inside the disposable project. Executable JavaScript plugins and config inheritance stay outside this path. Product Tree still needs explicit project ownership, revision-bound generated clients and routes, complete migration coverage and an independently reviewed custom plugin. Broader engine qualification and the optional terminal viewer remain separate.\n\nSee [migration](https://source.tanstack.com/@lhajoosten/lint-gate/blob/cca53b2ee9d6c00f213e76fba0165d377bfe4a30/docs/lint-gate-2.md), [engine contracts](https://source.tanstack.com/@lhajoosten/lint-gate/blob/cca53b2ee9d6c00f213e76fba0165d377bfe4a30/docs/native-engines.md), [measurements](https://source.tanstack.com/@lhajoosten/lint-gate/blob/cca53b2ee9d6c00f213e76fba0165d377bfe4a30/benchmarks/native/README.md), [coverage](https://source.tanstack.com/@lhajoosten/lint-gate/blob/cca53b2ee9d6c00f213e76fba0165d377bfe4a30/benchmarks/native/coverage.md), [licensing](https://source.tanstack.com/@lhajoosten/lint-gate/blob/cca53b2ee9d6c00f213e76fba0165d377bfe4a30/LICENSING.md) and the [roadmap](https://source.tanstack.com/@lhajoosten/lint-gate/blob/cca53b2ee9d6c00f213e76fba0165d377bfe4a30/docs/lint-gate-2-roadmap.md).\n"
+    },
+    {
+      "repository": "lhajoosten/lint-gate",
+      "number": 178,
+      "title": "chore: pin Rolling Release v1.3.3",
+      "state": "merged",
+      "author": "lhajoosten",
+      "base": "main",
+      "baseSha": "4c7c8cda4db31711e0ba2175172876b28f1365fc",
+      "head": "chore/rolling-release-v1-3-3",
+      "headSha": "db65fc8789d809eb98f149f041f8231104cf9240",
+      "headRepo": "lhajoosten/lint-gate",
+      "mergeCommitSha": "bb85d48a2ddf62e20755b631ac05fe2041f15258",
+      "mergedAt": 1798585190470,
+      "mergedBy": "lhajoosten",
+      "body": "Pin the Source import, generated lock and runtime checkout to Rolling Release v1.3.3 (`708f7d540a9614c2ec0f301c0422f4cb074b310d`). Align the README link and image evidence documentation with that revision.\n\nThe Source planner resolves the new import. Read-only qualification against current main computed v0.12.0 from v0.11.1 and verified #175–177. The normal preview rejects the new producer until main adopts the pin, so the read-only qualification called the same history resolver and planner with the proposed producer.\n\nKeep this draft gated. Main has stale approval dismissal enabled and requires zero approvals. Before merging, require at least one approval with stale dismissal so the protected release writer can run. This PR does not change those rules.\n"
+    },
+    {
+      "repository": "lhajoosten/upkeep-bot",
+      "number": 298,
+      "title": "docs: refresh project banner",
+      "state": "merged",
+      "author": "lhajoosten",
+      "base": "main",
+      "baseSha": "5eaa559a92c183413b69efe33e92bfe8fb8b9809",
+      "head": "docs/project-banner",
+      "headSha": "580b135218ec3e6de488342477aade920f6a6228",
+      "headRepo": "lhajoosten/upkeep-bot",
+      "mergeCommitSha": "3c007ad8e9585236f2e2ee972fa3072a437b2d2a",
+      "mergedAt": 1798556560419,
+      "mergedBy": "lhajoosten",
+      "body": "## Summary\nRefresh the project artwork so the README matches the portfolio.\n\n## Changes\nReplace the existing banner with a full-resolution lossless WebP. Keep the README wording, alt text and asset path unchanged.\n\n## Validation\nThe decoded RGB pixels matched the supplied artwork. SHA-256 verification of the committed WebP passed. The README references the existing path. Running git diff --name-only HEAD^ HEAD returned only that WebP. Application tests were omitted for this image-only update.\n\n## Risks & Impact\nThe full-size image can increase download size. The existing alt text can describe the earlier illustration. Rendering on Source still needs a visual check.\n\n## Related Issues\nNone.\n\n## Checklist\n- [x] Only the linked documentation image changed.\n- [x] No runtime, licensing or dependency changes.\n- [x] Checked the asset, reference and commit scope.\n"
+    },
+    {
+      "repository": "lhajoosten/upkeep-bot",
+      "number": 299,
+      "title": "docs(governance): standardize Source repository governance",
+      "state": "merged",
+      "author": "lhajoosten",
+      "base": "main",
+      "baseSha": "3c007ad8e9585236f2e2ee972fa3072a437b2d2a",
+      "head": "docs/source-governance",
+      "headSha": "3646890d6bf22f985ed2259f004bf86f044d592a",
+      "headRepo": "lhajoosten/upkeep-bot",
+      "mergeCommitSha": "1edf15f82308793277edab6055d9ca9c75a69a54",
+      "mergedAt": 1798570565739,
+      "mergedBy": "lhajoosten",
+      "body": "## Summary\n\nStandardizes Source CODEOWNERS, the pull request template and both issue forms. Moves GitHub operator examples out of active workflow locations, preserves tested release/attestation dependencies and carries over the private security-reporting link.\n\n## Verification\n\nChecked exact template bytes, YAML form fields, ownership, local documentation links and the staged diff against current Source main. Retained workflows and relocated examples were compared against the base.\r\n"
+    },
+    {
+      "repository": "lhajoosten/upkeep-bot",
+      "number": 300,
+      "title": "chore: pin Rolling Release v1.3.3",
+      "state": "merged",
+      "author": "lhajoosten",
+      "base": "main",
+      "baseSha": "1edf15f82308793277edab6055d9ca9c75a69a54",
+      "head": "chore/rolling-release-v1-3-3",
+      "headSha": "11ac99e0d4a8fd8d63977e80a5eb07678f8a5322",
+      "headRepo": "lhajoosten/upkeep-bot",
+      "mergeCommitSha": "03fea48b40681d2b628e2476bb9e4d2c0b3de833",
+      "mergedAt": 1798585367939,
+      "mergedBy": "lhajoosten",
+      "body": "Pin the Source import, generated lock and runtime checkout to Rolling Release v1.3.3 (`708f7d540a9614c2ec0f301c0422f4cb074b310d`). Align the README link with that revision.\n\nThe Source planner resolves the new import. Read-only qualification against current main verified #298 and #299 and reported a pending release. The normal preview rejects the new producer until main adopts the pin, so the read-only qualification called the same history resolver and planner with the proposed producer.\n\nKeep this draft gated. Main has stale approval dismissal enabled and requires zero approvals. Before merging, require at least one approval with stale dismissal so the protected release writer can run. This PR does not change those rules.\n"
+    },
+    {
+      "repository": "lhajoosten/product-tree",
+      "number": 497,
+      "title": "feat(products): add opt-in GitHub consent transport",
+      "state": "merged",
+      "author": "lhajoosten",
+      "base": "feat/github-refresh-exchange",
+      "baseSha": "6e381fe88fca3b31961988f54059ff56f65dc6a3",
+      "head": "refs/pull/497/head",
+      "headSha": "45c02353715b9fbba45da1f6a4bc49bc023cdb90",
+      "headRepo": "lhajoosten/product-tree",
+      "mergeCommitSha": "b63e562f74db1b8abb77acceb5ef979154ef10e8",
+      "mergedAt": 1797982397000,
+      "mergedBy": "lhajoosten",
+      "body": "## Change\n\nEnable the existing GitHub consent routes only when `ENABLE_GITHUB_OAUTH` is explicitly true and the origin, App configuration and dedicated encryption key are complete. The application lifespan owns a private, bounded HTTP client that ignores proxy environment variables, refuses provider cookies and is closed on shutdown. HTTP client diagnostics are suppressed to avoid recording headers or bodies. The registered callback is `{AUTH_ORIGIN}/api/github/oauth/callback`.\n\nAdd a scoped credential resolver that uses current authorization and connection revisions and performs refresh outside product locks. It rechecks authorization after refresh, preserves rate-limit status and never retries a claimed generation. The GitHub reader and writer remain unavailable: their production wiring, external revocation and webhook cleanup are separate work. Local disconnect does not revoke a provider grant. Deployment proxies and external instrumentation must independently avoid recording callback queries and credentials.\n\n## Verification\n\n- PostgreSQL: eight focused integration tests passed, including the real application lifespan and OAuth routes with mock GitHub HTTP, callback redirect and log redaction, tenant and revision mismatches, expired and corrupted credentials, revocation during refresh, response loss and rate limiting.\n- Backend suite: 422 passed, 89 integration tests deselected; three dependency deprecation warnings. Nine transport unit cases include default-disabled, missing configuration, client cleanup and cookie isolation.\n- Ruff, format, ty, 14 import-boundary contracts, Alembic head and schema checks passed.\n- An earlier parallel integration run failed because another test cleared the same disposable database; the focused set passed serially after the overlap ended.\n\nNo real OAuth exchange, App setup, provider read or provider mutation was performed.\n"
+    }
+  ],
+  "localCommitEvidence": [
+    {
+      "repository": "lhajoosten/rolling-release",
+      "commit": "17668115e4d831a40de20823848c5ac39de06f2c",
+      "tree": "9ba5a516af81f8e003bb68de01a0873399ff3508",
+      "parents": ["ddd6ff0a7c14dae40aa92d5fc8acf57fd36c8811"],
+      "subject": "docs: refresh project banner (#275)"
+    },
+    {
+      "repository": "lhajoosten/rolling-release",
+      "commit": "92af41ad5f0164dd2f86d59fd914f9482ee734bd",
+      "tree": "fdf82ac9c8f5bd76763093793580b46ce5bc0889",
+      "parents": ["17668115e4d831a40de20823848c5ac39de06f2c"],
+      "subject": "docs(governance): standardize Source repository governance"
+    },
+    {
+      "repository": "lhajoosten/rolling-release",
+      "commit": "afa72e193f0e05007260df0e43c02195b98dcbf1",
+      "tree": "af44a9c861a747dcb5f2ddd78d46f9ea9cb12e57",
+      "parents": ["92af41ad5f0164dd2f86d59fd914f9482ee734bd"],
+      "subject": "fix(source): refresh stable release drafts safely (#277)"
+    },
+    {
+      "repository": "lhajoosten/rolling-release",
+      "commit": "82dfcb0c1540294c45eef0072909a5a6343a8fb0",
+      "tree": "4ce6d82aa6784f0e3a625c9fbf8b9aca8160ea06",
+      "parents": ["afa72e193f0e05007260df0e43c02195b98dcbf1"],
+      "subject": "fix(source): recover transient reads and verify updated squash landings (#278)"
+    },
+    {
+      "repository": "lhajoosten/rolling-release",
+      "commit": "708f7d540a9614c2ec0f301c0422f4cb074b310d",
+      "tree": "d8719430322e4d514b4f4c11bb514cec58ea11ba",
+      "parents": ["82dfcb0c1540294c45eef0072909a5a6343a8fb0"],
+      "subject": "chore(release): prepare v1.3.3 (#279)"
+    },
+    {
+      "repository": "lhajoosten/lint-gate",
+      "commit": "1ab6f32f53a4887591ca467e1a7ef60f2d8d1089",
+      "tree": "1798946d2c47c4a488d64800002cb66f160fbfbb",
+      "parents": ["d13555373562bb9f8718069c3e6bc600db6aabda"],
+      "subject": "docs: refresh project banner (#175)"
+    },
+    {
+      "repository": "lhajoosten/lint-gate",
+      "commit": "80519ccd65c76f5d934f7beafaed29d84ae59ed6",
+      "tree": "1246a333a861a6f7ca4e504bf78654aaaa6a319c",
+      "parents": ["1ab6f32f53a4887591ca467e1a7ef60f2d8d1089"],
+      "subject": "docs(governance): standardize Source repository governance"
+    },
+    {
+      "repository": "lhajoosten/lint-gate",
+      "commit": "4c7c8cda4db31711e0ba2175172876b28f1365fc",
+      "tree": "c95bfa0271f4e054a9e6f9676bffbebc25ef2a31",
+      "parents": ["80519ccd65c76f5d934f7beafaed29d84ae59ed6"],
+      "subject": "feat(check)!: verify native engines and architecture profiles against trusted policy (#177)"
+    },
+    {
+      "repository": "lhajoosten/lint-gate",
+      "commit": "bb85d48a2ddf62e20755b631ac05fe2041f15258",
+      "tree": "7e99bb096d602fdb94de08252504ff8e4029ba7a",
+      "parents": ["4c7c8cda4db31711e0ba2175172876b28f1365fc"],
+      "subject": "chore: pin Rolling Release v1.3.3 (#178)"
+    },
+    {
+      "repository": "lhajoosten/upkeep-bot",
+      "commit": "3c007ad8e9585236f2e2ee972fa3072a437b2d2a",
+      "tree": "d22a149433253a5bdf71ccfa77078388f6e16c8f",
+      "parents": ["5eaa559a92c183413b69efe33e92bfe8fb8b9809"],
+      "subject": "docs: refresh project banner (#298)"
+    },
+    {
+      "repository": "lhajoosten/upkeep-bot",
+      "commit": "1edf15f82308793277edab6055d9ca9c75a69a54",
+      "tree": "2d829b799e24f46156ada2012c5d4963de52ec51",
+      "parents": ["3c007ad8e9585236f2e2ee972fa3072a437b2d2a"],
+      "subject": "docs(governance): standardize Source repository governance"
+    },
+    {
+      "repository": "lhajoosten/upkeep-bot",
+      "commit": "03fea48b40681d2b628e2476bb9e4d2c0b3de833",
+      "tree": "1d956c47bca7c58871e5763517237efb00825149",
+      "parents": ["1edf15f82308793277edab6055d9ca9c75a69a54"],
+      "subject": "chore: pin Rolling Release v1.3.3 (#300)"
+    },
+    {
+      "repository": "lhajoosten/product-tree",
+      "commit": "b63e562f74db1b8abb77acceb5ef979154ef10e8",
+      "tree": "c9068ed9fda3ba68e0ff3e83ec4a8c7a010235cc",
+      "parents": ["d87af653b6f473d937b27406d004637a1fc2383a"],
+      "subject": "feat(products): add opt-in GitHub consent transport (#497)"
+    },
+    {
+      "repository": "lhajoosten/product-tree",
+      "commit": "b7eed9d630d8897b75c4a1ea0b03da02a1db4c96",
+      "tree": "8575e620dbd058150c2ea9da1d57d610cf1acabb",
+      "parents": ["ce0af8f7cdd451fc53cfe3b881c5d6b1d8b4ac9a"],
+      "subject": "refactor(source): use a single read-only Rolling Release workflow (#511)"
+    },
+    {
+      "repository": "lhajoosten/product-tree",
+      "commit": "789590bc22f0858adf6a2d86ad158c468147de42",
+      "tree": "e558a989c3eb0bd2d81db6edbb4c9ad55ece6c50",
+      "parents": ["15d99295fd3d800f334676698b1ddbe6256a6590"],
+      "subject": "chore: pin Rolling Release v1.3.3 (#516)"
+    }
+  ],
+  "headCommitEvidence": [
+    {
+      "repository": "lhajoosten/rolling-release",
+      "commit": "933a5e853c7d08840bff5661008f8fd06ef19cf3",
+      "tree": "9ba5a516af81f8e003bb68de01a0873399ff3508",
+      "parents": [
+        "bcbd3e5b2adaef9d6222e24589aacd0f337c3aca",
+        "ddd6ff0a7c14dae40aa92d5fc8acf57fd36c8811"
+      ],
+      "subject": "Merge branch 'main' into docs/project-banner"
+    },
+    {
+      "repository": "lhajoosten/rolling-release",
+      "commit": "220c8fa56360445d5f0a1b1f70712a5298d058ea",
+      "tree": "fdf82ac9c8f5bd76763093793580b46ce5bc0889",
+      "parents": ["17668115e4d831a40de20823848c5ac39de06f2c"],
+      "subject": "docs: standardize Source repository governance"
+    },
+    {
+      "repository": "lhajoosten/rolling-release",
+      "commit": "1c3355c70920dcc5efd9289b879974f027e46590",
+      "tree": "af44a9c861a747dcb5f2ddd78d46f9ea9cb12e57",
+      "parents": ["9b40c07c2e1a76e66c3166195c7816e815b9ca51"],
+      "subject": "style: distinguish the Source response from a pull row"
+    },
+    {
+      "repository": "lhajoosten/rolling-release",
+      "commit": "9fcc428e3fecc9eac6047db148e226c83e324a98",
+      "tree": "4ce6d82aa6784f0e3a625c9fbf8b9aca8160ea06",
+      "parents": ["a664f1149391897753be0348c90557d62e724fc3"],
+      "subject": "fix: retain the diagnostic for invalid Source merge shapes"
+    },
+    {
+      "repository": "lhajoosten/lint-gate",
+      "commit": "95e5d13994c9ec051083826a5b3c94d0b624b721",
+      "tree": "1798946d2c47c4a488d64800002cb66f160fbfbb",
+      "parents": ["d13555373562bb9f8718069c3e6bc600db6aabda"],
+      "subject": "docs: refresh project banner"
+    },
+    {
+      "repository": "lhajoosten/lint-gate",
+      "commit": "5093402c4768158edeb1fa6f374faf541c848176",
+      "tree": "1246a333a861a6f7ca4e504bf78654aaaa6a319c",
+      "parents": ["1ab6f32f53a4887591ca467e1a7ef60f2d8d1089"],
+      "subject": "docs: standardize Source repository governance"
+    },
+    {
+      "repository": "lhajoosten/lint-gate",
+      "commit": "cca53b2ee9d6c00f213e76fba0165d377bfe4a30",
+      "tree": "c95bfa0271f4e054a9e6f9676bffbebc25ef2a31",
+      "parents": ["0c7d1c9c0b7dcb2adcbd93dd26b7a99c9a4340b1"],
+      "subject": "fix(oxlint): resolve trusted overrides from the disposable job root"
+    },
+    {
+      "repository": "lhajoosten/lint-gate",
+      "commit": "db65fc8789d809eb98f149f041f8231104cf9240",
+      "tree": "7e99bb096d602fdb94de08252504ff8e4029ba7a",
+      "parents": ["4c7c8cda4db31711e0ba2175172876b28f1365fc"],
+      "subject": "chore: pin Rolling Release v1.3.3"
+    },
+    {
+      "repository": "lhajoosten/upkeep-bot",
+      "commit": "580b135218ec3e6de488342477aade920f6a6228",
+      "tree": "d22a149433253a5bdf71ccfa77078388f6e16c8f",
+      "parents": ["5eaa559a92c183413b69efe33e92bfe8fb8b9809"],
+      "subject": "docs: refresh project banner"
+    },
+    {
+      "repository": "lhajoosten/upkeep-bot",
+      "commit": "3646890d6bf22f985ed2259f004bf86f044d592a",
+      "tree": "2d829b799e24f46156ada2012c5d4963de52ec51",
+      "parents": ["3c007ad8e9585236f2e2ee972fa3072a437b2d2a"],
+      "subject": "docs: standardize Source repository governance"
+    },
+    {
+      "repository": "lhajoosten/upkeep-bot",
+      "commit": "11ac99e0d4a8fd8d63977e80a5eb07678f8a5322",
+      "tree": "1d956c47bca7c58871e5763517237efb00825149",
+      "parents": ["1edf15f82308793277edab6055d9ca9c75a69a54"],
+      "subject": "chore: pin Rolling Release v1.3.3"
+    },
+    {
+      "repository": "lhajoosten/product-tree",
+      "commit": "45c02353715b9fbba45da1f6a4bc49bc023cdb90",
+      "tree": "c9068ed9fda3ba68e0ff3e83ec4a8c7a010235cc",
+      "parents": ["860a83467bd2268679ee4a98144a6eba02a6bdd1"],
+      "subject": "chore: refresh checks after stack fixes"
+    }
+  ]
+}
