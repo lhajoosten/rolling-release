@@ -83,3 +83,159 @@ void test("M5 rejects malformed reviewer identities before interpreting approval
     );
   }
 });
+
+const appLogin = "rolling-release-log[bot]";
+const appEmail = "356902848+rolling-release-log[bot]@users.noreply.github.com";
+
+interface GithubFixture {
+  readonly proposal: { readonly title: string };
+  readonly landing: Record<string, unknown> & {
+    readonly github: Record<string, unknown> & { readonly commitAuthor: Record<string, unknown> };
+  };
+}
+
+function githubLanding(overrides: Record<string, unknown> = {}): GithubFixture {
+  const base = publicationInput();
+  const title = base.proposal.title;
+  const pullRequestNumber = 9;
+  return {
+    ...base,
+    landing: {
+      ...base.landing,
+      provider: "github",
+      mergeMethod: "squash",
+      subject: title,
+      parents: [base.landing.previousMain],
+      author: appLogin,
+      gitAuthor: { name: appLogin, email: appEmail },
+      github: {
+        pullRequestNumber,
+        squashMessage:
+          title +
+          " (#" +
+          pullRequestNumber +
+          ")\n\nCo-authored-by: " +
+          appLogin +
+          " <" +
+          appEmail +
+          ">",
+        pullRequestAuthor: { id: 356902848, login: appLogin, type: "Bot" },
+        commitAuthor: {
+          id: 356902848,
+          login: appLogin,
+          type: "Bot",
+          name: appLogin,
+          email: appEmail,
+        },
+        hasCurrentHeadChangesRequested: false,
+      },
+      ...overrides,
+    },
+  };
+}
+
+void test("M5 GitHub squash input requires exact native suffix, App trailer, and App API identities", () => {
+  const valid = parseReleasePublicationInput(githubLanding());
+  assert.notEqual(valid, null);
+  if (valid) {
+    assert.equal(valid.landing.provider, "github");
+    if (valid.landing.provider === "github")
+      assert.equal(valid.landing.github.pullRequestNumber, 9);
+  }
+
+  const base = githubLanding();
+  const github = base.landing.github;
+  const message = String(github.squashMessage);
+  const cases: unknown[] = [
+    { ...base, landing: { ...base.landing, provider: null } },
+    { ...base, landing: { ...base.landing, github: undefined } },
+    { ...base, landing: { ...base.landing, github: { ...github, pullRequestNumber: 8 } } },
+    {
+      ...base,
+      landing: {
+        ...base.landing,
+        github: { ...github, squashMessage: message.replace("(#9)", "(#8)") },
+      },
+    },
+    {
+      ...base,
+      landing: { ...base.landing, github: { ...github, squashMessage: base.proposal.title } },
+    },
+    {
+      ...base,
+      landing: {
+        ...base.landing,
+        github: {
+          ...github,
+          squashMessage: message.replace(
+            appLogin + " <" + appEmail + ">",
+            "Rolling Release <rolling-release@example.invalid>",
+          ),
+        },
+      },
+    },
+    {
+      ...base,
+      landing: {
+        ...base.landing,
+        github: { ...github, squashMessage: message + "\n\nUnexpected body" },
+      },
+    },
+    {
+      ...base,
+      landing: {
+        ...base.landing,
+        github: {
+          ...github,
+          squashMessage: message + "\nCo-authored-by: " + appLogin + " <" + appEmail + ">",
+        },
+      },
+    },
+    {
+      ...base,
+      landing: {
+        ...base.landing,
+        github: {
+          ...github,
+          pullRequestAuthor: { id: 7, login: appLogin, type: "Bot" },
+        },
+      },
+    },
+    {
+      ...base,
+      landing: {
+        ...base.landing,
+        github: {
+          ...github,
+          commitAuthor: { ...github.commitAuthor, type: "User" },
+        },
+      },
+    },
+    {
+      ...base,
+      landing: {
+        ...base.landing,
+        github: { ...github, hasCurrentHeadChangesRequested: undefined },
+      },
+    },
+  ];
+  for (const input of cases) assert.equal(parseReleasePublicationInput(input), null);
+});
+
+void test("M5 GitHub accepts provider CRLF and one terminal newline only", () => {
+  const input = githubLanding();
+  const message = String(input.landing.github.squashMessage);
+  for (const suffix of ["\n", "\r\n"]) {
+    const parsed = parseReleasePublicationInput({
+      ...input,
+      landing: {
+        ...input.landing,
+        github: {
+          ...input.landing.github,
+          squashMessage: message.replaceAll("\n", "\r\n") + suffix,
+        },
+      },
+    });
+    assert.notEqual(parsed, null);
+  }
+});

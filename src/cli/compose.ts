@@ -1,5 +1,10 @@
+import { rollingReleaseApp } from "../domain/release/publication.ts";
 import { attachOriginals } from "../adapters/source/originals.ts";
 import { createAzureForgePort } from "../adapters/ado/forge.ts";
+import {
+  createAzureReleasePublicationPort,
+  type AzurePublicationOptions,
+} from "../adapters/ado/universal-release.ts";
 import { parseUniqueJson } from "../domain/config/unique-json.ts";
 import { readFile } from "node:fs/promises";
 
@@ -31,6 +36,7 @@ import type {
   ReleasePublicationAuthorityPort,
   ReleasePublicationGitPort,
   ReleasePublicationPort,
+  ReleasePublicationProviderPorts,
   ReleasePublicationUseCasePorts,
 } from "../ports/publication.ts";
 
@@ -237,7 +243,15 @@ export function createProposalPorts(
 ): ReleaseProposalPorts {
   return {
     ...createPlanPorts(root, repository, evidencePath, environment),
-    proposal: createProposalPort(root, { environment, signal }),
+    proposal: createProposalPort(root, {
+      environment,
+      signal,
+      ...(environment.ROLLING_RELEASE_PROVIDER === "github" &&
+      environment.RR_CANARY_TOKEN &&
+      repository === "lhajoosten/rr-v2-qualification"
+        ? { commitIdentity: rollingReleaseApp }
+        : {}),
+    }),
   };
 }
 
@@ -257,6 +271,22 @@ export function createProposalLifecyclePorts(
   };
 }
 
+/**
+ * Build the ADO publication bundle only when its caller supplies the provider-native
+ * authority and repository Git corroboration ports. The CLI never synthesizes authority.
+ */
+export function createAdoPublicationProviderPorts(
+  options: AzurePublicationOptions,
+  authority: ReleasePublicationAuthorityPort,
+  publicationGit: ReleasePublicationGitPort,
+): ReleasePublicationProviderPorts {
+  return {
+    publication: createAzureReleasePublicationPort(options),
+    publicationGit,
+    authority,
+  };
+}
+
 export function createPublicationUseCasePorts(
   root: string,
   repository: string,
@@ -267,15 +297,30 @@ export function createPublicationUseCasePorts(
     publication,
     publicationGit,
     authority,
+    provider = configuredProvider(environment) ?? "source",
+    adoPublication,
   }: {
     readonly signal?: AbortSignal | undefined;
     readonly publication?: ReleasePublicationPort | undefined;
     readonly publicationGit?: ReleasePublicationGitPort | undefined;
     readonly authority?: ReleasePublicationAuthorityPort | undefined;
+    readonly provider?: ReleasePlanProvider;
+    readonly adoPublication?: ReleasePublicationProviderPorts | undefined;
   } = {},
 ): ReleasePublicationUseCasePorts {
+  const proposalPorts = createProposalPorts(root, repository, evidencePath, environment, signal);
+  if (provider === "ado") {
+    return {
+      ...proposalPorts,
+      ...(adoPublication ?? {
+        publication: createSourcePublicationPort(),
+        publicationGit: createSourcePublicationGitPort(root, repository),
+        authority: createSourcePublicationAuthorityPort(),
+      }),
+    };
+  }
   return {
-    ...createProposalPorts(root, repository, evidencePath, environment, signal),
+    ...proposalPorts,
     publication: publication ?? createSourcePublicationPort(),
     publicationGit: publicationGit ?? createSourcePublicationGitPort(root, repository),
     authority: authority ?? createSourcePublicationAuthorityPort(),

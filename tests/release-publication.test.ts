@@ -26,6 +26,7 @@ import type {
 } from "../src/ports/publication.ts";
 import type { PublicationObservation } from "../src/domain/release/publication.ts";
 import type {
+  GitHubSquashEvidence,
   ReleaseLandingEvidence,
   ReleasePublicationInput,
   ReleaseTagRecord,
@@ -71,6 +72,7 @@ const proposal: ImmutableProposalRecord = {
 
 function landingEvidence(): ReleaseLandingEvidence {
   return {
+    provider: "azure-devops",
     repository,
     base: "main",
     head: proposalHead,
@@ -200,6 +202,118 @@ void test("M5 valid human merge authorizes the exact landing and release identit
     assert.equal(result.value.targetOid, landing);
     assert.equal(result.value.notes, proposal.body);
     assert.equal(result.value.expectedReleaseId, releaseId);
+  }
+});
+
+function githubLandingEvidence(): Extract<ReleaseLandingEvidence, { readonly provider: "github" }> {
+  const appLogin = "rolling-release-log[bot]";
+  const appEmail = "356902848+rolling-release-log[bot]@users.noreply.github.com";
+  const pullRequestNumber = 9;
+  const appUser = { id: 356902848, login: appLogin, type: "Bot" as const };
+  const squashMessage =
+    proposal.title +
+    " (#" +
+    pullRequestNumber +
+    ")\n\nCo-authored-by: " +
+    appLogin +
+    " <" +
+    appEmail +
+    ">";
+  const github: GitHubSquashEvidence = {
+    pullRequestNumber,
+    squashMessage,
+    pullRequestAuthor: appUser,
+    commitAuthor: {
+      ...appUser,
+      name: appLogin,
+      email: appEmail,
+    },
+    hasCurrentHeadChangesRequested: false,
+  };
+  return {
+    ...landingEvidence(),
+    provider: "github",
+    mergeMethod: "squash",
+    parents: [source],
+    author: appLogin,
+    gitAuthor: { name: appLogin, email: appEmail },
+    requiredApprovals: 0,
+    approvals: [],
+    github,
+  };
+}
+
+function githubLandingCommit(): ForgeCommit {
+  return {
+    ...commit(),
+    parents: [source],
+    authorName: "rolling-release-log[bot]",
+    authorEmail: "356902848+rolling-release-log[bot]@users.noreply.github.com",
+  };
+}
+
+void test("M5 exact GitHub squash with verified App identity passes under native zero-review canary policy", () => {
+  const githubLanding = githubLandingEvidence();
+  const result = authorizeLanding(
+    { proposal, landing: githubLanding },
+    proposal,
+    githubLandingCommit(),
+    {
+      sourceToPrevious: true,
+      previousToLanding: true,
+      proposalToLanding: false,
+    },
+  );
+  assert.equal(result.ok, true);
+});
+
+void test("M5 GitHub squash rejects mismatched PR suffix, App metadata, or current-head changes request", () => {
+  const initial = githubLandingEvidence();
+  const github = initial.github;
+  const cases: readonly ReleaseLandingEvidence[] = [
+    {
+      ...initial,
+      github: { ...github, pullRequestNumber: 8 },
+    },
+    {
+      ...initial,
+      github: { ...github, squashMessage: github.squashMessage.replace("(#9)", "(#8)") },
+    },
+    {
+      ...initial,
+      github: {
+        ...github,
+        squashMessage: github.squashMessage.replace(
+          "rolling-release-log[bot] <356902848+rolling-release-log[bot]@users.noreply.github.com>",
+          "Rolling Release <rolling-release@example.invalid>",
+        ),
+      },
+    },
+    {
+      ...initial,
+      github: {
+        ...github,
+        commitAuthor: { ...github.commitAuthor, id: 17 },
+      },
+    },
+    {
+      ...initial,
+      github: { ...github, hasCurrentHeadChangesRequested: true },
+    },
+  ];
+  for (const caseLanding of cases) {
+    const result = authorizeLanding(
+      { proposal, landing: caseLanding },
+      proposal,
+      githubLandingCommit(),
+      {
+        sourceToPrevious: true,
+        previousToLanding: true,
+        proposalToLanding: false,
+      },
+    );
+    assert.equal(result.ok, false);
+    if (!result.ok) assert.equal(result.blocker.code, "LANDING_CONFLICT");
   }
 });
 
@@ -810,4 +924,27 @@ void test("M5 authority lost during an existing release read invalidates replay"
   assert.equal(result.status, "blocked");
   assert.equal(result.blockers[0]?.code, "LANDING_STALE");
   assert.equal(candidate.releaseCreates.length, 0);
+});
+
+void test("GitHub replay requires the sealed tag and release without CI artifacts or writes", async () => {
+  for (const missing of ["none", "tag", "release"]) {
+    const candidate = ports(
+      [missing === "tag" ? { state: "absent" } : { state: "present", value: tagRecord() }],
+      [missing === "release" ? { state: "absent" } : { state: "present", value: releaseRecord() }],
+      () => ({ status: "created", value: tagRecord() }),
+      () => ({ status: "created", value: releaseRecord() }),
+    );
+    const result = await publishRelease(
+      { proposal, landing: githubLandingEvidence(), expectedReleaseId: releaseId },
+      proposal,
+      {
+        ...candidate.ports,
+        git: { ...candidate.ports.git, readCommit: async () => githubLandingCommit() },
+      },
+      async () => true,
+    );
+    assert.equal(result.status, missing === "none" ? "published" : "blocked");
+    assert.deepEqual(candidate.tagCreates, []);
+    assert.deepEqual(candidate.releaseCreates, []);
+  }
 });

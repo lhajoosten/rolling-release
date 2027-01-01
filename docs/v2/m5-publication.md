@@ -35,6 +35,10 @@ Before any artifact write, M5 requires:
 
 Later ordinary commits on `main` do not move the target: the original landing must remain an ancestor of the current head. A later release or ordinary merge is left for the next cycle.
 
+## Release downloads and evidence
+
+Only files explicitly selected for distribution, such as a packaged CLI binary, belong in release downloads. A release without distribution files has no uploaded assets. Keep the changelog in Git and render the release notes in the release body. Keep `review.json` and `release-receipt.json` in CI or provider evidence storage. A replay verifies the same tag, release and evidence without replacing historical files.
+
 ## Reconciliation
 
 The tag stage observes first and creates only on proven absence. An existing tag must peel to the exact landing SHA; moved, conflicting, malformed, or unverifiable tags block without mutation. Tag creation is followed by authoritative read-back.

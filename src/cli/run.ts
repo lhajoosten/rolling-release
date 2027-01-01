@@ -37,6 +37,7 @@ import type {
   ReleasePublicationAuthorityPort,
   ReleasePublicationGitPort,
   ReleasePublicationPort,
+  ReleasePublicationProviderPorts,
 } from "../ports/publication.ts";
 import {
   type DoctorOptions,
@@ -203,6 +204,8 @@ export interface CliRuntime {
   readonly publication?: ReleasePublicationPort;
   readonly publicationGit?: ReleasePublicationGitPort;
   readonly publicationAuthority?: ReleasePublicationAuthorityPort;
+  /** Native ADO ports are accepted only as a complete provider-specific bundle. */
+  readonly adoPublication?: ReleasePublicationProviderPorts;
   readonly publicationInput?: ReleasePublicationInput;
   readonly image?: ImagePublicationPort;
   readonly imageRelease?: ReleasePublicationPort;
@@ -621,6 +624,16 @@ const unsupportedWriters = {
   },
 } as const;
 
+function azureWriterReady(runtime: CliRuntime) {
+  return (
+    runtime.adoPublication !== undefined &&
+    runtime.adoPublication.publication.capabilities.createTag &&
+    runtime.adoPublication.publication.capabilities.publishRelease &&
+    runtime.adoPublication.publication.capabilities.immutableTags &&
+    runtime.adoPublication.publication.capabilities.consistentReads &&
+    runtime.adoPublication.publication.capabilities.humanMerge
+  );
+}
 function writerSupported(
   provider: ReleasePlanProvider,
   captured: ReleasePlanProvider,
@@ -635,6 +648,7 @@ function writerSupported(
     return false;
   }
   if (provider === "source") return true;
+  if (provider === "ado" && stage === "publish" && azureWriterReady(runtime)) return true;
   const detail = unsupportedWriters[provider][stage];
   if (!json) runtime.stderr("Hosted operation unsupported. " + detail + "\n");
   else {
@@ -675,7 +689,7 @@ async function readPublicationCommand(
   }
   if (!writerSupported(provider, captured.provider, stage, parsed.options.json, runtime))
     return { ok: false, code: 1 } as const;
-  return { ok: true, options: parsed.options, environment, context } as const;
+  return { ok: true, options: parsed.options, environment, context, provider } as const;
 }
 
 async function runPublishCommand(args: readonly string[], runtime: CliRuntime): Promise<number> {
@@ -685,6 +699,7 @@ async function runPublishCommand(args: readonly string[], runtime: CliRuntime): 
     context: { repository, root, evidencePath, inputPath },
     options,
     environment,
+    provider,
   } = command;
   const input = await publicationInput(inputPath, runtime);
   const controller = new AbortController();
@@ -695,9 +710,11 @@ async function runPublishCommand(args: readonly string[], runtime: CliRuntime): 
     const result = await publishPreparedRelease(
       createPublicationUseCasePorts(root, repository, evidencePath, environment, {
         signal: controller.signal,
+        provider,
         publication: runtime.publication,
         publicationGit: runtime.publicationGit,
         authority: runtime.publicationAuthority,
+        adoPublication: runtime.adoPublication,
       }),
       input,
       options.enableWrites,

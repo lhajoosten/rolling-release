@@ -1,5 +1,13 @@
 # Changelog
 
+## v2.0.0-rc.7
+
+- Verify the GitHub App identity, original squash message and landing before publishing. Reconstruct a sealed release from its original baseline and require the existing native records for replay.
+- Verify Source App proposals and Azure Build Service authority. Store the Azure receipt separately in a versioned Universal Package.
+- Reserve release downloads for distribution files. Keep release notes in Git and the release body, and keep review and receipt evidence with the provider or CI.
+
+The isolated native canaries ran on earlier candidate revisions. Hosted writes require separately configured trusted controllers.
+
 ## v2.0.0-rc.6
 
 Experimental prerelease for isolated canaries. V1.3.3 remains stable.

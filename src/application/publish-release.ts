@@ -172,6 +172,16 @@ async function landingAncestry(
     proposalToLanding: await ports.git.isAncestor(expectedProposal.head, input.landing.sha),
   };
 }
+function githubReplay(input: ReleasePublicationInput) {
+  return input.landing.provider === "github" && input.expectedReleaseId !== undefined;
+}
+function tagWritable(ports: ReleasePublicationPorts, replay: boolean) {
+  return (
+    !replay &&
+    ports.publication.capabilities.createTag &&
+    ports.publication.capabilities.publishRelease
+  );
+}
 export async function publishRelease(
   input: Parameters<typeof authorizeLanding>[0],
   expectedProposal: Parameters<typeof authorizeLanding>[1],
@@ -182,7 +192,7 @@ export async function publishRelease(
   if (failure) return failure;
   let commit: ForgeCommit | null;
   try {
-    commit = await ports.git.readCommit(input.landing.sha);
+    commit = await ports.git.readCommit(input.landing.sha, input.landing);
   } catch {
     return blocked("LANDING_INVALID", "The exact landing commit could not be read.");
   }
@@ -198,6 +208,7 @@ export async function publishRelease(
   if (!authorization.ok) return { status: "blocked", blockers: [authorization.blocker] };
   const record: ReleasePublicationRecord = authorization.value;
 
+  const replay = githubReplay(input);
   const tag = await reconcileStage<ReleaseTagRecord>(
     () =>
       ports.publication.observeTag({
@@ -217,8 +228,7 @@ export async function publishRelease(
         actual,
       ),
     {
-      write:
-        ports.publication.capabilities.createTag && ports.publication.capabilities.publishRelease,
+      write: tagWritable(ports, replay),
       consistentReads: ports.publication.capabilities.consistentReads,
     },
     authority,
@@ -254,7 +264,7 @@ export async function publishRelease(
         actual,
       ),
     {
-      write: ports.publication.capabilities.publishRelease,
+      write: !replay && ports.publication.capabilities.publishRelease,
       consistentReads: ports.publication.capabilities.consistentReads,
     },
     authority,
@@ -283,7 +293,31 @@ export async function publishPreparedRelease(
   if (input === null) return blocked("LANDING_INVALID", "A publication input is required.");
   const failure = publicationReadiness(ports.publication);
   if (failure) return failure;
-  const generated = await generateHostedProposal(ports);
+  // Replay plans against the pre-release snapshot. Only the exact landing tag can be
+  // excluded here. The publication stage independently requires both native records.
+  const replay = githubReplay(input);
+  const generated = await generateHostedProposal(
+    replay
+      ? {
+          ...ports,
+          git: {
+            ...ports.git,
+            readSnapshot: async () => {
+              const snapshot = await ports.git.readSnapshot();
+              if (!snapshot.ok) return snapshot;
+              return {
+                ...snapshot,
+                tags: snapshot.tags.filter(
+                  (tag) =>
+                    tag.name !== "v" + input.proposal.version ||
+                    tag.commitSha !== input.landing.sha,
+                ),
+              };
+            },
+          },
+        }
+      : ports,
+  );
   if (!generated.ok) return generated.result;
   const { prepared } = generated;
 

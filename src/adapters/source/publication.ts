@@ -1,4 +1,10 @@
+import { runGit } from "../git.ts";
+import { isVerifiedGitHubSquashMessage } from "../../domain/release/publication.ts";
 import { createReleaseGitPort } from "../release-git.ts";
+import {
+  createSourceAppPublicationAuthorityPort,
+  type SourceAppProposalOptions,
+} from "./app-proposal.ts";
 import type {
   ReleasePublicationAuthorityPort,
   ReleasePublicationGitPort,
@@ -34,7 +40,10 @@ export function createSourcePublicationPort(): ReleasePublicationPort {
   };
 }
 
-export function createSourcePublicationAuthorityPort(): ReleasePublicationAuthorityPort {
+export function createSourcePublicationAuthorityPort(
+  options?: SourceAppProposalOptions,
+): ReleasePublicationAuthorityPort {
+  if (options !== undefined) return createSourceAppPublicationAuthorityPort(options);
   return {
     readProtectedHead: async () => null,
     check: async () => false,
@@ -47,9 +56,26 @@ export function createSourcePublicationGitPort(
 ): ReleasePublicationGitPort {
   const git = createReleaseGitPort(root);
   return {
-    readCommit: async (sha) => {
+    readCommit: async (sha, landing) => {
       const commit = await git.readCommit(sha);
-      return commit === null ? null : { ...commit, repository };
+      if (commit === null) return null;
+      if (landing?.provider !== "github") return { ...commit, repository };
+      const raw = await runGit(root, ["show", "-s", "--format=format:%B", sha], {
+        requireUtf8: true,
+      });
+      if (
+        !raw.ok ||
+        sha !== landing.sha ||
+        commit.subject !== raw.stdout.split("\n")[0] ||
+        raw.stdout.replace(/\n$/u, "") !== landing.github.squashMessage.replace(/\n$/u, "") ||
+        !isVerifiedGitHubSquashMessage(
+          raw.stdout,
+          landing.subject,
+          landing.github.pullRequestNumber,
+        )
+      )
+        return null;
+      return { ...commit, repository, subject: landing.subject };
     },
     isAncestor: (ancestor, descendant) => git.isAncestor(ancestor, descendant),
   };

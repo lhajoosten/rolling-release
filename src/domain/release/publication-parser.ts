@@ -2,8 +2,14 @@ import { gitObjectFormat, isFullGitObjectId } from "../git/object-id.ts";
 import type { GitObjectFormat } from "../git/object-id.ts";
 import { parseImmutableProposal } from "../proposal/lifecycle-parser.ts";
 import { isValidAuthor } from "../release-plan/planner.ts";
-import { validApprovalActor } from "./publication.ts";
+import {
+  isVerifiedGitHubAppIdentity,
+  isVerifiedGitHubSquashMessage,
+  validApprovalActor,
+} from "./publication.ts";
 import type {
+  GitHubSquashEvidence,
+  GitHubUserIdentity,
   ReleaseLandingEvidence,
   ReleaseMergeMethod,
   ReleasePublicationInput,
@@ -92,6 +98,52 @@ function landingAttribution(value: Fields) {
   return { merger, author, gitAuthor: { name, email } };
 }
 
+function parseGitHubIdentity(value: unknown): GitHubUserIdentity | null {
+  if (!isRecord(value)) return null;
+  const { id, type } = value;
+  const login = text(value.login);
+  if (typeof id !== "number" || !Number.isSafeInteger(id) || type !== "Bot" || login === null)
+    return null;
+  return { id, login, type };
+}
+
+function gitHubAuthor(value: unknown) {
+  const commitIdentity = parseGitHubIdentity(value);
+  if (!commitIdentity || !isRecord(value)) return null;
+  const name = text(value.name),
+    email = text(value.email);
+  if (name === null || email === null) return null;
+  return { ...commitIdentity, name, email };
+}
+function isPullNumber(n: unknown): n is number {
+  return typeof n === "number" && Number.isSafeInteger(n) && n > 0;
+}
+function parseGitHubSquash(value: unknown, subject: string): GitHubSquashEvidence | null {
+  if (!isRecord(value)) return null;
+  const pullRequestNumber = value.pullRequestNumber;
+  const pullRequestAuthor = parseGitHubIdentity(value.pullRequestAuthor);
+  const commitAuthor = gitHubAuthor(value.commitAuthor);
+  const squashMessage = value.squashMessage;
+  const hasCurrentHeadChangesRequested = value.hasCurrentHeadChangesRequested;
+  if (
+    !isPullNumber(pullRequestNumber) ||
+    pullRequestAuthor === null ||
+    commitAuthor === null ||
+    typeof hasCurrentHeadChangesRequested !== "boolean" ||
+    typeof squashMessage !== "string" ||
+    !isVerifiedGitHubAppIdentity(pullRequestAuthor, commitAuthor) ||
+    !isVerifiedGitHubSquashMessage(squashMessage, subject, pullRequestNumber)
+  )
+    return null;
+  return {
+    pullRequestNumber,
+    squashMessage,
+    pullRequestAuthor,
+    commitAuthor,
+    hasCurrentHeadChangesRequested,
+  };
+}
+
 function landingHistory(value: Fields, format: GitObjectFormat) {
   if (!Array.isArray(value.parents) || !Array.isArray(value.approvals)) return null;
   const parents: string[] = [];
@@ -109,8 +161,7 @@ function landingHistory(value: Fields, format: GitObjectFormat) {
   return { parents, approvals };
 }
 
-function parseLanding(value: unknown, format: GitObjectFormat): ReleaseLandingEvidence | null {
-  if (!isRecord(value)) return null;
+function parseBase(value: Record<string, unknown>, format: GitObjectFormat) {
   const identity = landingIdentity(value, format);
   const policy = landingPolicy(value);
   const attribution = landingAttribution(value);
@@ -128,7 +179,7 @@ function parseLanding(value: unknown, format: GitObjectFormat): ReleaseLandingEv
     return null;
   return {
     repository: identity.repository,
-    base: "main",
+    base: "main" as const,
     head: identity.head,
     sha: identity.sha,
     tree: identity.tree,
@@ -145,6 +196,20 @@ function parseLanding(value: unknown, format: GitObjectFormat): ReleaseLandingEv
     approvals: history.approvals,
     dismissedApprovals: policy.dismissedApprovals,
   };
+}
+function parseLanding(value: unknown, format: GitObjectFormat): ReleaseLandingEvidence | null {
+  if (!isRecord(value)) return null;
+  const base = parseBase(value, format);
+  if (!base) return null;
+  if (value.provider === "github") {
+    return githubLanding(value, base);
+  }
+  if (
+    (value.provider !== "azure-devops" && value.provider !== "source") ||
+    value.github !== undefined
+  )
+    return null;
+  return { ...base, provider: value.provider };
 }
 
 function matchesProposal(
@@ -179,4 +244,20 @@ export function parseReleasePublicationInput(value: unknown): ReleasePublication
     landing,
     ...(expectedReleaseId === undefined ? {} : { expectedReleaseId }),
   };
+}
+
+function githubLanding(
+  value: Record<string, unknown>,
+  base: NonNullable<ReturnType<typeof parseBase>>,
+): ReleaseLandingEvidence | null {
+  const github = parseGitHubSquash(value.github, base.subject);
+  if (
+    github === null ||
+    base.mergeMethod !== "squash" ||
+    base.author !== github.commitAuthor.login ||
+    base.gitAuthor.name !== github.commitAuthor.name ||
+    base.gitAuthor.email !== github.commitAuthor.email
+  )
+    return null;
+  return { ...base, provider: "github", github };
 }

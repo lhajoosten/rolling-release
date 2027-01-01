@@ -35,7 +35,10 @@ export type PublicationWriteResult<T> =
   | { readonly status: "conflict"; readonly value?: T; readonly detail?: string };
 
 export interface ReleasePublicationGitPort {
-  readCommit(sha: string): Promise<ForgeCommit | null>;
+  readCommit(
+    sha: string,
+    landing?: ReleasePublicationInput["landing"],
+  ): Promise<ForgeCommit | null>;
   isAncestor(ancestor: string, descendant: string): Promise<boolean>;
 }
 
@@ -75,7 +78,15 @@ export interface ReleasePublicationAuthorityPort {
   check(request: ReleasePublicationAuthorityRequest): Promise<boolean>;
 }
 
-export interface ReleasePublicationUseCasePorts extends ReleaseProposalPorts {
+/** Provider-native publication ports supplied only after that vendor's authority is qualified. */
+export interface ReleasePublicationProviderPorts {
+  readonly publication: ReleasePublicationPort;
+  readonly publicationGit: ReleasePublicationGitPort;
+  readonly authority: ReleasePublicationAuthorityPort;
+}
+
+export interface ReleasePublicationUseCasePorts
+  extends ReleaseProposalPorts, ReleasePublicationProviderPorts {
   readonly publication: ReleasePublicationPort;
   readonly publicationGit: ReleasePublicationGitPort;
   readonly authority: ReleasePublicationAuthorityPort;

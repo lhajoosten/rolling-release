@@ -94,6 +94,7 @@ export interface ProposalAdapterOptions {
   readonly validate?: NativeValidator;
   readonly signal?: AbortSignal | undefined;
   readonly environment?: NodeJS.ProcessEnv;
+  readonly commitIdentity?: { readonly name: string; readonly email?: string };
 }
 
 function blocked(code: ProposalBlockerCode, detail?: string, path?: string): ReleaseProposalResult {
@@ -803,13 +804,23 @@ async function commitProposal(
   treeOid: string,
   indexEnv: NodeJS.ProcessEnv,
   input: ProposalGenerationInput,
+  commitIdentity: { readonly name: string; readonly email?: string },
 ) {
+  if (
+    !commitIdentity.name ||
+    commitIdentity.name.trim() !== commitIdentity.name ||
+    /[\p{Cc}]/u.test(commitIdentity.name)
+  )
+    throw new ProposalGenerationError("GIT_UNAVAILABLE", "Invalid proposal commit identity.");
+  const email = commitIdentity.email ?? "";
+  if (email.trim() !== email || /[\p{Cc}]/u.test(email))
+    throw new ProposalGenerationError("GIT_UNAVAILABLE", "Invalid proposal commit identity.");
   const commitEnvironment = {
     ...indexEnv,
-    GIT_AUTHOR_NAME: "Rolling Release",
-    GIT_AUTHOR_EMAIL: "rolling-release@example.invalid",
-    GIT_COMMITTER_NAME: "Rolling Release",
-    GIT_COMMITTER_EMAIL: "rolling-release@example.invalid",
+    GIT_AUTHOR_NAME: commitIdentity.name,
+    GIT_AUTHOR_EMAIL: email,
+    GIT_COMMITTER_NAME: commitIdentity.name,
+    GIT_COMMITTER_EMAIL: email,
     GIT_AUTHOR_DATE: `${input.plan.date}T00:00:00Z`,
     GIT_COMMITTER_DATE: `${input.plan.date}T00:00:00Z`,
   };
@@ -908,15 +919,19 @@ async function publishResult(
   };
 }
 
+interface GenerationContext {
+  environment: NodeJS.ProcessEnv;
+  signal: AbortSignal | undefined;
+  commitIdentity: { readonly name: string; readonly email?: string };
+}
 async function generate(
   root: string,
   input: ProposalGenerationInput,
   validate: NativeValidator,
-  environment: NodeJS.ProcessEnv,
-  signal?: AbortSignal,
+  context: GenerationContext,
 ): Promise<ReleaseProposalResult> {
   try {
-    return await generateTree(root, input, validate, environment, signal);
+    return await generateTree(root, input, validate, context);
   } catch (error) {
     if (error instanceof ProposalGenerationError)
       return blocked(error.code, error.detail, error.path);
@@ -929,8 +944,7 @@ async function generateTree(
   root: string,
   input: ProposalGenerationInput,
   validate: NativeValidator,
-  environment: NodeJS.ProcessEnv,
-  signal?: AbortSignal,
+  { environment, signal, commitIdentity }: GenerationContext,
 ): Promise<ReleaseProposalResult> {
   let temporary: string | null = null;
 
@@ -964,7 +978,7 @@ async function generateTree(
       versions,
     );
     const finalEntries = await verifyEntries(tree, treeOid);
-    const proposalHead = await commitProposal(tree, treeOid, indexEnv, input);
+    const proposalHead = await commitProposal(tree, treeOid, indexEnv, input, commitIdentity);
     const manifest = buildManifest(input, tree, identity, {
       expectedChanges,
       finalEntries,
@@ -989,5 +1003,12 @@ export function createProposalPort(
 ): ProposalPort {
   const validate = options.validate ?? validateNativeEcosystems;
   const environment = options.environment ?? process.env;
-  return { generate: (input) => generate(root, input, validate, environment, options.signal) };
+  const commitIdentity = options.commitIdentity ?? {
+    name: "Rolling Release",
+    email: "rolling-release@example.invalid",
+  };
+  return {
+    generate: (input) =>
+      generate(root, input, validate, { environment, signal: options.signal, commitIdentity }),
+  };
 }

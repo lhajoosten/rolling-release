@@ -8,7 +8,26 @@ import { canonicalJson, isValidAuthor, parseStableVersion } from "../release-pla
 
 export type ReleaseMergeMethod = "merge" | "squash";
 
-export interface ReleaseLandingEvidence {
+export interface GitHubUserIdentity {
+  readonly id: number;
+  readonly login: string;
+  readonly type: "Bot";
+}
+
+export interface GitHubCommitAuthorIdentity extends GitHubUserIdentity {
+  readonly name: string;
+  readonly email: string;
+}
+
+export interface GitHubSquashEvidence {
+  readonly pullRequestNumber: number;
+  readonly squashMessage: string;
+  readonly pullRequestAuthor: GitHubUserIdentity;
+  readonly commitAuthor: GitHubCommitAuthorIdentity;
+  readonly hasCurrentHeadChangesRequested: boolean;
+}
+
+interface ReleaseLandingBase {
   readonly repository: string;
   readonly base: "main";
   readonly head: string;
@@ -28,6 +47,49 @@ export interface ReleaseLandingEvidence {
   readonly requiredApprovals: number;
   readonly approvals: readonly { readonly sha: string; readonly actor: string }[];
   readonly dismissedApprovals: boolean;
+}
+
+export type ReleaseLandingEvidence = ReleaseLandingBase &
+  (
+    | { readonly provider: "github"; readonly github: GitHubSquashEvidence }
+    | { readonly provider: "azure-devops" | "source" }
+  );
+
+export const rollingReleaseApp = {
+  id: 356902848,
+  login: "rolling-release-log[bot]",
+  name: "rolling-release-log[bot]",
+  email: "356902848+rolling-release-log[bot]@users.noreply.github.com",
+} as const;
+
+export function isVerifiedGitHubSquashMessage(
+  message: string,
+  title: string,
+  pullRequestNumber: number,
+): boolean {
+  if (!title || !Number.isSafeInteger(pullRequestNumber) || pullRequestNumber <= 0) return false;
+  const normalized = message.replaceAll("\r\n", "\n");
+  const withoutFinalNewline = normalized.endsWith("\n") ? normalized.slice(0, -1) : normalized;
+  return (
+    withoutFinalNewline ===
+    `${title} (#${pullRequestNumber})\n\nCo-authored-by: ${rollingReleaseApp.login} <${rollingReleaseApp.email}>`
+  );
+}
+
+export function isVerifiedGitHubAppIdentity(
+  pullRequestAuthor: GitHubUserIdentity,
+  commitAuthor: GitHubCommitAuthorIdentity,
+): boolean {
+  return (
+    pullRequestAuthor.id === rollingReleaseApp.id &&
+    pullRequestAuthor.login === rollingReleaseApp.login &&
+    pullRequestAuthor.type === "Bot" &&
+    commitAuthor.id === rollingReleaseApp.id &&
+    commitAuthor.login === rollingReleaseApp.login &&
+    commitAuthor.type === "Bot" &&
+    commitAuthor.name === rollingReleaseApp.name &&
+    commitAuthor.email === rollingReleaseApp.email
+  );
 }
 
 export interface ReleasePublicationInput {
@@ -264,6 +326,28 @@ function landingMetadata(
     (landing.mergeMethod !== "merge" && landing.mergeMethod !== "squash")
   )
     return blocked("LANDING_CONFLICT", "The landing metadata contradicts the reviewed proposal.");
+
+  return githubMetadata(landing, expectedProposal);
+}
+function githubMetadata(
+  landing: ReleaseLandingEvidence,
+  expectedProposal: ImmutableProposalRecord,
+): LandingAuthorization | null {
+  if (
+    landing.provider === "github" &&
+    (landing.mergeMethod !== "squash" ||
+      landing.github.commitAuthor.name !== landing.gitAuthor.name ||
+      landing.github.commitAuthor.email !== landing.gitAuthor.email ||
+      landing.github.hasCurrentHeadChangesRequested ||
+      landing.author !== landing.github.commitAuthor.login ||
+      !isVerifiedGitHubAppIdentity(landing.github.pullRequestAuthor, landing.github.commitAuthor) ||
+      !isVerifiedGitHubSquashMessage(
+        landing.github.squashMessage,
+        expectedProposal.title,
+        landing.github.pullRequestNumber,
+      ))
+  )
+    return blocked("LANDING_CONFLICT", "The native GitHub squash or App attribution is invalid.");
 
   return null;
 }

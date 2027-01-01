@@ -39,6 +39,7 @@ export function publicationInput(): ReleasePublicationInput {
       manifestDigest: `sha256:${"4".repeat(64)}`,
     },
     landing: {
+      provider: "azure-devops",
       repository: "acme/widget",
       base: "main",
       head: proposalHead,
