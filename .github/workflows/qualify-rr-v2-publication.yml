@@ -1,18 +1,40 @@
 name: Qualify Rolling Release V2 publication
+run-name: rr-v2-${{ inputs.phase }}-pr-${{ inputs.source_pr }}-${{ inputs.source_head_sha }}
 
 on:
   workflow_dispatch:
     inputs:
       phase:
-        description: Fixed disposable v0.2.1 canary phase
+        description: Reviewed disposable canary phase
         type: choice
         required: true
         options:
           - draft
           - publish
+      source_pr:
+        description: Exact reviewed PR merged into protected Rolling Release main
+        type: string
+        required: true
+      source_head_sha:
+        description: Exact approved source PR head
+        type: string
+        required: true
+      source_merge_sha:
+        description: Exact protected main merge commit
+        type: string
+        required: true
+      candidate_pr:
+        description: Exact reviewed canary proposal PR for publish phase
+        type: string
+        required: false
+      candidate_head_sha:
+        description: Exact canary proposal head for publish phase
+        type: string
+        required: false
 
 permissions:
   contents: read
+  pull-requests: read
 
 concurrency:
   group: rolling-release-v2-publication-canary
@@ -24,25 +46,53 @@ jobs:
       github.event_name == 'workflow_dispatch' &&
       github.repository == 'lhajoosten/rolling-release' &&
       github.repository_id == '1449550207' &&
-      github.ref == 'refs/heads/main' && github.ref_protected &&
-      github.actor_id == '168067651' && github.triggering_actor == 'lhajoosten'
-    runs-on: ubuntu-latest
+      github.ref == 'refs/heads/main' && github.ref_protected
+    runs-on: ubuntu-24.04
     timeout-minutes: 8
+    permissions:
+      contents: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
 
-      - name: Fetch the public fixture and pull the immutable RC6 image
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+
+      - name: Verify the merged source PR and approved image
+        id: guard
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RR_V2_CANARY_SOURCE_PR: ${{ vars.RR_V2_CANARY_SOURCE_PR }}
+          RR_V2_CANARY_IMAGE: ${{ vars.RR_V2_CANARY_IMAGE }}
+          RR_V2_CANARY_SEED_PR: ${{ vars.RR_V2_CANARY_SEED_PR }}
+          RR_V2_CANARY_SEED_HEAD_SHA: ${{ vars.RR_V2_CANARY_SEED_HEAD_SHA }}
+          RR_V2_CANARY_SEED_BASE_SHA: ${{ vars.RR_V2_CANARY_SEED_BASE_SHA }}
+          RR_V2_CANARY_SEED_SUBJECT: ${{ vars.RR_V2_CANARY_SEED_SUBJECT }}
+          RR_V2_CANARY_OUTPUT_BRANCH: ${{ vars.RR_V2_CANARY_OUTPUT_BRANCH }}
+          RR_V2_CANARY_OUTPUT_TAG: ${{ vars.RR_V2_CANARY_OUTPUT_TAG }}
+          RR_V2_CANARY_DATE: ${{ vars.RR_V2_CANARY_DATE }}
+          RR_V2_CANARY_BRANCH_RULESET_REVISION: ${{ vars.RR_V2_CANARY_BRANCH_RULESET_REVISION }}
+        run: node scripts/rr-v2-canary-dispatch.ts dispatch
+
+      - name: Fetch the fresh public fixture and immutable approved Docker Hub image
         shell: bash
+        env:
+          RR_V2_CANARY_IMAGE: ${{ steps.guard.outputs.image }}
+          RR_CANARY_SEED_PR: ${{ steps.guard.outputs.seed_pr }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/rr-native"
           git -c core.hooksPath=/dev/null clone --quiet --no-checkout \
             https://github.com/lhajoosten/rr-v2-qualification.git "$RUNNER_TEMP/rr-native/canary"
-          git -C "$RUNNER_TEMP/rr-native/canary" fetch --quiet origin refs/pull/6/head
+          git -C "$RUNNER_TEMP/rr-native/canary" fetch --quiet origin "refs/pull/$RR_CANARY_SEED_PR/head"
           node --check scripts/qualify-rr-v2-publication.mjs
-          docker pull --platform linux/amd64 'lhajoosten/rolling-release@sha256:8a854c1ddf5c14e2428fdcbe94d31dfa79188c2dea9834814538740731567f23'
+          docker pull --platform linux/amd64 "$RR_V2_CANARY_IMAGE"
 
       - name: Mint a short-lived token for only the public disposable canary
         id: app
@@ -55,19 +105,36 @@ jobs:
           permission-contents: write
           permission-pull-requests: ${{ inputs.phase == 'draft' && 'write' || 'read' }}
 
-      - name: Run the RC6 engine with the fixed canary provider adapter
+      - name: Run the immutable approved image with the reviewed canary provider adapter
         shell: bash
         env:
           RR_CANARY_TOKEN: ${{ steps.app.outputs.token }}
+          RR_CANARY_IMAGE: ${{ steps.guard.outputs.image }}
           RR_PHASE: ${{ inputs.phase }}
+          RR_CANARY_SEED_PR: ${{ steps.guard.outputs.seed_pr }}
+          RR_CANARY_SEED_HEAD_SHA: ${{ steps.guard.outputs.seed_head_sha }}
+          RR_CANARY_SEED_BASE_SHA: ${{ steps.guard.outputs.seed_base_sha }}
+          RR_CANARY_SEED_SUBJECT: ${{ steps.guard.outputs.seed_subject }}
+          RR_CANARY_BRANCH: ${{ steps.guard.outputs.output_branch }}
+          RR_CANARY_TAG: ${{ steps.guard.outputs.output_tag }}
+          RR_CANARY_DATE: ${{ steps.guard.outputs.date }}
+          RR_CANARY_BRANCH_RULESET_REVISION: ${{ steps.guard.outputs.branch_ruleset_revision }}
+          RR_CANARY_CANDIDATE_PR: ${{ steps.guard.outputs.candidate_pr }}
+          RR_CANARY_CANDIDATE_HEAD_SHA: ${{ steps.guard.outputs.candidate_head_sha }}
         run: |
           set -euo pipefail
           case "$RR_PHASE" in draft|publish) ;; *) exit 2 ;; esac
           docker run --rm --pull=never --read-only --cap-drop=ALL \
             --security-opt no-new-privileges --tmpfs /tmp:rw,nosuid,nodev,size=160m \
-            --user "$(id -u):$(id -g)" -e RR_CANARY_TOKEN \
+            --user "$(id -u):$(id -g)" \
+            -e RR_CANARY_TOKEN -e RR_CANARY_SEED_PR -e RR_CANARY_SEED_HEAD_SHA \
+            -e RR_CANARY_SEED_BASE_SHA -e RR_CANARY_SEED_SUBJECT \
+            -e RR_CANARY_BRANCH -e RR_CANARY_TAG -e RR_CANARY_DATE \
+            -e RR_CANARY_BRANCH_RULESET_REVISION -e RR_CANARY_CANDIDATE_PR \
+            -e RR_CANARY_CANDIDATE_HEAD_SHA \
             -v "$RUNNER_TEMP/rr-native:/work" \
             -v "$GITHUB_WORKSPACE/scripts/qualify-rr-v2-publication.mjs:/app/qualify-rr-v2-publication.mjs:ro" \
+            -v "$GITHUB_WORKSPACE/scripts/rr-v2-canary-dispatch.ts:/app/rr-v2-canary-dispatch.ts:ro" \
             --entrypoint node \
-            'lhajoosten/rolling-release@sha256:8a854c1ddf5c14e2428fdcbe94d31dfa79188c2dea9834814538740731567f23' \
+            "$RR_CANARY_IMAGE" \
             /app/qualify-rr-v2-publication.mjs "$RR_PHASE"

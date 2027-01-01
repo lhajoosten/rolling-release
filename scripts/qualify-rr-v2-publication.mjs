@@ -1,4 +1,8 @@
 import assert from "node:assert/strict";
+import {
+  currentHeadReviewDecision,
+  normalizeNativeSquashMessage,
+} from "./rr-v2-canary-dispatch.ts";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -14,17 +18,44 @@ import {
 const repository = "lhajoosten/rr-v2-qualification";
 const repositoryId = 1519669908;
 const botId = 356902848;
+const botLogin = "rolling-release-log[bot]";
+const botEmail = "356902848+rolling-release-log[bot]@users.noreply.github.com";
 const ownerId = 168067651;
-const previous = "4540d13b21c62b3a8c4033b47b46f930460181f2";
+const baselineSha = "4540d13b21c62b3a8c4033b47b46f930460181f2";
 const firstTag = "f3e73c614adf1c7ac87fdca5eab7f81f7f3bf7cc";
-const seedHead = "dfd678067638d423029a29c36393bfcbb1e0d070";
-const branch = "rr-probe/v021-native";
-const tag = "v0.2.1";
-const date = "2027-01-01";
+const seedPr = Number(process.env.RR_CANARY_SEED_PR);
+const seedHead = process.env.RR_CANARY_SEED_HEAD_SHA ?? "";
+const seedBase = process.env.RR_CANARY_SEED_BASE_SHA ?? "";
+const seedSubject = process.env.RR_CANARY_SEED_SUBJECT ?? "";
+const branch = process.env.RR_CANARY_BRANCH ?? "";
+const tag = process.env.RR_CANARY_TAG ?? "";
+const date = process.env.RR_CANARY_DATE ?? "";
+const branchRulesetRevision = process.env.RR_CANARY_BRANCH_RULESET_REVISION ?? "";
+const candidatePr = process.env.RR_CANARY_CANDIDATE_PR
+  ? Number(process.env.RR_CANARY_CANDIDATE_PR)
+  : null;
+const candidateHeadSha = process.env.RR_CANARY_CANDIDATE_HEAD_SHA ?? null;
 const root = "/work/canary";
 const token = process.env.RR_CANARY_TOKEN;
 const phase = process.argv[2];
 assert.ok(token && ["draft", "publish"].includes(phase), "Missing scoped workflow authority");
+assert.ok(
+  Number.isSafeInteger(seedPr) && seedPr > 7,
+  "A fresh reviewed canary seed PR is required",
+);
+assert.match(seedHead, /^[a-f0-9]{40}$/u);
+assert.match(seedBase, /^[a-f0-9]{40}$/u);
+assert.match(seedSubject, /^(feat|fix|perf|docs|refactor|test|chore)\([a-z0-9-]+\): .+$/u);
+assert.match(branch, /^rr-probe\/v[0-9]+\.[0-9]+\.[0-9]+-native$/u);
+assert.match(tag, /^v[0-9]+\.[0-9]+\.[0-9]+$/u);
+assert.notEqual(tag, "v0.2.1", "The historical untagged v0.2.1 landing cannot be reused");
+assert.equal(branch, "rr-probe/" + tag + "-native");
+assert.match(date, /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/u);
+assert.ok(Number.isFinite(Date.parse(branchRulesetRevision)));
+if (phase === "publish") {
+  assert.ok(Number.isSafeInteger(candidatePr) && candidatePr > seedPr);
+  assert.match(candidateHeadSha ?? "", /^[a-f0-9]{40}$/u);
+}
 
 const user = (account) => account?.id === ownerId && account.type === "User";
 const hash = (bytes) => "sha256:" + createHash("sha256").update(bytes).digest("hex");
@@ -100,7 +131,7 @@ async function verifyProtection() {
   // omits that list for the scoped App, but still exposes the revision timestamp.
   const policies = [
     [31005163, "tag", "2026-12-31T23:11:10.921Z", "refs/tags/v*"],
-    [31006423, "branch", "2027-01-01T13:38:14.289Z", "refs/heads/" + branch],
+    [31006423, "branch", branchRulesetRevision, "refs/heads/" + branch],
   ];
   for (const [id, target, revision, include] of policies) {
     const rule = await api("/rulesets/" + id);
@@ -119,33 +150,63 @@ async function verifyProtection() {
       ["update", "deletion"].every((type) => rule.rules.some((item) => item.type === type)),
     );
   }
+  const mainRule = await api("/rulesets/31002935");
+  const mainConditions = mainRule.conditions.ref_name;
+  const mainRules = mainRule.rules;
+  const pullRequestRule = mainRules.find((item) => item.type === "pull_request");
+  assert.ok(
+    mainRule.id === 31002935 &&
+      mainRule.source === repository &&
+      mainRule.target === "branch" &&
+      mainRule.enforcement === "active" &&
+      Date.parse(mainRule.updated_at) === Date.parse("2026-12-31T23:15:22.488+01:00") &&
+      mainConditions.include.includes("refs/heads/main") &&
+      mainConditions.exclude.length === 0 &&
+      (mainRule.bypass_actors === undefined || mainRule.bypass_actors.length === 0) &&
+      pullRequestRule?.parameters.required_review_thread_resolution === true &&
+      Number.isSafeInteger(pullRequestRule?.parameters.required_approving_review_count) &&
+      pullRequestRule.parameters.required_approving_review_count >= 0 &&
+      ["deletion", "non_fast_forward", "required_linear_history"].every((type) =>
+        mainRules.some((item) => item.type === type),
+      ),
+    "Verified exact no-bypass canary main review policy changed",
+  );
+  return pullRequestRule.parameters.required_approving_review_count;
 }
 
 async function evidence() {
-  const seed = await pull(6);
+  const seed = await pull(seedPr);
   assert.ok(
     seed.merged &&
       user(seed.merged_by) &&
       seed.head.sha === seedHead &&
       seed.head.repo.id === repositoryId &&
       seed.base.repo.id === repositoryId &&
-      seed.base.ref === "main",
+      seed.base.ref === "main" &&
+      seed.base.sha === seedBase &&
+      seed.title === seedSubject,
   );
   const source = seed.merge_commit_sha;
-  const [original, landed] = await Promise.all([commit(seedHead), commit(source)]);
+  const [original, landed, originalAttribution] = await Promise.all([
+    commit(seedHead),
+    commit(source),
+    api("/commits/" + seedHead),
+  ]);
+  assert.equal(originalAttribution.author?.id, ownerId);
+  assert.equal(originalAttribution.author?.login, "lhajoosten");
   assert.deepEqual(
     original.parents.map(({ sha }) => sha),
-    [previous],
+    [seedBase],
   );
   assert.deepEqual(
     landed.parents.map(({ sha }) => sha),
-    [previous],
+    [seedBase],
   );
   assert.equal(original.tree.sha, landed.tree.sha);
-  assert.equal(original.message.trimEnd(), "fix(fixture): correct the sample total");
+  assert.equal(original.message.trimEnd(), seedSubject);
   const [a, b] = await Promise.all([ref("tags/v0.1.0"), ref("tags/v0.2.0")]);
   assert.equal(a.object.sha, firstTag);
-  assert.equal(b.object.sha, previous);
+  assert.equal(b.object.sha, baselineSha);
   git(["checkout", "-q", "-B", "main", source]);
   const file = "/work/evidence.json";
   writeFileSync(
@@ -160,14 +221,14 @@ async function evidence() {
       producer: source,
       publishedReleases: [
         { tag: "v0.1.0", targetOid: firstTag, draft: false, prerelease: false },
-        { tag: "v0.2.0", targetOid: previous, draft: false, prerelease: false },
+        { tag: "v0.2.0", targetOid: baselineSha, draft: false, prerelease: false },
       ],
       pullRequests: [
         {
-          number: 6,
+          number: seedPr,
           state: "merged",
           commitCount: 1,
-          base: { repository, ref: "main", sha: previous },
+          base: { repository, ref: "main", sha: seedBase },
           head: { repository, ref: seed.head.ref, sha: seedHead, tree: original.tree.sha },
           landingKind: "squash",
           landings: [source],
@@ -177,7 +238,7 @@ async function evidence() {
               subject: original.message.trimEnd(),
               author: "lhajoosten",
               gitAuthor: { name: original.author.name, email: original.author.email },
-              parents: [previous],
+              parents: [seedBase],
               tree: original.tree.sha,
               corroboration: { kind: "local-git" },
             },
@@ -223,10 +284,10 @@ function stageCommit(record) {
   }
   assert.equal(git(["write-tree"]).trim(), record.tree);
   const identity = {
-    GIT_AUTHOR_NAME: "Rolling Release",
-    GIT_COMMITTER_NAME: "Rolling Release",
-    GIT_AUTHOR_EMAIL: "rolling-release@example.invalid",
-    GIT_COMMITTER_EMAIL: "rolling-release@example.invalid",
+    GIT_AUTHOR_NAME: botLogin,
+    GIT_COMMITTER_NAME: botLogin,
+    GIT_AUTHOR_EMAIL: botEmail,
+    GIT_COMMITTER_EMAIL: botEmail,
     GIT_AUTHOR_DATE: date + "T00:00:00Z",
     GIT_COMMITTER_DATE: date + "T00:00:00Z",
   };
@@ -303,36 +364,72 @@ async function draft(record, text) {
 }
 
 async function publish(record, text) {
+  const requiredApprovals = await verifyProtection();
   const pr = await findPull();
   verifyPull(pr, record, text);
+  assert.equal(pr.number, candidatePr, "The exact reviewed canary proposal PR changed");
+  assert.equal(pr.head.sha, candidateHeadSha, "The exact reviewed canary proposal head changed");
   assert.ok(
     pr.state === "closed" && pr.merged && user(pr.merged_by),
     "Independent human merge missing",
   );
   const sha = pr.merge_commit_sha;
   const proof = await commit(sha);
+  const attribution = await api("/commits/" + sha);
   assert.equal(
-    proof.message.trimEnd(),
+    attribution.author?.id,
+    botId,
+    "Squash author must resolve to the installed GitHub App",
+  );
+  assert.equal(
+    attribution.author?.login,
+    botLogin,
+    "Squash author must be the installed GitHub App",
+  );
+  assert.equal(attribution.author?.type, "Bot", "Squash author must be a native GitHub bot");
+  assert.equal(pr.user?.id, botId, "Proposal PR author must resolve to the installed GitHub App");
+  assert.equal(pr.user?.login, botLogin, "Proposal PR author must be the installed GitHub App");
+  assert.equal(pr.user?.type, "Bot", "Proposal PR author must be a native GitHub bot");
+  assert.equal(
+    attribution.commit.author.name,
+    botLogin,
+    "Squash author name must match the installed GitHub App",
+  );
+  assert.equal(
+    attribution.commit.author.email,
+    botEmail,
+    "Squash author must use the native App noreply",
+  );
+  assert.equal(
+    normalizeNativeSquashMessage(proof.message, record.title, pr.number),
     record.title,
-    "Squash title and empty body must match the proposal",
+    "Squash message must match the exact GitHub App format",
   );
   const gitPort = createSourcePublicationGitPort(root, repository);
   const actual = await gitPort.readCommit(sha);
   assert.ok(actual && /^[a-f0-9]{40}$/.test(sha));
-  async function approved() {
+  assert.equal(actual.authorEmail, botEmail, "Git landing must retain the native App author email");
+  async function reviewDecision() {
     const reviews = await api("/pulls/" + pr.number + "/reviews?per_page=100");
     assert.ok(reviews.length < 100);
-    const last = reviews
-      .filter(
-        (review) =>
-          user(review.user) &&
-          ["APPROVED", "CHANGES_REQUESTED", "DISMISSED"].includes(review.state),
-      )
-      .at(-1);
-    return last?.state === "APPROVED" && last.commit_id === record.head;
+    const decision = currentHeadReviewDecision(reviews, record.head);
+    assert.equal(
+      decision.hasCurrentHeadChangesRequested,
+      false,
+      "An unresolved current-head CHANGES_REQUESTED review blocks publication",
+    );
+    assert.ok(
+      decision.approvers.length >= requiredApprovals,
+      "Required current-head approvals are missing",
+    );
+    return decision;
   }
-  assert.ok(await approved(), "Owner approval on the exact proposal head is required");
+  const review = await reviewDecision();
+  const approvalEvidence = review.approvers
+    .slice(0, requiredApprovals)
+    .map((actor) => ({ actor, sha: record.head }));
   const landing = {
+    provider: "github",
     repository,
     base: "main",
     sha,
@@ -344,25 +441,48 @@ async function publish(record, text) {
     mergeMethod: "squash",
     previousMain: record.source,
     merger: pr.merged_by.login,
-    author: pr.merged_by.login,
+    author: attribution.author.login,
     gitAuthor: { name: actual.authorName, email: actual.authorEmail },
     humanMerge: true,
     requiredChecks: [],
     checks: [],
-    requiredApprovals: 1,
-    approvals: [{ actor: pr.merged_by.login, sha: record.head }],
+    requiredApprovals,
+    approvals: approvalEvidence,
     dismissedApprovals: false,
+    github: {
+      pullRequestNumber: pr.number,
+      squashMessage: proof.message,
+      pullRequestAuthor: {
+        id: pr.user.id,
+        login: pr.user.login,
+        type: pr.user.type,
+      },
+      commitAuthor: {
+        id: attribution.author.id,
+        login: attribution.author.login,
+        type: attribution.author.type,
+        name: attribution.commit.author.name,
+        email: attribution.commit.author.email,
+      },
+      hasCurrentHeadChangesRequested: review.hasCurrentHeadChangesRequested,
+    },
   };
   async function authority() {
-    await verifyProtection();
     const live = await pull(pr.number);
+    const policy = await verifyProtection();
+    const reviews = await reviewDecision();
     return (
       (await currentMain()) === sha &&
       live.merged &&
       live.merge_commit_sha === sha &&
       live.head.sha === record.head &&
+      live.user?.id === botId &&
+      live.user?.login === botLogin &&
+      live.user?.type === "Bot" &&
       user(live.merged_by) &&
-      (await approved())
+      policy === requiredApprovals &&
+      !reviews.hasCurrentHeadChangesRequested &&
+      reviews.approvers.length >= requiredApprovals
     );
   }
   const assets = Object.fromEntries([
