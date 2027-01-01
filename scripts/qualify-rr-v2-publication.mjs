@@ -408,7 +408,19 @@ async function publish(record, text) {
     record.title,
     "Squash message must match the exact GitHub App format",
   );
-  const gitPort = createSourcePublicationGitPort(root, repository);
+  const nativeGit = createSourcePublicationGitPort(root, repository);
+  const gitPort = {
+    ...nativeGit,
+    async readCommit(oid) {
+      const localCommit = await nativeGit.readCommit(oid);
+      if (oid !== sha || !localCommit) return localCommit;
+      const raw = git(["show", "-s", "--format=format:%B", oid]);
+      assert.equal(raw.replace(/\n$/u, ""), proof.message.replace(/\n$/u, ""));
+      assert.equal(localCommit.subject, raw.split("\n")[0]);
+      const subject = normalizeNativeSquashMessage(raw, record.title, pr.number);
+      return { ...localCommit, subject };
+    },
+  };
   const actual = await gitPort.readCommit(sha);
   assert.ok(actual && /^[a-f0-9]{40}$/.test(sha));
   assert.equal(actual.authorEmail, botEmail, "Git landing must retain the native App author email");

@@ -81,7 +81,7 @@ jobs:
         id: guard
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          RR_V2_CANARY_SOURCE_PR: "255"
+          RR_V2_CANARY_SOURCE_PR: "256"
           RR_V2_CANARY_IMAGE: "docker.io/lhajoosten/rolling-release@sha256:2cb3aa8f7f7fad0f90080a780750e81f15d6f9120e0cb260d999a2db7873a96d"
           RR_V2_CANARY_SEED_PR: "1"
           RR_V2_CANARY_SEED_HEAD_SHA: "b5b2b2f9220752f56cd81c7d37ac5fc5815b2801"
