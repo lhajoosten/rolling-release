@@ -1,3 +1,5 @@
+import { createProposalPort } from "./dist/src/adapters/proposal.js";
+import { selectReleaseFiles } from "./dist/src/domain/release/files.js";
 import assert from "node:assert/strict";
 import {
   currentHeadReviewDecision,
@@ -5,7 +7,7 @@ import {
 } from "./rr-v2-canary-dispatch.ts";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createProposalPorts } from "./dist/src/cli/compose.js";
 import { generatePrepared, prepareProposal } from "./dist/src/application/propose-release.js";
 import { publishRelease } from "./dist/src/application/publish-release.js";
@@ -15,14 +17,13 @@ import {
   releaseConfigDigest,
 } from "./dist/src/domain/proposal/lifecycle.js";
 
-const repository = "lhajoosten/rr-v2-qualification";
-const repositoryId = 1519669908;
+const repository = "lhajoosten/rr-qualification-cae28736";
+const repositoryId = 1520954259;
 const botId = 356902848;
 const botLogin = "rolling-release-log[bot]";
 const botEmail = "356902848+rolling-release-log[bot]@users.noreply.github.com";
 const ownerId = 168067651;
-const baselineSha = "4540d13b21c62b3a8c4033b47b46f930460181f2";
-const firstTag = "f3e73c614adf1c7ac87fdca5eab7f81f7f3bf7cc";
+const baselineSha = "534622008544625199dc0dca359fa76c0eeec017";
 const seedPr = Number(process.env.RR_CANARY_SEED_PR);
 const seedHead = process.env.RR_CANARY_SEED_HEAD_SHA ?? "";
 const seedBase = process.env.RR_CANARY_SEED_BASE_SHA ?? "";
@@ -40,7 +41,7 @@ const token = process.env.RR_CANARY_TOKEN;
 const phase = process.argv[2];
 assert.ok(token && ["draft", "publish"].includes(phase), "Missing scoped workflow authority");
 assert.ok(
-  Number.isSafeInteger(seedPr) && seedPr > 7,
+  Number.isSafeInteger(seedPr) && seedPr === 1,
   "A fresh reviewed canary seed PR is required",
 );
 assert.match(seedHead, /^[a-f0-9]{40}$/u);
@@ -67,6 +68,7 @@ function git(args, options = {}) {
   });
 }
 async function request(url, method = "GET", data, type = "application/json", absence = false) {
+  if (phase === "publish") assert.equal(method, "GET", "Sealed release replay is read-only");
   const response = await fetch(url, {
     method,
     redirect: "error",
@@ -114,10 +116,10 @@ async function scope() {
   assert.equal((await api("/branches/main")).protected, true);
   // The canary App can verify the sealed baseline without reading admin settings.
   // observeRelease independently checks immutability on the new published release.
-  const baseline = await api("/releases/tags/v0.2.0");
+  const baseline = await api("/releases/tags/v0.2.1");
   assert.ok(
-    baseline.id === 506494316 &&
-      baseline.tag_name === "v0.2.0" &&
+    baseline.id === 506862901 &&
+      baseline.tag_name === "v0.2.1" &&
       baseline.immutable === true &&
       !baseline.draft &&
       !baseline.prerelease,
@@ -130,8 +132,8 @@ async function verifyProtection() {
   // These exact ruleset revisions were checked with an empty bypass list. GitHub
   // omits that list for the scoped App, but still exposes the revision timestamp.
   const policies = [
-    [31005163, "tag", "2026-12-31T23:11:10.921Z", "refs/tags/v*"],
-    [31006423, "branch", branchRulesetRevision, "refs/heads/" + branch],
+    [31054778, "tag", "2027-01-01T21:15:11.245+01:00", "refs/tags/v*"],
+    [31054779, "branch", branchRulesetRevision, "refs/heads/" + branch],
   ];
   for (const [id, target, revision, include] of policies) {
     const rule = await api("/rulesets/" + id);
@@ -150,16 +152,16 @@ async function verifyProtection() {
       ["update", "deletion"].every((type) => rule.rules.some((item) => item.type === type)),
     );
   }
-  const mainRule = await api("/rulesets/31002935");
+  const mainRule = await api("/rulesets/31054777");
   const mainConditions = mainRule.conditions.ref_name;
   const mainRules = mainRule.rules;
   const pullRequestRule = mainRules.find((item) => item.type === "pull_request");
   assert.ok(
-    mainRule.id === 31002935 &&
+    mainRule.id === 31054777 &&
       mainRule.source === repository &&
       mainRule.target === "branch" &&
       mainRule.enforcement === "active" &&
-      Date.parse(mainRule.updated_at) === Date.parse("2026-12-31T23:15:22.488+01:00") &&
+      Date.parse(mainRule.updated_at) === Date.parse("2027-01-01T21:15:10.418+01:00") &&
       mainConditions.include.includes("refs/heads/main") &&
       mainConditions.exclude.length === 0 &&
       (mainRule.bypass_actors === undefined || mainRule.bypass_actors.length === 0) &&
@@ -204,8 +206,7 @@ async function evidence() {
   );
   assert.equal(original.tree.sha, landed.tree.sha);
   assert.equal(original.message.trimEnd(), seedSubject);
-  const [a, b] = await Promise.all([ref("tags/v0.1.0"), ref("tags/v0.2.0")]);
-  assert.equal(a.object.sha, firstTag);
+  const b = await ref("tags/v0.2.1");
   assert.equal(b.object.sha, baselineSha);
   git(["checkout", "-q", "-B", "main", source]);
   const file = "/work/evidence.json";
@@ -220,8 +221,7 @@ async function evidence() {
       source,
       producer: source,
       publishedReleases: [
-        { tag: "v0.1.0", targetOid: firstTag, draft: false, prerelease: false },
-        { tag: "v0.2.0", targetOid: baselineSha, draft: false, prerelease: false },
+        { tag: "v0.2.1", targetOid: baselineSha, draft: false, prerelease: false },
       ],
       pullRequests: [
         {
@@ -252,10 +252,14 @@ async function evidence() {
 }
 
 async function proposal(source, file) {
-  const ports = createProposalPorts(root, repository, file, {
-    ...process.env,
-    ROLLING_RELEASE_PROVIDER: "github",
-  });
+  const environment = { ...process.env, ROLLING_RELEASE_PROVIDER: "github" };
+  const ports = {
+    ...createProposalPorts(root, repository, file, environment),
+    proposal: createProposalPort(root, {
+      environment,
+      commitIdentity: { name: botLogin, email: botEmail },
+    }),
+  };
   const prepared = await prepareProposal(ports);
   if (!prepared.ok) throw new Error(JSON.stringify(prepared.result));
   const result = await generatePrepared(ports, prepared, "/work/proposal");
@@ -405,7 +409,19 @@ async function publish(record, text) {
     record.title,
     "Squash message must match the exact GitHub App format",
   );
-  const gitPort = createSourcePublicationGitPort(root, repository);
+  const nativeGit = createSourcePublicationGitPort(root, repository);
+  const gitPort = {
+    ...nativeGit,
+    async readCommit(oid) {
+      const localCommit = await nativeGit.readCommit(oid);
+      if (oid !== sha || !localCommit) return localCommit;
+      const raw = git(["show", "-s", "--format=format:%B", oid]);
+      assert.equal(raw.replace(/\n$/u, ""), proof.message.replace(/\n$/u, ""));
+      assert.equal(localCommit.subject, raw.split("\n")[0]);
+      const subject = normalizeNativeSquashMessage(raw, record.title, pr.number);
+      return { ...localCommit, subject };
+    },
+  };
   const actual = await gitPort.readCommit(sha);
   assert.ok(actual && /^[a-f0-9]{40}$/.test(sha));
   assert.equal(actual.authorEmail, botEmail, "Git landing must retain the native App author email");
@@ -485,10 +501,20 @@ async function publish(record, text) {
       reviews.approvers.length >= requiredApprovals
     );
   }
-  const assets = Object.fromEntries([
-    ["CHANGELOG.md", readFileSync("/work/proposal/CHANGELOG.md")],
-    ["review.json", readFileSync("/work/proposal/.rolling-release/review.json")],
+  const reviewBytes = readFileSync("/work/proposal/.rolling-release/review.json");
+  const changelog = readFileSync("/work/proposal/CHANGELOG.md");
+  for (const [path, bytes] of [
+    [".rolling-release/review.json", reviewBytes],
+    ["CHANGELOG.md", changelog],
+  ]) {
+    assert.equal(hash(bytes), "sha256:" + record.files.find((f) => f.path === path).outputSha256);
+    assert.deepEqual(git(["show", sha + ":" + path], { encoding: "buffer" }), bytes);
+  }
+  const { downloads, evidence: evidenceFiles } = selectReleaseFiles([
+    { name: "CHANGELOG.md", purpose: "notes", content: changelog },
+    { name: "review.json", purpose: "evidence", content: reviewBytes },
   ]);
+  assert.equal(downloads.size, 0);
   const expectedNotes = record.body;
   async function releaseRecord() {
     const releases = await api("/releases?per_page=100");
@@ -502,16 +528,6 @@ async function publish(record, text) {
         "Existing release differs from the frozen RR notes",
       );
     return value;
-  }
-  function assetMatches(release) {
-    assert.ok(release.assets.length === Object.keys(assets).length);
-    for (const [name, bytes] of Object.entries(assets)) {
-      const match = release.assets.filter((asset) => asset.name === name);
-      assert.ok(
-        match.length === 1 && match[0].digest === hash(bytes),
-        "Release asset digest mismatch",
-      );
-    }
   }
   async function observeTag() {
     const found = await ref("tags/" + tag);
@@ -533,7 +549,7 @@ async function publish(record, text) {
     if (!release || release.draft) return { state: "absent" };
     assert.ok(release.immutable === true && (await api("/releases/latest")).tag_name !== tag);
     assert.equal((await observeTag()).value?.commitSha, sha);
-    assetMatches(release);
+    assert.equal(release.assets.length, downloads.size);
     return {
       state: "present",
       value: {
@@ -583,46 +599,53 @@ async function publish(record, text) {
         });
       }
       assert.ok(release.draft && Number.isSafeInteger(release.id));
-      for (const [name, bytes] of Object.entries(assets)) {
-        const current = release.assets.find((asset) => asset.name === name);
-        const uploaded =
-          current ??
-          (await request(
-            "https://uploads.github.com/repos/" +
-              repository +
-              "/releases/" +
-              release.id +
-              "/assets?name=" +
-              encodeURIComponent(name),
-            "POST",
-            bytes,
-            "application/octet-stream",
-          ));
-        assert.equal(uploaded.digest, hash(bytes));
-      }
-      assert.ok(await authority(), "Protected landing changed during evidence upload");
+      assert.equal(release.assets.length, downloads.size);
+      assert.ok(await authority(), "Protected landing changed before publication");
       await api("/releases/" + release.id, "PATCH", { draft: false, make_latest: "false" });
       return { status: "created", value: (await observeRelease()).value };
     },
   };
+  // The sealed qualification release must remain independently verifiable without CI artifacts.
+  const sealed = await releaseRecord();
+  assert.ok(
+    sealed?.id === 506875650 && sealed.author.id === botId && sealed.target_commitish === sha,
+  );
+  assert.equal((await observeRelease()).state, "present");
   const result = await publishRelease(
-    { proposal: record, landing },
+    { proposal: record, landing, expectedReleaseId: String(sealed.id) },
     record,
     { git: gitPort, publication },
     authority,
   );
   if (result.status !== "published") throw new Error(JSON.stringify(result));
+  const receipt = Buffer.from(
+    JSON.stringify({
+      repository,
+      tag,
+      target: sha,
+      pr: pr.number,
+      head: record.head,
+      tree: record.tree,
+      planDigest: record.planDigest,
+      proposal: record.id,
+      releaseId: result.release.id,
+      reviewSha256: hash(reviewBytes),
+      changelogSha256: hash(changelog),
+    }) + "\n",
+  );
+  const output = "/work/rr-evidence";
+  mkdirSync(output);
+  writeFileSync(output + "/review.json", evidenceFiles.get("review.json"), { flag: "wx" });
+  writeFileSync(output + "/release-receipt.json", receipt, { flag: "wx" });
   console.log(
     "RR publication",
     result.action,
-    "tag",
-    result.tag.tag,
-    "target",
-    result.tag.commitSha,
+    tag,
+    sha,
     "release",
     result.release.id,
-    "assets",
-    Object.keys(assets).join(","),
+    "receipt",
+    hash(receipt),
   );
 }
 
