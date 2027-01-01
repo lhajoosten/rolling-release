@@ -81,20 +81,44 @@ async function scope() {
     repo.id === repositoryId && !repo.private && !repo.archived && repo.default_branch === "main",
   );
   assert.equal((await api("/branches/main")).protected, true);
-  assert.equal((await api("/immutable-releases")).enabled, true);
-  const tags = await api("/rulesets/31005163");
-  assert.ok(tags.enforcement === "active" && tags.bypass_actors.length === 0);
-  assert.ok(tags.conditions.ref_name.include.includes("refs/tags/v*"));
-  assert.deepEqual(tags.conditions.ref_name.exclude, []);
-  assert.ok(["update", "deletion"].every((type) => tags.rules.some((rule) => rule.type === type)));
-  const heads = await api("/rulesets/31006423");
+  // The canary App can verify the sealed baseline without reading admin settings.
+  // observeRelease independently checks immutability on the new published release.
+  const baseline = await api("/releases/tags/v0.2.0");
   assert.ok(
-    heads.enforcement === "active" &&
-      heads.bypass_actors.length === 0 &&
-      heads.conditions.ref_name.include.includes("refs/heads/" + branch),
+    baseline.id === 506494316 &&
+      baseline.tag_name === "v0.2.0" &&
+      baseline.immutable === true &&
+      !baseline.draft &&
+      !baseline.prerelease,
+    "Previously verified immutable baseline release changed",
   );
-  assert.deepEqual(heads.conditions.ref_name.exclude, []);
-  assert.ok(["update", "deletion"].every((type) => heads.rules.some((rule) => rule.type === type)));
+  await verifyProtection();
+}
+
+async function verifyProtection() {
+  // These exact ruleset revisions were checked with an empty bypass list. GitHub
+  // omits that list for the scoped App, but still exposes the revision timestamp.
+  const policies = [
+    [31005163, "tag", "2026-12-31T23:11:10.921Z", "refs/tags/v*"],
+    [31006423, "branch", "2027-01-01T13:38:14.289Z", "refs/heads/" + branch],
+  ];
+  for (const [id, target, revision, include] of policies) {
+    const rule = await api("/rulesets/" + id);
+    assert.ok(
+      rule.id === id &&
+        rule.target === target &&
+        rule.source === repository &&
+        rule.enforcement === "active" &&
+        Date.parse(rule.updated_at) === Date.parse(revision) &&
+        (rule.bypass_actors === undefined || rule.bypass_actors.length === 0),
+      "Verified no-bypass canary ruleset revision changed",
+    );
+    assert.ok(rule.conditions.ref_name.include.includes(include));
+    assert.deepEqual(rule.conditions.ref_name.exclude, []);
+    assert.ok(
+      ["update", "deletion"].every((type) => rule.rules.some((item) => item.type === type)),
+    );
+  }
 }
 
 async function evidence() {
@@ -330,6 +354,7 @@ async function publish(record, text) {
     dismissedApprovals: false,
   };
   async function authority() {
+    await verifyProtection();
     const live = await pull(pr.number);
     return (
       (await currentMain()) === sha &&
