@@ -196,6 +196,31 @@ const sections: readonly [ReleaseChangeSection, string][] = [
   ["maintenance", "Maintenance"],
 ];
 
+export function englishList(items: readonly string[]): string {
+  if (items.length < 2) return items.join("");
+  if (items.length === 2) return items.join(" and ");
+  return items.slice(0, -1).join(", ") + ", and " + items.at(-1);
+}
+
+export function defaultDraftSummary(changes: readonly ReleasePlanChange[]): string {
+  const counts = Map.groupBy(changes, (change) => change.section);
+  const categories = [
+    ["features", "feature", "features"],
+    ["bugfixes", "fix", "fixes"],
+    ["documentation", "documentation update", "documentation updates"],
+    ["maintenance", "maintenance update", "maintenance updates"],
+  ] as const;
+  const labels = categories.flatMap(([section, singular, plural]) => {
+    const count = counts.get(section)?.length ?? 0;
+    return count ? [String(count) + " " + (count === 1 ? singular : plural)] : [];
+  });
+  const breaking = changes.filter((change) => change.breaking).length;
+  const text = labels.length
+    ? "This release includes " + englishList(labels) + "."
+    : "This release has no listed changes.";
+  return breaking ? text + " It includes breaking changes." : text;
+}
+
 export function selectRequiredActions(
   pulls: readonly Pick<NativePullRequestEvidence, "number" | "requiredAction">[],
   changes: readonly ReleasePlanChange[],
@@ -214,6 +239,7 @@ interface NotesInput {
   readonly changes: readonly ReleasePlanChange[];
   readonly requiredActions: readonly { readonly pullRequest: number; readonly action: string }[];
   readonly provider?: ReleasePlanProvider;
+  readonly draftSummary?: string;
 }
 
 export function renderReleaseNotes(input: NotesInput): string {
@@ -226,10 +252,15 @@ export function renderPullRequestNotes(input: NotesInput): string {
 
 function noteHeadings(input: NotesInput, layout: "changelog" | "proposal") {
   const title = `[v${input.version}] - [${input.date}]`;
-  const text = summary(input.changes);
   return layout === "proposal"
-    ? ["# " + title, "### Summary", text, "---", "### What changed:"]
-    : [title, "---", "## Summary", text, "## What changed"];
+    ? [
+        "# " + title,
+        "### Summary",
+        escapeLiteral(input.draftSummary ?? defaultDraftSummary(input.changes)),
+        "---",
+        "### What changed:",
+      ]
+    : [title, "---", "## Summary", summary(input.changes), "## What changed"];
 }
 
 function renderNotes(input: NotesInput, layout: "changelog" | "proposal"): string {

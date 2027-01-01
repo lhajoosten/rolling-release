@@ -64,7 +64,7 @@ void test("show the release heading once, then summary, changes and a final comp
   const expected = [
     "# [v1.3.0] - [2026-12-31]",
     "### Summary",
-    "Approved changes: feat(api): héllo 🧪.",
+    "This release includes 1 feature.",
     "---",
     "### What changed:",
     "#### Features",
@@ -85,11 +85,7 @@ void test("show the release heading once, then summary, changes and a final comp
 void test("exactly 4000 UTF-16 units fit, one more unit omits even a single oversized merge", () => {
   const sized = (n: number) => fixture([change(1, "🎯" + "x".repeat(n))], "ado");
   const need = 4000 - sized(0).body.length;
-  // Each subject appears in both Summary and What changed.
-  const exact =
-    need % 2 === 0
-      ? sized(need / 2)
-      : fixture([change(1, "🎯" + "x".repeat((need - 1) / 2), { author: "patt" })], "ado");
+  const exact = sized(need);
   assert.equal(exact.body.length, 4000);
   assert.ok(exact.body.endsWith("\n\n---\n\n" + range("ado")) && exact.body.includes("🎯"));
   const over = fixture(
@@ -106,7 +102,7 @@ void test("repeated PRs across headings and actions stay indivisible; omitted co
   const first = [change(1, "ship 🧪 [safe]"), change(1, "break", { breaking: true })];
   const more = [
     change(2, "omitted"),
-    change(2, "z".repeat(2000), { section: "maintenance" }),
+    change(2, "z".repeat(4000), { section: "maintenance" }),
     change(3, "later"),
   ];
   const { body } = fixture([...first, ...more], "github", true);
@@ -131,7 +127,7 @@ void test("repeated PRs across headings and actions stay indivisible; omitted co
 
 void test("reserve footer space before admitting the last otherwise fitting entry", () => {
   const fixed = fixture([change(1, "keep"), change(2, "x")]).body.length;
-  const rows = [change(1, "keep"), change(2, "x".repeat(1 + Math.floor((4000 - fixed) / 2)))];
+  const rows = [change(1, "keep"), change(2, "x".repeat(1 + 3999 - fixed))];
   const full = fixture(rows);
   assert.ok(full.body.length >= 3999);
   assert.ok(full.body.endsWith(range("source")) && !full.body.includes("truncatie"));
@@ -172,4 +168,19 @@ void test("all native compare links are last, even with full release text", () =
     assert.ok(body.endsWith("\n\n---\n\n" + range(provider)));
     assert.equal(body.split("](" + comparisons[provider] + ")").length, 2);
   }
+});
+
+void test("frozen highlights stay concise under truncation and never detach required actions", () => {
+  const { plan, pulls } = fixture(
+    [change(1, "keep"), change(2, "x".repeat(4000)), change(3, "later")],
+    "ado",
+    true,
+  );
+  const summary = "Highlights include “keep” and “later”.";
+  const body = renderProposalBody(plan, pulls, head, summary);
+  assert.ok(body.length <= 4000);
+  assert.ok(body.includes(summary) && body.includes("... en nog 2 PR-merges"));
+  assert.ok(body.includes("- check API") && !body.includes("migrate now"));
+  assert.ok(body.endsWith(range("ado")));
+  assert.equal(renderProposalBody(plan, pulls, head, summary), body);
 });

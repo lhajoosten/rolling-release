@@ -144,6 +144,8 @@ Source identity diagnostics consume runner evidence from `TSS_REPO`, `TANSTACK_S
 
 [Optional AI normalization](docs/v2/optional-normalization.md) defaults off. There is no CLI model switch or built-in API key variable. An independently authorized caller supplies the TanStack AI adapter, provider identifier, verified model list and request budget. The preferred model identifier is `gpt-6-luna` only if available. Keep provider inference credentials in that caller's secret manager. Hosted use requires independently authorized BYOK. Never forward a personal Codex session or subscription. Ordinary planning and frozen replay need no AI credential.
 
+Draft descriptions use a short deterministic summary by default. A trusted host can opt into [reviewed AI-assisted highlights](docs/v2/optional-normalization.md#optional-draft-highlights). The proposal retains the approved selection for replay.
+
 ## Preserved deterministic behavior
 
 The pure V1.3.3 release core remains under `src/domain/`:

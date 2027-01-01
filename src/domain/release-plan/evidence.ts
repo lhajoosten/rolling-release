@@ -1,3 +1,4 @@
+import { parseDraftSummaryReceipt } from "./draft-summary.ts";
 import { repositoryIdentity, branchIdentity } from "./identity.ts";
 import { decodeNormalizations } from "./normalization.ts";
 import { isFullGitObjectId } from "../git/object-id.ts";
@@ -236,10 +237,22 @@ function evidenceProvider(provider: unknown) {
   return provider;
 }
 
+function optionalEvidence(data: Record<string, unknown>) {
+  return {
+    ...(Object.hasOwn(data, "normalizations")
+      ? { normalizations: decodeNormalizations(data.normalizations) }
+      : {}),
+    ...(Object.hasOwn(data, "draftSummary")
+      ? { draftSummary: parseDraftSummaryReceipt(data.draftSummary) ?? null }
+      : {}),
+  };
+}
+
 export function parseReleasePlanEvidence(value: unknown): ReleasePlanEvidence {
-  const hasRecords = Object.hasOwn(record(value, "evidence"), "normalizations");
-  const data = exact(value, "evidence", [
-    ...(hasRecords ? ["normalizations"] : []),
+  const raw = record(value, "evidence");
+  const optional = ["normalizations", "draftSummary"].filter((key) => Object.hasOwn(raw, key));
+  const data = exact(raw, "evidence", [
+    ...optional,
     "schema",
     "repository",
     "provider",
@@ -282,7 +295,7 @@ export function parseReleasePlanEvidence(value: unknown): ReleasePlanEvidence {
 
   return {
     schema: 1,
-    ...(hasRecords ? { normalizations: decodeNormalizations(data.normalizations) } : {}),
+    ...optionalEvidence(data),
     repository: repository(data.repository, "repository"),
     provider,
     releaseBranch: "main",

@@ -55,7 +55,17 @@ export interface NativePullRequestEvidence {
   readonly requiredAction: string | null;
 }
 
+export interface DraftSummaryReceipt {
+  readonly schema: 1;
+  readonly policy: "rr-draft-highlights-v1";
+  readonly planDigest: string;
+  readonly modelProvider: string;
+  readonly model: string;
+  readonly selected: readonly number[];
+}
+
 export interface ReleasePlanEvidence {
+  readonly draftSummary?: DraftSummaryReceipt | null;
   readonly normalizations?: readonly FrozenSubject[];
   readonly schema: 1;
   readonly repository: string;

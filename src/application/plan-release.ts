@@ -136,8 +136,9 @@ function normalizeEvidence(evidence: ReleasePlanEvidence | null): unknown {
   if (evidence === null) return null;
   const published = new Map<string, ReleasePlanEvidence["publishedReleases"][number]>();
   for (const release of evidence.publishedReleases) published.set(canonicalJson(release), release);
+  const { draftSummary: _draftSummary, ...authority } = evidence;
   return {
-    ...evidence,
+    ...authority,
     publishedReleases: [...published.values()].toSorted((left, right) => {
       if (left.tag !== right.tag) return left.tag < right.tag ? -1 : 1;
       if (left.targetOid !== right.targetOid) return left.targetOid < right.targetOid ? -1 : 1;

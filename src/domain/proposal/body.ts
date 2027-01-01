@@ -3,7 +3,11 @@ import type {
   PlannedReleasePlan,
   ReleasePlanChange,
 } from "../release-plan/model.ts";
-import { renderPullRequestNotes, selectRequiredActions } from "../release-plan/planner.ts";
+import {
+  defaultDraftSummary,
+  renderPullRequestNotes,
+  selectRequiredActions,
+} from "../release-plan/planner.ts";
 
 const limit = 4000;
 type BodyPlan = Pick<
@@ -53,17 +57,19 @@ function footer(count: number, link: string): string {
 }
 
 // The description is a view of the generated notes, never a publication input.
-// Re-render a prefix of complete PRs so headings, summary and required actions agree.
+// Re-render a prefix of complete PRs so headings and required actions agree.
 export function renderProposalBody(
   plan: BodyPlan,
   pulls: readonly Pick<NativePullRequestEvidence, "number" | "requiredAction">[],
   head: string,
+  draftSummary = defaultDraftSummary(plan.changes),
 ): string {
   if (!plan.changes.length) throw new Error("Cannot represent a bounded changelog description.");
   const render = (changes: readonly ReleasePlanChange[]) =>
     renderPullRequestNotes({
       ...plan,
       changes,
+      draftSummary,
       requiredActions: selectRequiredActions(pulls, changes),
     });
   const full = withVersion(plan, render(plan.changes));

@@ -1,3 +1,4 @@
+import type { DraftSummaryReceipt } from "../release-plan/model.ts";
 import type { GitObjectFormat } from "../git/object-id.ts";
 import type { ReleasePlanProvider } from "../release-plan/model.ts";
 
@@ -112,6 +113,7 @@ export interface ProposalEcosystemValidation {
 
 /** The reproducible proposal manifest binding plan, inputs, allowlist and complete tree. */
 export interface ProposalManifest {
+  readonly draftSummary?: DraftSummaryReceipt;
   readonly schemaVersion: 1;
   readonly command: "propose";
   readonly mode: "generate";

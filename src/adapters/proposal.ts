@@ -1,3 +1,4 @@
+import { proposalDraftSummary } from "../domain/release-plan/draft-summary.ts";
 import { isUtf8 } from "node:buffer";
 import { createHash } from "node:crypto";
 import { getStaticTOMLValue, parseTOML } from "toml-eslint-parser";
@@ -878,11 +879,14 @@ async function publishResult(
 ): Promise<ReleaseProposalResult> {
   const { files, sourceRevision } = tree;
   const { signal, outputPath, input } = options;
-  const resultDigest = digest(manifest);
+  const { receipt, text } = proposalDraftSummary(input.plan, input.evidence.draftSummary);
+  const finalManifest = receipt ? { ...manifest, draftSummary: receipt } : manifest;
+  const resultDigest = digest(finalManifest);
   const pullRequestBody = renderProposalBody(
     input.plan,
     input.evidence.pullRequests,
     manifest.head,
+    text,
   );
   if (signal?.aborted) return blocked("GENERATION_CANCELLED");
   if (outputPath !== null) {
@@ -898,7 +902,7 @@ async function publishResult(
   }
   return {
     status: "proposed",
-    manifest,
+    manifest: finalManifest,
     digest: resultDigest,
     pullRequestBody,
   };
