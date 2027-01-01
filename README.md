@@ -2,6 +2,8 @@
 
 Rolling Release turns merged pull requests into one reviewable proposal for the next stable version. It reads Git history, derives the version from PR titles, and updates the changelog, manifests and lockfiles together. **A maintainer approves publication by merging the release proposal.**
 
+**V2 preview:** [v2.0.0-rc.3](https://source.tanstack.com/@lhajoosten/rolling-release/releases/tag/v2.0.0-rc.3) is available for isolated evaluation. See the [RC3 quickstart and vendor examples](docs/v2-prerelease.md). V1.3.3 remains stable.
+
 ![Rolling Release prepares a release PR with a changelog and tags the merged commit.](docs/assets/rolling-release-header.webp)
 
 [Publish a container](docs/source-self-consumer.md#docker-hub) | [Docker Hub versions](https://hub.docker.com/r/lhajoosten/rolling-release/tags) | [Source releases](https://source.tanstack.com/@lhajoosten/rolling-release/releases)
@@ -22,9 +24,9 @@ docker pull lhajoosten/rolling-release:v1.3.3
 
 ## Choose a provider
 
-| Provider        | Proposal and authentication                                                                                                      | Publication                                                            |
-| --------------- | -------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| GitHub Actions  | The release GitHub App maintains the release PR. Configure the app credentials in Actions.                                       | GitHub tag and release, with optional image publication to GHCR.       |
+| Provider        | Proposal and authentication                                                                                                      | Publication                                                              |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| GitHub Actions  | The release GitHub App maintains the release PR. Configure the app credentials in Actions.                                       | GitHub tag and release, with optional image publication to GHCR.         |
 | TanStack Source | In this repository, a protected CI job creates a draft with the native job identity. The branch and PR are checked before reuse. | Source tag and release, with separately verified Docker Hub publication. |
 
 ### GitHub Actions
