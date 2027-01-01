@@ -167,6 +167,15 @@ function wrongProposalRefs(
     baseRepo.full_name !== canaryRepository
   );
 }
+function isLatestReview(timestamp: string, previous: JsonObject | undefined) {
+  const time = Date.parse(timestamp);
+  if (!Number.isFinite(time)) throw new Error("A current-head review timestamp is invalid.");
+  return (
+    !previous ||
+    time >= Date.parse(typeof previous.submitted_at === "string" ? previous.submitted_at : "")
+  );
+}
+
 export function currentHeadReviewDecision(reviews: unknown[], headSha: string) {
   const latestByReviewer = new Map<number, JsonObject>();
   for (const value of reviews.map((item) => object(item, "pull request review"))) {
@@ -180,13 +189,8 @@ export function currentHeadReviewDecision(reviews: unknown[], headSha: string) {
     )
       continue;
     const id = user.id;
-    const previous = latestByReviewer.get(id);
-    const time = Date.parse(value.submitted_at);
-    const previousTime = Date.parse(
-      typeof previous?.submitted_at === "string" ? previous.submitted_at : "",
-    );
-    if (!Number.isFinite(time)) throw new Error("A current-head review timestamp is invalid.");
-    if (!previous || time >= previousTime) latestByReviewer.set(id, value);
+    if (isLatestReview(value.submitted_at, latestByReviewer.get(id)))
+      latestByReviewer.set(id, value);
   }
   const latest = [...latestByReviewer.values()];
   return {
@@ -346,6 +350,20 @@ function foreignPull(
     baseRepo.full_name !== name
   );
 }
+async function requiredSourceApprovals(get: ApiGet) {
+  const sourceProtection = object(
+    await get("branches/main/protection/required_pull_request_reviews"),
+    "source main required review policy",
+  );
+  const sourceRequiredApprovals = sourceProtection.required_approving_review_count;
+  if (
+    typeof sourceRequiredApprovals !== "number" ||
+    !Number.isSafeInteger(sourceRequiredApprovals) ||
+    sourceRequiredApprovals < 0
+  )
+    throw new Error("The source main review policy could not be read safely.");
+  return sourceRequiredApprovals;
+}
 async function verifySourcePull(
   get: ApiGet,
   sourcePr: number,
@@ -370,17 +388,7 @@ async function verifySourcePull(
   )
     throw new Error("Native source PR readback does not match the exact protected main landing.");
 
-  const sourceProtection = object(
-    await get("branches/main/protection/required_pull_request_reviews"),
-    "source main required review policy",
-  );
-  const sourceRequiredApprovals = sourceProtection.required_approving_review_count;
-  if (
-    typeof sourceRequiredApprovals !== "number" ||
-    !Number.isSafeInteger(sourceRequiredApprovals) ||
-    sourceRequiredApprovals < 0
-  )
-    throw new Error("The source main review policy could not be read safely.");
+  const sourceRequiredApprovals = await requiredSourceApprovals(get);
   await verifyReviewPolicy(get, sourcePr, sourceHeadSha, sourceRequiredApprovals);
 }
 
@@ -592,10 +600,11 @@ export async function resolveCanaryLanding(args: {
   };
 }
 
-async function githubGet(token: string, path: string): Promise<unknown> {
-  const response = await fetch("https://api.github.com/repos/" + repository + "/" + path, {
+async function readEvidence(path: string, token?: string): Promise<unknown> {
+  const repo = token === undefined ? canaryRepository : repository;
+  const response = await fetch("https://api.github.com/repos/" + repo + "/" + path, {
     headers: {
-      authorization: "Bearer " + token,
+      ...(token === undefined ? {} : { authorization: "Bearer " + token }),
       accept: "application/vnd.github+json",
       "x-github-api-version": "2022-11-28",
       "user-agent": "rolling-release-canary-guard",
@@ -603,23 +612,7 @@ async function githubGet(token: string, path: string): Promise<unknown> {
     redirect: "error",
     signal: AbortSignal.timeout(20000),
   });
-  if (!response.ok)
-    throw new Error("GitHub source evidence read failed (" + response.status + ").");
-  return response.json();
-}
-
-async function canaryGet(path: string): Promise<unknown> {
-  const response = await fetch("https://api.github.com/repos/" + canaryRepository + "/" + path, {
-    headers: {
-      accept: "application/vnd.github+json",
-      "x-github-api-version": "2022-11-28",
-      "user-agent": "rolling-release-canary-guard",
-    },
-    redirect: "error",
-    signal: AbortSignal.timeout(20000),
-  });
-  if (!response.ok)
-    throw new Error("Public canary evidence read failed (" + response.status + ").");
+  if (!response.ok) throw new Error("GitHub evidence read failed (" + response.status + ").");
   return response.json();
 }
 
@@ -656,20 +649,23 @@ async function main() {
     expectedSourcePr: process.env.RR_V2_CANARY_SOURCE_PR,
     image: process.env.RR_V2_CANARY_IMAGE,
     setupValues: setupFromEnvironment(),
-    getSource: (path) => githubGet(token, path),
-    getCanary: canaryGet,
+    getSource: (path) => readEvidence(path, token),
+    getCanary: (path) => readEvidence(path),
   });
 
   if (
     mode === "bridge" &&
     (await hasExistingCanaryDispatch(
-      (path) => githubGet(token, path),
+      (path) => readEvidence(path, token),
       landing.sourcePr,
       landing.sourceHeadSha,
     ))
   )
     throw new Error("A canary draft dispatch already exists for this exact source head.");
 
+  await writeOutputs(landing);
+}
+async function writeOutputs(landing: CanaryLanding) {
   const outputPath = process.env.GITHUB_OUTPUT ?? "";
   if (!outputPath) throw new Error("GitHub Actions output path is missing.");
   await appendFile(
