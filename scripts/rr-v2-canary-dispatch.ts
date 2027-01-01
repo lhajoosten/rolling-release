@@ -123,7 +123,7 @@ function contextIsProtectedMain(context: JsonObject) {
     throw new Error("The canary trigger is not running on protected Rolling Release main.");
 }
 
-export function reviewApproversOnHead(reviews: unknown[], headSha: string): string[] {
+export function currentHeadReviewDecision(reviews: unknown[], headSha: string) {
   const latestByReviewer = new Map<number, JsonObject>();
   for (const value of reviews.map((item) => object(item, "pull request review"))) {
     const user = object(value.user, "review user");
@@ -142,12 +142,21 @@ export function reviewApproversOnHead(reviews: unknown[], headSha: string): stri
     const previousTime = Date.parse(
       typeof previous?.submitted_at === "string" ? previous.submitted_at : "",
     );
+    if (!Number.isFinite(time)) throw new Error("A current-head review timestamp is invalid.");
     if (!previous || time >= previousTime) latestByReviewer.set(id, value);
   }
-  return [...latestByReviewer.values()]
-    .filter((review) => review.state === "APPROVED")
-    .map((review) => String(object(review.user, "review user").login))
-    .toSorted();
+  const latest = [...latestByReviewer.values()];
+  return {
+    approvers: latest
+      .filter((review) => review.state === "APPROVED")
+      .map((review) => String(object(review.user, "review user").login))
+      .toSorted(),
+    hasCurrentHeadChangesRequested: latest.some((review) => review.state === "CHANGES_REQUESTED"),
+  };
+}
+
+export function reviewApproversOnHead(reviews: unknown[], headSha: string): string[] {
+  return currentHeadReviewDecision(reviews, headSha).approvers;
 }
 
 export function requireReviewPolicy(
@@ -157,13 +166,10 @@ export function requireReviewPolicy(
 ): string[] {
   if (!Number.isSafeInteger(requiredApprovals) || requiredApprovals < 0)
     throw new Error("Invalid native required-review count.");
-  const approvers = reviewApproversOnHead(reviews, headSha);
-  const hasOutstandingChanges = reviews
-    .map((item) => object(item, "pull request review"))
-    .some((review) => review.commit_id === headSha && review.state === "CHANGES_REQUESTED");
-  if (hasOutstandingChanges || approvers.length < requiredApprovals)
+  const decision = currentHeadReviewDecision(reviews, headSha);
+  if (decision.hasCurrentHeadChangesRequested || decision.approvers.length < requiredApprovals)
     throw new Error("The exact PR head lacks approvals required by native policy.");
-  return requiredApprovals === 0 ? [] : approvers.slice(0, requiredApprovals);
+  return requiredApprovals === 0 ? [] : decision.approvers.slice(0, requiredApprovals);
 }
 
 export function normalizeNativeSquashMessage(

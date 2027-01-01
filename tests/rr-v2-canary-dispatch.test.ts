@@ -5,6 +5,7 @@ import { parseDocument } from "yaml";
 import {
   dispatchRunName,
   hasExistingCanaryDispatch,
+  currentHeadReviewDecision,
   normalizeNativeSquashMessage,
   requireReviewPolicy,
   resolveCanaryLanding,
@@ -410,6 +411,25 @@ void test("native review policy allows zero-review test-canary merges and retain
   );
 });
 
+void test("reports only unresolved current-head changes-requested reviews", () => {
+  const decision = currentHeadReviewDecision(
+    [
+      review(headSha, "CHANGES_REQUESTED", "2027-01-01T15:30:00Z"),
+      review(headSha, "APPROVED", "2027-01-01T15:45:00Z"),
+      review("7".repeat(40), "CHANGES_REQUESTED", "2027-01-01T15:50:00Z"),
+      review(headSha, "CHANGES_REQUESTED", "2027-01-01T16:00:00Z", {
+        user: { id: 356902848, login: "rolling-release-log[bot]", type: "Bot" },
+      }),
+    ],
+    headSha,
+  );
+  assert.deepEqual(decision.approvers, ["lhajoosten"]);
+  assert.equal(decision.hasCurrentHeadChangesRequested, false);
+
+  const unresolved = currentHeadReviewDecision([review(headSha, "CHANGES_REQUESTED")], headSha);
+  assert.equal(unresolved.hasCurrentHeadChangesRequested, true);
+});
+
 void test("refuses to proceed if the native canary main review rule changes", async () => {
   await assert.rejects(
     resolveCanaryLanding(
@@ -541,7 +561,8 @@ void test("workflow files use the protected merge bridge, exact gate before App 
   assert.match(publication, /RR_CANARY_SEED_SUBJECT/u);
   assert.match(publication, /RR_CANARY_CANDIDATE_PR/u);
   assert.match(harness, /required_approving_review_count/u);
-  assert.match(harness, /requiredApprovals === 0\) return \[\]/u);
+  assert.match(harness, /currentHeadReviewDecision\(reviews, record\.head\)/u);
+  assert.match(harness, /hasCurrentHeadChangesRequested/u);
   assert.ok(
     publication.indexOf("Verify the merged source PR and approved image") <
       publication.indexOf("Mint a short-lived token"),

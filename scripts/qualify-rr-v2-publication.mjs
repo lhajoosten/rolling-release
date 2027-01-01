@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
-import { normalizeNativeSquashMessage } from "./rr-v2-canary-dispatch.ts";
+import {
+  currentHeadReviewDecision,
+  normalizeNativeSquashMessage,
+} from "./rr-v2-canary-dispatch.ts";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -383,6 +386,10 @@ async function publish(record, text) {
     botLogin,
     "Squash author must be the installed GitHub App",
   );
+  assert.equal(attribution.author?.type, "Bot", "Squash author must be a native GitHub bot");
+  assert.equal(pr.user?.id, botId, "Proposal PR author must resolve to the installed GitHub App");
+  assert.equal(pr.user?.login, botLogin, "Proposal PR author must be the installed GitHub App");
+  assert.equal(pr.user?.type, "Bot", "Proposal PR author must be a native GitHub bot");
   assert.equal(
     attribution.commit.author.name,
     botLogin,
@@ -402,30 +409,27 @@ async function publish(record, text) {
   const actual = await gitPort.readCommit(sha);
   assert.ok(actual && /^[a-f0-9]{40}$/.test(sha));
   assert.equal(actual.authorEmail, botEmail, "Git landing must retain the native App author email");
-  async function approvals() {
+  async function reviewDecision() {
     const reviews = await api("/pulls/" + pr.number + "/reviews?per_page=100");
     assert.ok(reviews.length < 100);
-    if (requiredApprovals === 0) return [];
-    const latestByReviewer = new Map();
-    for (const review of reviews) {
-      if (
-        review.commit_id !== record.head ||
-        review.user?.type !== "User" ||
-        !["APPROVED", "CHANGES_REQUESTED", "DISMISSED"].includes(review.state)
-      )
-        continue;
-      const previous = latestByReviewer.get(review.user.id);
-      if (!previous || Date.parse(review.submitted_at) >= Date.parse(previous.submitted_at))
-        latestByReviewer.set(review.user.id, review);
-    }
-    const current = [...latestByReviewer.values()].filter((review) => review.state === "APPROVED");
-    assert.ok(current.length >= requiredApprovals, "Required current-head approvals are missing");
-    return current
-      .slice(0, requiredApprovals)
-      .map((review) => ({ actor: review.user.login, sha: record.head }));
+    const decision = currentHeadReviewDecision(reviews, record.head);
+    assert.equal(
+      decision.hasCurrentHeadChangesRequested,
+      false,
+      "An unresolved current-head CHANGES_REQUESTED review blocks publication",
+    );
+    assert.ok(
+      decision.approvers.length >= requiredApprovals,
+      "Required current-head approvals are missing",
+    );
+    return decision;
   }
-  const approvalEvidence = await approvals();
+  const review = await reviewDecision();
+  const approvalEvidence = review.approvers
+    .slice(0, requiredApprovals)
+    .map((actor) => ({ actor, sha: record.head }));
   const landing = {
+    provider: "github",
     repository,
     base: "main",
     sha,
@@ -445,18 +449,40 @@ async function publish(record, text) {
     requiredApprovals,
     approvals: approvalEvidence,
     dismissedApprovals: false,
+    github: {
+      pullRequestNumber: pr.number,
+      squashMessage: proof.message,
+      pullRequestAuthor: {
+        id: pr.user.id,
+        login: pr.user.login,
+        type: pr.user.type,
+      },
+      commitAuthor: {
+        id: attribution.author.id,
+        login: attribution.author.login,
+        type: attribution.author.type,
+        name: attribution.commit.author.name,
+        email: attribution.commit.author.email,
+      },
+      hasCurrentHeadChangesRequested: review.hasCurrentHeadChangesRequested,
+    },
   };
   async function authority() {
-    await verifyProtection();
     const live = await pull(pr.number);
+    const policy = await verifyProtection();
+    const reviews = await reviewDecision();
     return (
       (await currentMain()) === sha &&
       live.merged &&
       live.merge_commit_sha === sha &&
       live.head.sha === record.head &&
+      live.user?.id === botId &&
+      live.user?.login === botLogin &&
+      live.user?.type === "Bot" &&
       user(live.merged_by) &&
-      (await verifyProtection()) === requiredApprovals &&
-      (await approvals()).length === requiredApprovals
+      policy === requiredApprovals &&
+      !reviews.hasCurrentHeadChangesRequested &&
+      reviews.approvers.length >= requiredApprovals
     );
   }
   const assets = Object.fromEntries([
