@@ -1,5 +1,13 @@
 # Changelog
 
+## v2.0.0-rc.6
+
+Experimental prerelease for isolated canaries. V1.3.3 remains stable.
+
+- Insert each release under the existing changelog title, ahead of prior releases. Use the `Release: vX.Y.Z - (YYYY-MM-DD)` heading and end the entry with a link to the native tag comparison.
+- Summarize changes by category while keeping the complete change list and history. The same captured inputs reproduced identical proposals across GitHub, Source, and Azure Repos.
+- Carry the protected GitHub App canary workflow into Source. The App opened the draft and reused it on replay. [#327](https://source.tanstack.com/@lhajoosten/rolling-release/pull/327)
+
 ## v2.0.0-rc.5
 
 Experimental prerelease for isolated canaries. V1.3.3 remains stable.
