@@ -1,10 +1,11 @@
+import { releaseComparison, releaseHeading, repositoryUrl } from "../release-plan/changelog.ts";
 import type {
   NativePullRequestEvidence,
   PlannedReleasePlan,
   ReleasePlanChange,
 } from "../release-plan/model.ts";
 import {
-  defaultDraftSummary,
+  defaultReleaseSummary,
   renderPullRequestNotes,
   selectRequiredActions,
 } from "../release-plan/planner.ts";
@@ -15,17 +16,6 @@ type BodyPlan = Pick<
   "repository" | "provider" | "version" | "baseline" | "notes" | "date" | "changes"
 >;
 
-function repositoryUrl(plan: BodyPlan): string {
-  const path = plan.repository.split("/").map(encodeURIComponent);
-  if (plan.provider === "ado") {
-    const [org, project, repo] = path;
-    return `https://dev.azure.com/${org}/${project}/_git/${repo}`;
-  }
-  const origin =
-    plan.provider === "github" ? "https://github.com/" : "https://source.tanstack.com/@";
-  return `${origin}${path.join("/")}`;
-}
-
 function changelogUrl(plan: BodyPlan, head: string): string {
   const repo = repositoryUrl(plan);
   return plan.provider === "ado"
@@ -33,19 +23,11 @@ function changelogUrl(plan: BodyPlan, head: string): string {
     : `${repo}/blob/${head}/CHANGELOG.md`;
 }
 
-function comparison(plan: BodyPlan, previous: string) {
-  const repo = repositoryUrl(plan);
-  const range = `v${previous}...v${plan.version}`;
-  const url =
-    plan.provider === "ado"
-      ? `${repo}/branchCompare?baseVersion=GTv${previous}&targetVersion=GTv${plan.version}&_a=files`
-      : `${repo}/compare/${range}`;
-  return `[${range}](${url})`;
-}
-
 function withVersion(plan: BodyPlan, text: string): string {
   const previous = plan.baseline?.version;
-  return previous ? text.trimEnd() + "\n\n---\n\n" + comparison(plan, previous) : text.trimEnd();
+  return previous
+    ? text.trimEnd() + "\n\n---\n\n" + releaseComparison(plan, previous)
+    : text.trimEnd();
 }
 
 function footer(count: number, link: string): string {
@@ -62,7 +44,7 @@ export function renderProposalBody(
   plan: BodyPlan,
   pulls: readonly Pick<NativePullRequestEvidence, "number" | "requiredAction">[],
   head: string,
-  draftSummary = defaultDraftSummary(plan.changes),
+  draftSummary = defaultReleaseSummary(plan.changes),
 ): string {
   if (!plan.changes.length) throw new Error("Cannot represent a bounded changelog description.");
   const render = (changes: readonly ReleasePlanChange[]) =>
@@ -77,10 +59,7 @@ export function renderProposalBody(
 
   const link = changelogUrl(plan, head);
   const groups = Map.groupBy(plan.changes, (change) => change.pullRequest);
-  let best = withVersion(
-    plan,
-    `# [v${plan.version}] - [${plan.date}]\n\n` + footer(groups.size, link),
-  );
+  let best = withVersion(plan, `# ${releaseHeading(plan)}\n\n` + footer(groups.size, link));
   if (best.length > limit) throw new Error("Cannot represent a bounded changelog description.");
   const included: ReleasePlanChange[] = [];
   let remaining = groups.size;

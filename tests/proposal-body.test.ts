@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { insertChangelogSection } from "../src/domain/release-plan/changelog.ts";
 import { renderProposalBody } from "../src/domain/proposal/body.ts";
 import { renderReleaseNotes } from "../src/domain/release-plan/planner.ts";
 import type { ReleasePlanChange, ReleasePlanProvider } from "../src/domain/release-plan/model.ts";
@@ -62,7 +63,7 @@ function fixture(
 void test("show the release heading once, then summary, changes and a final comparison", () => {
   const { plan, pulls, body } = fixture([change(1, "héllo 🧪")]);
   const expected = [
-    "# [v1.3.0] - [2026-12-31]",
+    "# Release: v1.3.0 - (2026-12-31)",
     "### Summary",
     "This release includes 1 feature.",
     "---",
@@ -71,7 +72,7 @@ void test("show the release heading once, then summary, changes and a final comp
     "- feat(api): héllo 🧪 ([#1](https://source.tanstack.com/@org/repo/pull/1), by [@pat](https://source.tanstack.com/@pat))",
   ].join("\n\n");
   assert.equal(body, expected + "\n\n---\n\n" + range("source"));
-  assert.ok(plan.notes.startsWith("[v1.3.0] - [2026-12-31]\n\n---\n\n## Summary"));
+  assert.ok(plan.notes.startsWith("## Release: v1.3.0 - (2026-12-31)\n\n---\n\n### Summary"));
   assert.equal(
     renderProposalBody(
       { ...plan, baseline: { ...baseline, kind: "start-sha", version: null } },
@@ -95,7 +96,7 @@ void test("exactly 4000 UTF-16 units fit, one more unit omits even a single over
   assert.ok(over.body.length <= 4000);
   assert.ok(over.body.includes("... en nog 1 PR-merge "));
   assert.ok(!over.body.includes("🎯"));
-  assert.ok(over.body.startsWith("# [v1.3.0] - [2026-12-31]\n\n... en nog"));
+  assert.ok(over.body.startsWith("# Release: v1.3.0 - (2026-12-31)\n\n... en nog"));
 });
 
 void test("repeated PRs across headings and actions stay indivisible; omitted count is unique", () => {
@@ -183,4 +184,31 @@ void test("frozen highlights stay concise under truncation and never detach requ
   assert.ok(body.includes("- check API") && !body.includes("migrate now"));
   assert.ok(body.endsWith(range("ado")));
   assert.equal(renderProposalBody(plan, pulls, head, summary), body);
+});
+
+void test("changelog notes close with the previous and current native tag comparison", () => {
+  for (const provider of ["source", "github", "ado"] as const) {
+    const { plan, body } = fixture([change(1, "export rows")], provider, true);
+    const notes = renderReleaseNotes({
+      ...plan,
+      previousVersion: baseline.version,
+      requiredActions: [{ pullRequest: 1, action: "check API" }],
+    });
+    assert.ok(notes.endsWith("**Full changelog**: " + range(provider) + "\n"));
+    assert.match(notes, /### Required actions[\s\S]+check API[\s\S]+\*\*Full changelog\*\*/u);
+    assert.ok(body.endsWith(range(provider)));
+    assert.doesNotMatch(body, /Full changelog/u);
+  }
+});
+
+void test("insert before a real release heading while keeping the title, preamble, and older section", () => {
+  const section = "## Release: v1.3.0 - (2026-12-31)\n\nNew notes.\n";
+  const preamble = "# Changelog\n\nExample format:\n\n```markdown\n## v8.7.6\n````\n\n";
+  const older = "## Release: v1.2.3 - (2026-12-30)\n\nExisting notes.\n";
+  assert.equal(
+    insertChangelogSection(preamble + older, section),
+    preamble + section + "\n" + older,
+  );
+  assert.equal(insertChangelogSection("# Changelog", section), "# Changelog\n\n" + section);
+  assert.equal(insertChangelogSection(null, section), "# Changelog\n\n" + section);
 });

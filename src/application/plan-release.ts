@@ -1,3 +1,4 @@
+import { insertChangelogSection } from "../domain/release-plan/changelog.ts";
 import { renderSubject } from "../domain/release-plan/normalization.ts";
 import { createHash } from "node:crypto";
 
@@ -993,7 +994,6 @@ function renderPlan(
   baseline: Baseline,
   membership: Membership,
 ): ReleasePlanResult {
-  const { historicalChangelog } = facts;
   const bump = membership.changes.reduce<0 | 1 | 2 | 3>(
     (highest, change) => (change.bump > highest ? change.bump : highest),
     0,
@@ -1025,8 +1025,9 @@ function renderPlan(
     changes: membership.changes,
     requiredActions: membership.requiredActions,
     provider: facts.provider,
+    previousVersion: baseline.version,
   });
-  const changelog = historicalChangelog === null ? notes : `${notes}\n${historicalChangelog}`;
+  const changelog = insertChangelogSection(facts.historicalChangelog, notes);
   return finish(facts, {
     status: "planned",
     version,

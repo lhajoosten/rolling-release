@@ -1,3 +1,4 @@
+import { releaseComparison, releaseHeading } from "./changelog.ts";
 import type {
   NativePullRequestEvidence,
   ReleaseChangeSection,
@@ -185,10 +186,6 @@ function entry(
   )}), by [@${escapeLiteral(change.author)}](${authorUrl(change.author, provider)}))`;
 }
 
-function summary(changes: readonly ReleasePlanChange[]): string {
-  return `Approved changes: ${changes.map((change) => escapeLiteral(change.subject)).join("; ")}.`;
-}
-
 const sections: readonly [ReleaseChangeSection, string][] = [
   ["features", "Features"],
   ["bugfixes", "Bugfixes"],
@@ -202,7 +199,7 @@ export function englishList(items: readonly string[]): string {
   return items.slice(0, -1).join(", ") + ", and " + items.at(-1);
 }
 
-export function defaultDraftSummary(changes: readonly ReleasePlanChange[]): string {
+export function defaultReleaseSummary(changes: readonly ReleasePlanChange[]): string {
   const counts = Map.groupBy(changes, (change) => change.section);
   const categories = [
     ["features", "feature", "features"],
@@ -240,10 +237,17 @@ interface NotesInput {
   readonly requiredActions: readonly { readonly pullRequest: number; readonly action: string }[];
   readonly provider?: ReleasePlanProvider;
   readonly draftSummary?: string;
+  readonly previousVersion?: string | null;
 }
 
 export function renderReleaseNotes(input: NotesInput): string {
-  return renderNotes(input, "changelog");
+  const notes = renderNotes(input, "changelog");
+  if (!input.previousVersion) return notes;
+  const comparison = releaseComparison(
+    { ...input, provider: input.provider ?? "source" },
+    input.previousVersion,
+  );
+  return notes + "\n**Full changelog**: " + comparison + "\n";
 }
 
 export function renderPullRequestNotes(input: NotesInput): string {
@@ -251,16 +255,22 @@ export function renderPullRequestNotes(input: NotesInput): string {
 }
 
 function noteHeadings(input: NotesInput, layout: "changelog" | "proposal") {
-  const title = `[v${input.version}] - [${input.date}]`;
+  const title = releaseHeading(input);
   return layout === "proposal"
     ? [
         "# " + title,
         "### Summary",
-        escapeLiteral(input.draftSummary ?? defaultDraftSummary(input.changes)),
+        escapeLiteral(input.draftSummary ?? defaultReleaseSummary(input.changes)),
         "---",
         "### What changed:",
       ]
-    : [title, "---", "## Summary", summary(input.changes), "## What changed"];
+    : [
+        "## " + title,
+        "---",
+        "### Summary",
+        defaultReleaseSummary(input.changes),
+        "### What changed",
+      ];
 }
 
 function renderNotes(input: NotesInput, layout: "changelog" | "proposal"): string {
@@ -268,13 +278,12 @@ function renderNotes(input: NotesInput, layout: "changelog" | "proposal"): strin
   const breaking = input.changes.filter((change) => change.breaking);
   const ordinary = input.changes.filter((change) => !change.breaking);
   const content = noteHeadings(input, layout);
-  const level = layout === "proposal" ? "###" : "##";
 
   for (const [section, heading] of sections) {
     const entries = ordinary.filter((change) => change.section === section);
     if (entries.length === 0) continue;
     content.push(
-      `${level}# ${heading}\n\n${entries.map((change) => entry(input.repository, change, provider)).join("\n")}`,
+      `#### ${heading}\n\n${entries.map((change) => entry(input.repository, change, provider)).join("\n")}`,
     );
   }
   if (breaking.length > 0)
@@ -285,7 +294,7 @@ function renderNotes(input: NotesInput, layout: "changelog" | "proposal"): strin
     );
   if (input.requiredActions.length > 0)
     content.push(
-      `${level} Required actions\n\n${input.requiredActions
+      `### Required actions\n\n${input.requiredActions
         .map(
           ({ pullRequest, action }) =>
             `- ${escapeLiteral(action)} ([#${String(pullRequest)}](${pullRequestUrl(

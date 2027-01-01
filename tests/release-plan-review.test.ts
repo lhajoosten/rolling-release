@@ -949,11 +949,8 @@ void test("[RR-007] Given fixed presentation, When rendered, Then date separator
 
   assert.equal(result.status, "planned");
   if (result.status !== "planned") return;
-  assert.match(result.notes, /^\[v0\.1\.0\] - \[2026-12-30\]\n\n---\n\n## Summary\n/u);
-  assert.match(
-    result.notes,
-    /Approved changes: feat\(export\): add CSV export; fix\(export\): retain settings\./u,
-  );
+  assert.ok(result.notes.startsWith("## Release: v0.1.0 - (2026-12-30)\n\n---\n\n### Summary\n"));
+  assert.match(result.notes, /This release includes 1 feature and 1 fix\./u);
   assert.match(result.notes, /feat\(export\): add CSV export/u);
   assert.match(result.notes, /fix\(export\): retain settings/u);
   assert.doesNotMatch(result.notes, /This release contains/u);

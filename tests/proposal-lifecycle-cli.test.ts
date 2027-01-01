@@ -144,11 +144,12 @@ void test("M4 public CLI replay creates one controlled draft and reuses the iden
     assert.ok(request);
     assert.ok(
       request.pullRequestBody.startsWith(
-        "# " + request.record.body.split("\n")[0] + "\n\n### Summary\n\n",
+        request.record.body.split("\n")[0]?.replace(/^## /u, "# ") + "\n\n### Summary\n\n",
       ),
     );
     assert.ok(request.pullRequestBody.includes("\n\n---\n\n### What changed:\n\n#### "));
     const range = "v" + String(request.record.baseline.version) + "...v" + request.record.version;
+    assert.ok(request.record.body.includes("**Full changelog**: [" + range + "]("));
     assert.ok(
       request.pullRequestBody.endsWith(
         "\n\n---\n\n[" +

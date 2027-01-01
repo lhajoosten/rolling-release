@@ -1,0 +1,132 @@
+name: Qualify Rolling Release App
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: rolling-release-app-canary
+  cancel-in-progress: false
+
+jobs:
+  preview:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'lhajoosten/rolling-release' &&
+      github.repository_id == '1449550207' &&
+      github.ref == 'refs/heads/main' &&
+      github.ref_protected &&
+      github.actor_id == '168067651' &&
+      github.triggering_actor == 'lhajoosten'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Mint a token for the public canary
+        id: app
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        with:
+          app-id: "5768204"
+          private-key: ${{ secrets.ROLLING_RELEASE_PRIVATE_KEY }}
+          owner: lhajoosten
+          repositories: rr-v2-qualification
+          permission-contents: read
+          permission-pull-requests: write
+
+      - name: Create or reconcile the one reviewed canary draft
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          set -euo pipefail
+
+          repository=lhajoosten/rr-v2-qualification
+          repository_id=1519669908
+          bot_id=356902848
+          branch=release/next
+          source=08a73300537a8404aa4324f3e3eba836944620fc
+          head=661e13ddf1d15300761538afe99e007766d9eb73
+          tree=e742c267470331bb09ae41d1540fe26fd01b7d35
+          title='chore(release): v0.2.0'
+
+          # Generated offline from the verified RC5 proposal and public fixture.
+          body=$(cat <<'NOTES'
+          # [v0.2.0] - [2026-12-31]
+
+          ### Summary
+
+          This release includes 1 feature and 2 maintenance updates.
+
+          ---
+
+          ### What changed:
+
+          #### Features
+
+          - feat(export): include the fixture total ([#1](https://github.com/lhajoosten/rr-v2-qualification/pull/1), by [@lhajoosten](https://github.com/lhajoosten))
+
+          #### Maintenance
+
+          - ci(canary): verify the repository-scoped workflow identity on demand ([#2](https://github.com/lhajoosten/rr-v2-qualification/pull/2), by [@lhajoosten](https://github.com/lhajoosten))
+          - ci(canary): require the public fixture and protected owner dispatch ([#2](https://github.com/lhajoosten/rr-v2-qualification/pull/2), by [@lhajoosten](https://github.com/lhajoosten))
+
+          ---
+
+          [v0.1.0...v0.2.0](https://github.com/lhajoosten/rr-v2-qualification/compare/v0.1.0...v0.2.0)
+          NOTES
+          )
+
+          gh api --method GET installation/repositories -F per_page=2 |
+            jq -e --arg repo "$repository" --argjson id "$repository_id" '
+              .total_count == 1 and (.repositories |
+              length == 1 and .[0].full_name == $repo and .[0].id == $id)
+            ' > /dev/null
+          gh api "repos/$repository" |
+            jq -e --arg repo "$repository" --argjson id "$repository_id" '
+              .id == $id and .full_name == $repo and
+              .visibility == "public" and .default_branch == "main" and .archived == false
+            ' > /dev/null
+
+          verify_refs() {
+            local actual_base actual_head
+            actual_base=$(gh api "repos/$repository/git/ref/heads/main" --jq .object.sha)
+            actual_head=$(gh api "repos/$repository/git/ref/heads/$branch" --jq .object.sha)
+            [[ "$actual_base" == "$source" && "$actual_head" == "$head" ]]
+          }
+          find_draft() {
+            gh api --method GET "repos/$repository/pulls" \
+              -f state=all -f "head=lhajoosten:$branch" -f base=main -F per_page=2 |
+              jq -er 'if length == 0 then "" elif length == 1 then .[0].number else error("Ambiguous draft history") end'
+          }
+          verify_draft() {
+            gh api "repos/$repository/pulls/$1" |
+              jq -e --arg branch "$branch" --arg head "$head" --arg base "$source" \
+                --arg title "$title" --arg body "$body" --argjson bot "$bot_id" \
+                --argjson repo "$repository_id" --argjson number "$1" '
+                  .number == $number and .state == "open" and .draft and
+                  .user.id == $bot and .user.login == "rolling-release-log[bot]" and
+                  .title == $title and .body == $body and .auto_merge == null and
+                  .head.ref == $branch and .head.sha == $head and .head.repo.id == $repo and
+                  .base.ref == "main" and .base.sha == $base and .base.repo.id == $repo
+                ' > /dev/null
+          }
+
+          verify_refs
+          gh api "repos/$repository/git/commits/$head" |
+            jq -e --arg head "$head" --arg base "$source" --arg tree "$tree" '
+              .sha == $head and .tree.sha == $tree and [.parents[].sha] == [$base]
+            ' > /dev/null
+          number=$(find_draft)
+          outcome=existing
+          if [[ -z "$number" ]]; then
+            verify_refs
+            jq -n --arg branch "$branch" --arg title "$title" --arg body "$body" '
+              {head: $branch, base: "main", title: $title, body: $body, draft: true}
+            ' | gh api --method POST "repos/$repository/pulls" --input - > /dev/null
+            number=$(find_draft)
+            [[ -n "$number" ]]
+            outcome=created
+          fi
+          verify_draft "$number"
+          verify_refs
+          printf 'Verified %s rolling-release-log draft #%s at %s\n' "$outcome" "$number" "$head"

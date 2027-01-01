@@ -135,10 +135,10 @@ void test("Given reviewed SHA-256 evidence, When the plan runs, Then it plans th
   assert.equal(first.repository, repository);
   assert.equal(first.baseline?.kind, "start-sha");
   assert.deepEqual(first.blockers, []);
-  assert.match(first.notes, new RegExp(`^\\[v0\\.1\\.0\\] - \\[${date}\\]\\n`, "u"));
-  assert.match(first.notes, /## Summary/u);
-  assert.match(first.notes, /## What changed/u);
-  assert.match(first.notes, /### Features/u);
+  assert.ok(first.notes.startsWith(`## Release: v0.1.0 - (${date})\n`));
+  assert.match(first.notes, /^### Summary$/mu);
+  assert.match(first.notes, /^### What changed$/mu);
+  assert.match(first.notes, /^#### Features$/mu);
   assert.match(first.notes, /feat\(export\): add CSV export/u);
   assert.match(first.notes, /https:\/\/source\.tanstack\.com\/@acme\/widget\/pull\/41/u);
   assert.match(first.notes, /by \[@alice\]\(https:\/\/source\.tanstack\.com\/@alice\)/u);
@@ -412,7 +412,9 @@ void test("Given malformed evidence, When decoded, Then it fails closed", () => 
 });
 
 void test("Given historical changelog bytes, When the plan runs, Then they are preserved exactly", async () => {
-  const historical = "# Changelog\n\n## v1.2.3\n\n- Released.\n";
+  const olderRelease = "## v1.2.3\r\n\r\n- Released.\r\n";
+  const introduction = "# Changelog\r\n\r\nChanges are listed newest first.\r\n\r\n";
+  const historical = introduction + olderRelease;
   const result = await planRelease(
     ports({
       git: gitPort({
@@ -427,8 +429,11 @@ void test("Given historical changelog bytes, When the plan runs, Then they are p
 
   assert.equal(result.status, "planned");
   if (result.status !== "planned") return;
-  assert.ok(result.changelog?.endsWith(historical));
-  assert.ok(result.changelog?.startsWith("[v0.1.0] - [2026-12-30]\n\n---\n\n## Summary\n"));
+  assert.ok(result.changelog.endsWith(olderRelease));
+  assert.ok(result.changelog.startsWith(introduction + "## Release: v0.1.0 - (2026-12-30)\r\n"));
+  assert.match(result.changelog, /### Summary\r\n/u);
+  assert.match(result.changelog, /### What changed\r\n/u);
+  assert.doesNotMatch(result.changelog, /Full changelog/u);
 });
 
 void test("Given supported conventional subjects, When classified, Then impact and section are exact", () => {
