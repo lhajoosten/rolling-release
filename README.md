@@ -2,6 +2,8 @@
 
 Rolling Release builds a version plan and changelog from verified Git history and merged pull requests. Use the stable release for existing automation and the V2 preview for isolated evaluation.
 
+**V2 preview:** [v2.0.0-rc.4](https://source.tanstack.com/@lhajoosten/rolling-release/releases/tag/v2.0.0-rc.4) is available for isolated evaluation. See the [RC4 quickstart and vendor examples](docs/v2-prerelease.md). V1.3.3 remains stable.
+
 ![Rolling Release prepares a release PR with a changelog and tags the merged commit.](docs/assets/rolling-release-header.webp)
 
 ## Choose a version
