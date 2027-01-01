@@ -1,5 +1,13 @@
 # Changelog
 
+## v2.0.0-rc.3
+
+Experimental prerelease for isolated canaries. V1.3.3 remains the stable release. Keep production consumers on V1.3.3.
+
+- Include the version range and generated changelog in the proposal description. Fit complete pull requests within 4,000 characters and link omitted entries to the proposal commit.
+- Recheck protected main and writer authority before draft creation. Reject conflicting receipts during reconciliation.
+- Hosted draft ownership, independent approval, publication and registry writes remain unqualified.
+
 ## v2.0.0-rc.2
 
 Experimental prerelease for isolated canaries. V1.3.3 remains the stable release. Keep production consumers on V1.3.3.
