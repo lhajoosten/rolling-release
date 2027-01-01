@@ -35,6 +35,7 @@ import { VersionScopeError } from "../domain/proposal/errors.ts";
 import { planVersionUpdates } from "../domain/proposal/version-files.ts";
 import { record } from "../domain/versions/version-adapters.ts";
 import type { VersionScope } from "../domain/proposal/scope.ts";
+import { renderProposalBody } from "../domain/proposal/body.ts";
 import { canonicalJson } from "../domain/release-plan/planner.ts";
 import type { PlannedReleasePlan } from "../domain/release-plan/model.ts";
 import type { ProposalGenerationInput, ProposalPort } from "../ports/proposal.ts";
@@ -576,6 +577,14 @@ function planFiles(
     nextVersion: input.plan.version,
   });
 
+  if (!versions.ok) {
+    throw new ProposalGenerationError(
+      proposalCodeForFailure(versions.failure.kind),
+      versions.failure.detail,
+      versions.failure.path,
+    );
+  }
+
   return versions;
 }
 
@@ -861,11 +870,20 @@ async function publishResult(
   tree: ProposalTree,
   manifest: ProposalManifest,
   expectedChanges: readonly string[],
-  options: { outputPath: string | null; signal: AbortSignal | undefined },
+  options: {
+    outputPath: string | null;
+    signal: AbortSignal | undefined;
+    input: ProposalGenerationInput;
+  },
 ): Promise<ReleaseProposalResult> {
   const { files, sourceRevision } = tree;
-  const { signal, outputPath } = options;
+  const { signal, outputPath, input } = options;
   const resultDigest = digest(manifest);
+  const pullRequestBody = renderProposalBody(
+    input.plan,
+    input.evidence.pullRequests,
+    manifest.head,
+  );
   if (signal?.aborted) return blocked("GENERATION_CANCELLED");
   if (outputPath !== null) {
     const outputFiles = new Map(expectedChanges.map((path) => [path, requiredOutput(files, path)]));
@@ -878,7 +896,12 @@ async function publishResult(
     });
     if (failure) return blocked(failure);
   }
-  return { status: "proposed", manifest, digest: resultDigest };
+  return {
+    status: "proposed",
+    manifest,
+    digest: resultDigest,
+    pullRequestBody,
+  };
 }
 
 async function generate(
@@ -922,14 +945,6 @@ async function generateTree(
     const source = new Map(sourceFiles.map((file) => [file.path, file]));
     const files = outputMap(sourceFiles);
     const versions = planFiles(input, input.plan.baseline.version, sourceFiles, source);
-    if (!versions.ok) {
-      throw new ProposalGenerationError(
-        proposalCodeForFailure(versions.failure.kind),
-        versions.failure.detail,
-        versions.failure.path,
-      );
-    }
-
     prepareFiles(input, versions, source, files);
 
     const nativeValidations = await validateVersions(versions, files, {
@@ -953,7 +968,11 @@ async function generateTree(
       proposalHead,
       nativeValidations,
     });
-    return await publishResult(root, tree, manifest, expectedChanges, { outputPath, signal });
+    return await publishResult(root, tree, manifest, expectedChanges, {
+      outputPath,
+      signal,
+      input,
+    });
   } finally {
     if (temporary !== null)
       await rm(temporary, { recursive: true, force: true }).catch(() => undefined);

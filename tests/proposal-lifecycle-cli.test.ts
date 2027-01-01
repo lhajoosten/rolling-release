@@ -140,6 +140,17 @@ void test("M4 public CLI replay creates one controlled draft and reuses the iden
     const secondProposal = JSON.parse(second.output).proposal;
     assert.deepEqual(secondProposal, firstProposal);
     assert.equal(controlled.creates.length, 1);
+    const request = controlled.creates[0];
+    assert.ok(request);
+    assert.equal(
+      request.pullRequestBody,
+      "## v" +
+        String(request.record.baseline.version) +
+        "...v" +
+        request.record.version +
+        "\n\n" +
+        request.record.body,
+    );
     assert.equal(controlled.current()?.head, firstProposal.head);
   } finally {
     await fixture.cleanup();

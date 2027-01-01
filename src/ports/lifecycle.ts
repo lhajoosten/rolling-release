@@ -11,8 +11,13 @@ export interface ProposalObservationRequest {
   readonly stream: ProposalStream;
 }
 
-export interface ProposalCreateRequest {
+export interface ProposalDraft {
   readonly record: ImmutableProposalRecord;
+  /** Presentation only. The immutable record retains full release notes. */
+  readonly pullRequestBody: string;
+}
+
+export interface ProposalCreateRequest extends ProposalDraft {
   readonly idempotencyKey: string;
 }
 

@@ -17,6 +17,7 @@ import {
   parseConventionalSubject,
   parseStableVersion,
   renderReleaseNotes,
+  selectRequiredActions,
 } from "../domain/release-plan/planner.ts";
 import {
   makeReleasePlanBlocker,
@@ -746,13 +747,7 @@ async function collectMembership(
     if (left.commitSha === right.commitSha) return 0;
     return left.commitSha < right.commitSha ? -1 : 1;
   });
-  const requiredActions = evidence.pullRequests
-    .filter(
-      (pull) =>
-        pull.requiredAction !== null && sorted.some((change) => change.pullRequest === pull.number),
-    )
-    .map((pull) => ({ pullRequest: pull.number, action: pull.requiredAction ?? "" }))
-    .toSorted((left, right) => left.pullRequest - right.pullRequest);
+  const requiredActions = selectRequiredActions(evidence.pullRequests, sorted);
   return { changes: sorted, requiredActions, blockers: [] };
 }
 

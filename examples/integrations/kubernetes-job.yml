@@ -16,8 +16,8 @@ spec:
           type: RuntimeDefault
       containers:
         - name: plan
-          # Replace locally with the verified digest of your own V2 image before applying.
-          image: registry.invalid/rolling-release:replace-with-verified-digest
+          # Published v2.0.0-rc.2, for offline planning only.
+          image: lhajoosten/rolling-release@sha256:360c51fa468f3e5e09b7abc31688cb4327bc60ba2ba7c0c01812364db14546ae
           args:
             - plan
             - --root

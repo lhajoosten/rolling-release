@@ -171,6 +171,7 @@ export interface ProposalReviewRecord {
 }
 
 export interface ProposedReleaseProposal {
+  readonly pullRequestBody: string;
   readonly status: "proposed";
   readonly manifest: ProposalManifest;
   readonly digest: string;

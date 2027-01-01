@@ -16,6 +16,10 @@ import type { ProposalManifest } from "../src/domain/proposal/model.ts";
 import type { PlannedReleasePlan } from "../src/domain/release-plan/model.ts";
 import type { ProposalCreateResult, ProposalLifecyclePort } from "../src/ports/lifecycle.ts";
 
+function draft(record: ImmutableProposalRecord) {
+  return { record, pullRequestBody: "Synthetic review" };
+}
+
 const repository = "acme/widget";
 const baseline = "a".repeat(40);
 const source = "b".repeat(40);
@@ -173,7 +177,7 @@ void test("M4 absent proven state creates once and verifies the exact immutable 
     () => ({ status: "created", proposal: record }),
   );
 
-  const result = await reconcileProposalLifecycle(record, async () => source, created.port);
+  const result = await reconcileProposalLifecycle(draft(record), async () => source, created.port);
 
   assert.equal(result.status, "proposed");
   assert.equal(result.action, "created");
@@ -187,7 +191,7 @@ void test("M4 an existing exact proposal is a no-op and never rewritten", async 
     throw new Error("create must not be called");
   });
 
-  const result = await reconcileProposalLifecycle(record, async () => source, existing.port);
+  const result = await reconcileProposalLifecycle(draft(record), async () => source, existing.port);
 
   assert.equal(result.status, "proposed");
   assert.equal(result.action, "existing");
@@ -201,7 +205,7 @@ void test("M4 a lost create response is reconciled by reading the authoritative 
     () => ({ status: "lost" }),
   );
 
-  const result = await reconcileProposalLifecycle(record, async () => source, lost.port);
+  const result = await reconcileProposalLifecycle(draft(record), async () => source, lost.port);
 
   assert.equal(result.status, "proposed");
   assert.equal(result.action, "existing");
@@ -214,7 +218,7 @@ void test("M4 an unresolved lost response is retryable and cannot cause a blind 
     status: "lost",
   }));
 
-  const result = await reconcileProposalLifecycle(record, async () => source, lost.port);
+  const result = await reconcileProposalLifecycle(draft(record), async () => source, lost.port);
 
   assert.equal(result.status, "blocked");
   assert.equal(result.blockers[0]?.code, "PROPOSAL_WRITE_UNVERIFIED");
@@ -255,7 +259,7 @@ void test("M4 edited, foreign, closed and stale observations fail closed", async
   for (const item of cases) {
     const candidate = port([item.observation], () => ({ status: "created", proposal: record }));
     const result = await reconcileProposalLifecycle(
-      record,
+      draft(record),
       async () => item.currentSource,
       candidate.port,
     );
@@ -276,7 +280,7 @@ void test("M4 disabled or unproven write capabilities never request a mutation",
     },
   );
 
-  const result = await reconcileProposalLifecycle(record, async () => source, disabled.port);
+  const result = await reconcileProposalLifecycle(draft(record), async () => source, disabled.port);
 
   assert.equal(result.status, "blocked");
   assert.equal(result.blockers[0]?.code, "PROPOSAL_WRITE_UNSUPPORTED");
@@ -293,7 +297,7 @@ void test("M4 main movement immediately before creation blocks the write", async
   let index = 0;
 
   const result = await reconcileProposalLifecycle(
-    record,
+    draft(record),
     async () => sources[index++] ?? null,
     candidate.port,
   );
@@ -327,8 +331,8 @@ void test("M4 concurrent owners produce one transition and the other fails close
   };
 
   const results = await Promise.all([
-    reconcileProposalLifecycle(record, async () => source, candidate),
-    reconcileProposalLifecycle(record, async () => source, candidate),
+    reconcileProposalLifecycle(draft(record), async () => source, candidate),
+    reconcileProposalLifecycle(draft(record), async () => source, candidate),
   ]);
 
   assert.equal(results.filter((result) => result.status === "proposed").length, 1);
@@ -342,7 +346,11 @@ void test("M4 denied and unverified writes have distinct retry behavior", async 
     status: "denied",
     detail: "permission denied",
   }));
-  const deniedResult = await reconcileProposalLifecycle(record, async () => source, denied.port);
+  const deniedResult = await reconcileProposalLifecycle(
+    draft(record),
+    async () => source,
+    denied.port,
+  );
   assert.equal(deniedResult.status, "blocked");
   assert.equal(deniedResult.blockers[0]?.code, "PROPOSAL_WRITE_DENIED");
   assert.equal(deniedResult.blockers[0]?.retryable, false);
@@ -352,7 +360,7 @@ void test("M4 denied and unverified writes have distinct retry behavior", async 
     () => ({ status: "created", proposal: record }),
   );
   const unverifiedResult = await reconcileProposalLifecycle(
-    record,
+    draft(record),
     async () => source,
     unverified.port,
   );
@@ -368,7 +376,11 @@ void test("M4 thrown and unknown post-write observations never trigger another m
       throw new Error("lost response");
     },
   );
-  const thrownResult = await reconcileProposalLifecycle(record, async () => source, thrown.port);
+  const thrownResult = await reconcileProposalLifecycle(
+    draft(record),
+    async () => source,
+    thrown.port,
+  );
   assert.equal(thrownResult.status, "proposed");
   assert.equal(thrown.creates.length, 1);
 
@@ -376,7 +388,11 @@ void test("M4 thrown and unknown post-write observations never trigger another m
     [observation({ state: "absent" }), observation({ state: "unknown", detail: "timeout" })],
     () => ({ status: "created", proposal: record }),
   );
-  const unknownResult = await reconcileProposalLifecycle(record, async () => source, unknown.port);
+  const unknownResult = await reconcileProposalLifecycle(
+    draft(record),
+    async () => source,
+    unknown.port,
+  );
   assert.equal(unknownResult.status, "blocked");
   assert.equal(unknownResult.blockers[0]?.code, "PROPOSAL_UNKNOWN");
   assert.equal(unknown.creates.length, 1);
@@ -391,7 +407,7 @@ void test("M4 a post-write source change reports the existing proposal as stale"
   const sources = [source, source, "f".repeat(40)];
   let index = 0;
   const result = await reconcileProposalLifecycle(
-    record,
+    draft(record),
     async () => sources[index++] ?? null,
     candidate.port,
   );
@@ -403,7 +419,7 @@ void test("M4 a post-write source change reports the existing proposal as stale"
 
 void test("M5 missing publication visibility cannot grant another version", async () => {
   const candidate = port([{ state: "absent" }], () => ({ status: "lost" }));
-  const result = await reconcileProposalLifecycle(desired(), async () => source, {
+  const result = await reconcileProposalLifecycle(draft(desired()), async () => source, {
     capabilities: qualified,
     readProtectedHead: async () => source,
     observe: (request) => candidate.port.observe(request),
@@ -425,7 +441,7 @@ void test("M5 a merged release awaiting completion blocks a competing proposal",
     observePublication: async () => ({ pending: true, detail: "tag is missing" }),
   };
 
-  const result = await reconcileProposalLifecycle(record, async () => source, pendingPort);
+  const result = await reconcileProposalLifecycle(draft(record), async () => source, pendingPort);
 
   assert.equal(result.status, "blocked");
   assert.equal(result.blockers[0]?.code, "PUBLICATION_PENDING");
@@ -443,7 +459,7 @@ void test("M4 Source lifecycle adapter exposes only explicit fail-closed outcome
     detail: "Hosted proposal writes are not qualified.",
   });
   assert.deepEqual(
-    await adapter.create({ record, idempotencyKey: proposalIdempotencyKey(record) }),
+    await adapter.create({ ...draft(record), idempotencyKey: proposalIdempotencyKey(record) }),
     { status: "denied", detail: "Hosted proposal writes are not qualified." },
   );
 });
@@ -585,7 +601,7 @@ void test("M4-08 missing or withdrawn protected authority cannot create or reuse
       },
     ]) {
       const candidate = port([state], () => ({ status: "lost" }));
-      const result = await reconcileProposalLifecycle(record, async () => source, {
+      const result = await reconcileProposalLifecycle(draft(record), async () => source, {
         ...candidate.port,
         readProtectedHead: authority,
       });
@@ -601,7 +617,7 @@ void test("M4-04 native main advances during a lost create while the checkout st
   const candidate = port([{ state: "absent" }, { state: "present", proposal: record }], () => ({
     status: "lost",
   }));
-  const result = await reconcileProposalLifecycle(record, async () => source, {
+  const result = await reconcileProposalLifecycle(draft(record), async () => source, {
     ...candidate.port,
     readProtectedHead: async () => (candidate.creates.length === 0 ? source : "f".repeat(40)),
   });
@@ -619,7 +635,7 @@ void test("M4-03 publication beginning before create or during readback prevents
       proposal: record,
     }));
     let reads = 0;
-    const result = await reconcileProposalLifecycle(record, async () => source, {
+    const result = await reconcileProposalLifecycle(draft(record), async () => source, {
       ...candidate.port,
       observePublication: async () => ({ pending: ++reads === transition }),
     });
@@ -635,7 +651,7 @@ void test("M4-08 losing immutable refs during authorization must stop the mutati
   const candidate = port([{ state: "absent" }], () => ({ status: "lost" }));
   const capabilities = { ...qualified };
   let reads = 0;
-  const result = await reconcileProposalLifecycle(record, async () => source, {
+  const result = await reconcileProposalLifecycle(draft(record), async () => source, {
     ...candidate.port,
     capabilities,
     readProtectedHead: async () => {
@@ -661,7 +677,11 @@ void test("M4 a contradictory native draft receipt cannot be hidden by a matchin
         status,
         proposal: { ...record, ...mismatch },
       }));
-      const result = await reconcileProposalLifecycle(record, async () => source, candidate.port);
+      const result = await reconcileProposalLifecycle(
+        draft(record),
+        async () => source,
+        candidate.port,
+      );
       assert.equal(result.status, "blocked");
       assert.equal(result.blockers[0]?.code, "PROPOSAL_CONFLICT");
       assert.equal(candidate.creates.length, 1);

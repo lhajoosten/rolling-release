@@ -1,4 +1,9 @@
-import type { ReleaseChangeSection, ReleasePlanChange, ReleasePlanProvider } from "./model.ts";
+import type {
+  NativePullRequestEvidence,
+  ReleaseChangeSection,
+  ReleasePlanChange,
+  ReleasePlanProvider,
+} from "./model.ts";
 
 export interface ParsedConventionalSubject {
   readonly type: string;
@@ -190,6 +195,17 @@ const sections: readonly [ReleaseChangeSection, string][] = [
   ["documentation", "Documentation"],
   ["maintenance", "Maintenance"],
 ];
+
+export function selectRequiredActions(
+  pulls: readonly Pick<NativePullRequestEvidence, "number" | "requiredAction">[],
+  changes: readonly ReleasePlanChange[],
+) {
+  const numbers = new Set(changes.map((change) => change.pullRequest));
+  return pulls
+    .filter((pull) => pull.requiredAction !== null && numbers.has(pull.number))
+    .map((pull) => ({ pullRequest: pull.number, action: pull.requiredAction ?? "" }))
+    .toSorted((left, right) => left.pullRequest - right.pullRequest);
+}
 
 export function renderReleaseNotes(input: {
   readonly repository: string;

@@ -1,0 +1,150 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { renderProposalBody } from "../src/domain/proposal/body.ts";
+import { renderReleaseNotes } from "../src/domain/release-plan/planner.ts";
+import type { ReleasePlanChange, ReleasePlanProvider } from "../src/domain/release-plan/model.ts";
+
+const head = "c".repeat(40);
+const baseline = {
+  kind: "stable-tag",
+  reference: "v1.2.3",
+  version: "1.2.3",
+  commitSha: "b".repeat(40),
+} as const;
+const range = "## v1.2.3...v1.3.0\n\n";
+function change(
+  pullRequest: number,
+  text: string,
+  extras: Partial<ReleasePlanChange> = {},
+): ReleasePlanChange {
+  return {
+    pullRequest,
+    commitSha: "a".repeat(40),
+    section: "features",
+    subject: "feat(api): " + text,
+    author: "pat",
+    breaking: false,
+    bump: 2,
+    ...extras,
+  };
+}
+function fixture(
+  changes: ReleasePlanChange[],
+  provider: ReleasePlanProvider = "source",
+  action = false,
+) {
+  const input = {
+    repository: provider === "ado" ? "org/project/repo" : "org/repo",
+    provider,
+    date: "2026-12-31",
+    version: "1.3.0",
+    changes,
+  };
+  const requiredActions = action
+    ? [
+        { pullRequest: 1, action: "check API" },
+        { pullRequest: 2, action: "migrate now" },
+      ]
+    : [];
+  const pulls = requiredActions.map((row) => ({
+    number: row.pullRequest,
+    requiredAction: row.action,
+  }));
+  const plan = { ...input, baseline, notes: renderReleaseNotes({ ...input, requiredActions }) };
+  return { body: renderProposalBody(plan, pulls, head), plan, pulls };
+}
+
+void test("a complete release range includes generated notes verbatim, no fictitious initial tag", () => {
+  const { plan, pulls, body } = fixture([change(1, "héllo 🧪")]);
+  assert.equal(body, range + plan.notes);
+  assert.equal(
+    renderProposalBody(
+      { ...plan, baseline: { ...baseline, kind: "start-sha", version: null } },
+      pulls,
+      head,
+    ),
+    "## v1.3.0\n\n" + plan.notes,
+  );
+});
+
+void test("exactly 4000 UTF-16 units fit, one more unit omits even a single oversized merge", () => {
+  const sized = (n: number) => fixture([change(1, "🎯" + "x".repeat(n))], "ado");
+  const need = 4000 - sized(0).body.length;
+  // Each subject appears in both Summary and What changed.
+  const exact =
+    need % 2 === 0
+      ? sized(need / 2)
+      : fixture([change(1, "🎯" + "x".repeat((need - 1) / 2), { author: "patt" })], "ado");
+  assert.equal(exact.body.length, 4000);
+  assert.equal(exact.body, range + exact.plan.notes);
+  const over = fixture(
+    exact.plan.changes.map((c) => ({ ...c, author: c.author + "x" })),
+    "ado",
+  );
+  assert.ok(over.body.length <= 4000);
+  assert.ok(over.body.includes("... en nog 1 PR-merge "));
+  assert.ok(!over.body.includes("🎯"));
+});
+
+void test("repeated PRs across headings and actions stay indivisible; omitted count is unique", () => {
+  const first = [change(1, "ship 🧪 [safe]"), change(1, "break", { breaking: true })];
+  const more = [
+    change(2, "omitted"),
+    change(2, "z".repeat(2000), { section: "maintenance" }),
+    change(3, "later"),
+  ];
+  const { body } = fixture([...first, ...more], "github", true);
+  assert.ok(
+    body.includes("### Features") &&
+      body.includes("**Breaking changes**") &&
+      body.includes("check API"),
+  );
+  assert.equal(body.match(/\[#1\]/gu)?.length, 3);
+  assert.doesNotMatch(body, /omitted|later|migrate now|### Maintenance|\[#2\]/u);
+  assert.equal(body.split("... en nog ").length, 2);
+  assert.ok(
+    body.endsWith(
+      "... en nog 2 PR-merges die wegens truncatie niet konden worden weergegeven, zie [CHANGELOG.md](https://github.com/org/repo/blob/" +
+        head +
+        "/CHANGELOG.md).",
+    ),
+  );
+  assert.ok(body.isWellFormed());
+});
+
+void test("reserve footer space before admitting the last otherwise fitting entry", () => {
+  const fixed = fixture([change(1, "keep"), change(2, "x")]).body.length;
+  const rows = [change(1, "keep"), change(2, "x".repeat(1 + Math.floor((4000 - fixed) / 2)))];
+  const full = fixture(rows);
+  assert.ok(full.body.length >= 3999);
+  assert.equal(full.body, range + full.plan.notes);
+  const { body } = fixture([...rows, change(3, "y".repeat(1000))]);
+  assert.ok(body.includes("keep") && body.includes("nog 2 PR-merges"));
+  assert.ok(body.length <= 4000 && !body.includes("xxx"));
+});
+
+void test("truncated links bind native changelog URLs to the proposal commit, including SHA-256", () => {
+  for (const [provider, url] of [
+    ["source", "https://source.tanstack.com/@org/repo/blob/" + head + "/CHANGELOG.md"],
+    ["github", "https://github.com/org/repo/blob/" + head + "/CHANGELOG.md"],
+    ["ado", "https://dev.azure.com/org/project/_git/repo?path=%2FCHANGELOG.md&version=GC" + head],
+  ] as const) {
+    const { plan, pulls, body } = fixture([change(8, "🧪".repeat(2100))], provider);
+    assert.ok(body.startsWith(range) && body.endsWith("(" + url + ")."));
+    assert.ok(
+      renderProposalBody(plan, pulls, "d".repeat(64)).includes(url.replace(head, "d".repeat(64))),
+    );
+  }
+});
+
+void test("never publish a fabricated omission count or an oversized footer", () => {
+  const { plan, pulls } = fixture([change(1, "x".repeat(4000))]);
+  assert.throws(
+    () => renderProposalBody({ ...plan, changes: [] }, pulls, head),
+    /bounded changelog/u,
+  );
+  assert.throws(
+    () => renderProposalBody({ ...plan, repository: "a/".repeat(2300) }, pulls, head),
+    /bounded changelog/u,
+  );
+});

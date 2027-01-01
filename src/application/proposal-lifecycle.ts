@@ -15,6 +15,7 @@ import {
 import type { ReleaseProposalResult } from "../domain/proposal/model.ts";
 import type {
   ProposalCreateResult,
+  ProposalDraft,
   ProposalLifecyclePort,
   ReleaseLifecyclePorts,
 } from "../ports/lifecycle.ts";
@@ -97,10 +98,11 @@ async function checkAuthority(
  * Reconciles one immutable identity. A lost write is never followed by another create in this call.
  */
 export async function reconcileProposalLifecycle(
-  desired: ImmutableProposalRecord,
+  draft: ProposalDraft,
   currentSource: () => Promise<string | null>,
   port: ProposalLifecyclePort,
 ): Promise<ProposalLifecycleResult> {
+  const desired = draft.record;
   if (!canCreate(port)) return blocked("PROPOSAL_WRITE_UNSUPPORTED");
   if (!port.capabilities.consistentReads) return blocked("PROPOSAL_UNKNOWN");
   const initial = await observe(port, desired);
@@ -120,7 +122,7 @@ export async function reconcileProposalLifecycle(
 
   const changed = await checkAuthority(port, desired);
   if (changed) return changed;
-  const write = await createOnce(port, desired);
+  const write = await createOnce(port, draft);
   const failure = creationFailure(write, desired);
   if (failure) return failure;
   return verifyCreation(port, desired, currentSource, write.status);
@@ -153,10 +155,10 @@ function creationFailure(
 
 async function createOnce(
   port: ProposalLifecyclePort,
-  desired: ImmutableProposalRecord,
+  draft: ProposalDraft,
 ): Promise<ProposalCreateResult> {
   try {
-    return await port.create({ record: desired, idempotencyKey: proposalIdempotencyKey(desired) });
+    return await port.create({ ...draft, idempotencyKey: proposalIdempotencyKey(draft.record) });
   } catch {
     return { status: "lost", detail: "The proposal write response was lost." };
   }
@@ -239,5 +241,9 @@ export async function proposeHostedRelease(
       return null;
     return snapshot.headSha;
   };
-  return reconcileProposalLifecycle(desired, currentSource, ports.lifecycle);
+  return reconcileProposalLifecycle(
+    { record: desired, pullRequestBody: generated.pullRequestBody },
+    currentSource,
+    ports.lifecycle,
+  );
 }

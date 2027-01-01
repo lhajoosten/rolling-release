@@ -113,7 +113,12 @@ export async function generateHostedProposal(ports: ReleaseProposalPorts) {
   if (!prepared.ok) return prepared;
   const generated = await generatePrepared(ports, prepared, null);
   if (generated.status === "blocked") return { ok: false as const, result: generated };
-  return { ok: true as const, prepared, manifest: generated.manifest };
+  return {
+    ok: true as const,
+    prepared,
+    manifest: generated.manifest,
+    pullRequestBody: generated.pullRequestBody,
+  };
 }
 
 export function generatePrepared(
