@@ -68,6 +68,7 @@ function git(args, options = {}) {
   });
 }
 async function request(url, method = "GET", data, type = "application/json", absence = false) {
+  if (phase === "publish") assert.equal(method, "GET", "Sealed release replay is read-only");
   const response = await fetch(url, {
     method,
     redirect: "error",
@@ -604,8 +605,14 @@ async function publish(record, text) {
       return { status: "created", value: (await observeRelease()).value };
     },
   };
+  // The sealed qualification release must remain independently verifiable without CI artifacts.
+  const sealed = await releaseRecord();
+  assert.ok(
+    sealed?.id === 506875650 && sealed.author.id === botId && sealed.target_commitish === sha,
+  );
+  assert.equal((await observeRelease()).state, "present");
   const result = await publishRelease(
-    { proposal: record, landing },
+    { proposal: record, landing, expectedReleaseId: String(sealed.id) },
     record,
     { git: gitPort, publication },
     authority,
