@@ -42,10 +42,38 @@ export function originalObject(sha: string, raw: unknown) {
   return bytes;
 }
 
-async function restore(sha: string) {
+const publicApi = "https://source.tanstack.com/api/v1";
+const jobApi = "http://api.tanstack-source.internal/api/v1";
+function protectedReader(): typeof fetch {
+  const root = process.env.TSS_FORGE_URL?.replace(/\/$/u, "");
+  if (!root) return fetch;
+  requireMatch(process.env.TSS_REPO === repository && (root === jobApi || root === publicApi));
+  const token = process.env.TSS_TOKEN;
+  delete process.env.TSS_TOKEN;
+  return async (input, init) => {
+    requireMatch(typeof input === "string");
+    const url = input;
+    requireMatch(
+      (url === publicApi + "/repos/" + repository ||
+        url.startsWith(publicApi + "/repos/" + repository + "/")) &&
+        (!init?.method || init.method === "GET"),
+    );
+    const headers = new Headers(init?.headers);
+    if (token) headers.set("authorization", "Bearer " + token);
+    const response = await fetch(root + url.slice(publicApi.length), {
+      ...init,
+      headers,
+      redirect: "error",
+    });
+    if (!response.ok) console.error("Source read", new URL(url).pathname, response.status);
+    return response;
+  };
+}
+
+async function restore(sha: string, reader: typeof fetch) {
   requireMatch(/^[0-9a-f]{40}$/u.test(sha));
   const url = "https://source.tanstack.com/api/v1/repos/" + repository + "/commits/" + sha;
-  const response = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(10000) });
+  const response = await reader(url, { redirect: "error", signal: AbortSignal.timeout(10000) });
   requireMatch(response.ok);
   const bytes = originalObject(sha, await response.json());
   requireMatch(git(["hash-object", "-w", "-t", "commit", "--stdin"], bytes) === sha);
@@ -81,12 +109,13 @@ function stage(manifest: ProposalManifest, output: string, title: string) {
 }
 
 async function collect(expected: string) {
-  const ports = createLivePlanPorts(process.cwd(), repository, {});
+  const reader = protectedReader();
+  const ports = createLivePlanPorts(process.cwd(), repository, {}, { fetch: reader });
   const evidence = parseReleasePlanEvidence(await ports.readEvidence());
   requireMatch(evidence.source === expected && evidence.repository === repository);
   for (const pull of evidence.pullRequests)
     for (const commit of pull.originalCommits)
-      if (!(await ports.git.readCommit(commit.sha))) await restore(commit.sha);
+      if (!(await ports.git.readCommit(commit.sha))) await restore(commit.sha, reader);
   return { ...ports, readEvidence: () => Promise.resolve(evidence) };
 }
 

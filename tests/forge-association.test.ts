@@ -327,3 +327,16 @@ void test("A synchronized PR may fork at a verified earlier main commit only", (
     2,
   );
 });
+
+void test("Source opening base is reconciled only with the complete first-parent segment", async () => {
+  const { synchronizedSourcePull } = await import("../src/application/collect-release-evidence.ts");
+  const range = [base, stale, other, landing];
+  const original = pull({
+    originalCommits: [commit(stale, [base]), commit(other, [stale]), commit(head, [other, base])],
+    landing: { sha: landing, tree, parents: [other] },
+  });
+  const verified = synchronizedSourcePull(original, range);
+  assert.equal(associateForgePullRequest(verified, repository, range).commitCount, 1);
+  const incomplete = { ...original, originalCommits: original.originalCommits.slice(1) };
+  assert.equal(synchronizedSourcePull(incomplete, range), incomplete);
+});

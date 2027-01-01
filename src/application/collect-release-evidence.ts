@@ -320,6 +320,42 @@ function inRange(
   return true;
 }
 
+// Source can return the opening base again after a synchronized squash. Only
+// subtract the complete, independently observed first-parent segment. The
+// planner still checks the remaining native footprint against Git base..head.
+function completeSegment(
+  pull: ForgePullRequest,
+  range: readonly string[],
+  segment: ReadonlySet<string>,
+) {
+  const synced = pull.originalCommits.filter((c) => segment.has(c.sha));
+  if (synced.length !== segment.size || new Set(synced.map((c) => c.sha)).size !== segment.size)
+    return false;
+  return synced.every(
+    (c) => c.parents.length === 1 && c.parents[0] === range[range.indexOf(c.sha) - 1],
+  );
+}
+
+export function synchronizedSourcePull(
+  pull: ForgePullRequest,
+  range: readonly string[],
+): ForgePullRequest {
+  const landing = pull.landing;
+  if (!landing || landing.parents.length !== 1 || pull.mergeBase?.sha !== pull.base.sha)
+    return pull;
+  const start = range.indexOf(pull.base.sha);
+  const end = range.indexOf(landing.sha);
+  if (start < 0 || end <= start + 1 || landing.parents[0] !== range[end - 1]) return pull;
+  const segment = new Set(range.slice(start + 1, end));
+  if (!completeSegment(pull, range, segment)) return pull;
+  const sha = landing.parents[0]!;
+  return {
+    ...pull,
+    mergeBase: { ...pull.mergeBase, sha },
+    originalCommits: pull.originalCommits.filter((c) => !segment.has(c.sha)),
+  };
+}
+
 function recordPull(
   current: ForgePullRequest,
   summary: ForgePullRequestSummary,
@@ -329,7 +365,8 @@ function recordPull(
 ) {
   let associated: NativePullRequestEvidence;
   try {
-    associated = associateForgePullRequest(current, ports.repository, range);
+    const pull = ports.forge.kind === "source" ? synchronizedSourcePull(current, range) : current;
+    associated = associateForgePullRequest(pull, ports.repository, range);
   } catch (error) {
     if (error instanceof ForgeAssociationError)
       throw new ReleaseEvidenceCollectionError(error.code, error.message);
