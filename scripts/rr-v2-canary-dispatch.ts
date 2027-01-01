@@ -123,6 +123,50 @@ function contextIsProtectedMain(context: JsonObject) {
     throw new Error("The canary trigger is not running on protected Rolling Release main.");
 }
 
+function irrelevantReview(value: JsonObject, headSha: string) {
+  return (
+    value.commit_id !== headSha ||
+    !["APPROVED", "CHANGES_REQUESTED", "DISMISSED"].includes(String(value.state))
+  );
+}
+function invalidMainRuleset(ruleset: JsonObject) {
+  return (
+    ruleset.id !== canaryMainRulesetId ||
+    ruleset.source !== canaryRepository ||
+    ruleset.target !== "branch" ||
+    ruleset.enforcement !== "active" ||
+    Date.parse(String(ruleset.updated_at)) !== Date.parse(canaryMainRulesetRevision)
+  );
+}
+function invalidLanding(pr: JsonObject) {
+  return (
+    pr.state !== "closed" ||
+    pr.merged !== true ||
+    typeof pr.merged_at !== "string" ||
+    typeof pr.merge_commit_sha !== "string" ||
+    !fullSha.test(pr.merge_commit_sha)
+  );
+}
+function wrongProposalRefs(
+  head: JsonObject,
+  base: JsonObject,
+  setup: CanarySetup,
+  candidateHeadSha: string,
+  seedMergeSha: string,
+) {
+  const baseRepo = object(base.repo, "canary proposal base repository");
+  const headRepo = object(head.repo, "canary proposal head repository");
+  return (
+    head.ref !== setup.outputBranch ||
+    head.sha !== candidateHeadSha ||
+    headRepo.id !== canaryRepositoryId ||
+    headRepo.full_name !== canaryRepository ||
+    base.ref !== "main" ||
+    base.sha !== seedMergeSha ||
+    baseRepo.id !== canaryRepositoryId ||
+    baseRepo.full_name !== canaryRepository
+  );
+}
 export function currentHeadReviewDecision(reviews: unknown[], headSha: string) {
   const latestByReviewer = new Map<number, JsonObject>();
   for (const value of reviews.map((item) => object(item, "pull request review"))) {
@@ -132,8 +176,7 @@ export function currentHeadReviewDecision(reviews: unknown[], headSha: string) {
       typeof user.id !== "number" ||
       typeof value.submitted_at !== "string" ||
       !Number.isSafeInteger(user.id) ||
-      value.commit_id !== headSha ||
-      !["APPROVED", "CHANGES_REQUESTED", "DISMISSED"].includes(String(value.state))
+      irrelevantReview(value, headSha)
     )
       continue;
     const id = user.id;
@@ -204,6 +247,16 @@ export function normalizeNativeSquashMessage(
   return expectedTitle;
 }
 
+function invalidScope(refs: JsonObject, ruleset: JsonObject, include: string) {
+  return (
+    !Array.isArray(refs.include) ||
+    !refs.include.includes(include) ||
+    !Array.isArray(refs.exclude) ||
+    refs.exclude.length !== 0 ||
+    (ruleset.bypass_actors !== undefined &&
+      (!Array.isArray(ruleset.bypass_actors) || ruleset.bypass_actors.length !== 0))
+  );
+}
 async function canaryRequiredApprovals(get: ApiGet): Promise<number> {
   const ruleset = object(await get("rulesets/" + canaryMainRulesetId), "canary main ruleset");
   const conditions = object(ruleset.conditions, "canary main ruleset conditions");
@@ -215,17 +268,8 @@ async function canaryRequiredApprovals(get: ApiGet): Promise<number> {
   const parameters = pullRule ? object(pullRule.parameters, "canary main PR rules") : {};
   const required = parameters.required_approving_review_count;
   if (
-    ruleset.id !== canaryMainRulesetId ||
-    ruleset.source !== canaryRepository ||
-    ruleset.target !== "branch" ||
-    ruleset.enforcement !== "active" ||
-    Date.parse(String(ruleset.updated_at)) !== Date.parse(canaryMainRulesetRevision) ||
-    !Array.isArray(refs.include) ||
-    !refs.include.includes("refs/heads/main") ||
-    !Array.isArray(refs.exclude) ||
-    refs.exclude.length !== 0 ||
-    (ruleset.bypass_actors !== undefined &&
-      (!Array.isArray(ruleset.bypass_actors) || ruleset.bypass_actors.length !== 0)) ||
+    invalidMainRuleset(ruleset) ||
+    invalidScope(refs, ruleset, "refs/heads/main") ||
     typeof required !== "number" ||
     !Number.isSafeInteger(required) ||
     required < 0 ||
@@ -266,12 +310,7 @@ async function verifyCanaryPublicationProtections(get: ApiGet, setup: CanarySetu
       ruleset.target !== policy.target ||
       ruleset.enforcement !== "active" ||
       Date.parse(String(ruleset.updated_at)) !== Date.parse(policy.revision) ||
-      !Array.isArray(refs.include) ||
-      !refs.include.includes(policy.include) ||
-      !Array.isArray(refs.exclude) ||
-      refs.exclude.length !== 0 ||
-      (ruleset.bypass_actors !== undefined &&
-        (!Array.isArray(ruleset.bypass_actors) || ruleset.bypass_actors.length !== 0)) ||
+      invalidScope(refs, ruleset, policy.include) ||
       !["update", "deletion"].every((type) => rules.some((rule) => rule.type === type))
     )
       throw new Error("The exact active canary branch or tag protection changed.");
@@ -292,6 +331,21 @@ async function verifyReviewPolicy(
   requireReviewPolicy(requiredApprovals, reviews, headSha);
 }
 
+function foreignPull(
+  headRepo: JsonObject,
+  baseRepo: JsonObject,
+  base: JsonObject,
+  id: number,
+  name: string,
+) {
+  return (
+    headRepo.id !== id ||
+    headRepo.full_name !== name ||
+    base.ref !== "main" ||
+    baseRepo.id !== id ||
+    baseRepo.full_name !== name
+  );
+}
 async function verifySourcePull(
   get: ApiGet,
   sourcePr: number,
@@ -311,11 +365,7 @@ async function verifySourcePull(
     typeof pr.merged_at !== "string" ||
     pr.merge_commit_sha !== sourceMergeSha ||
     head.sha !== sourceHeadSha ||
-    headRepo.id !== repositoryId ||
-    headRepo.full_name !== repository ||
-    base.ref !== "main" ||
-    baseRepo.id !== repositoryId ||
-    baseRepo.full_name !== repository ||
+    foreignPull(headRepo, baseRepo, base, repositoryId, repository) ||
     object(pr.merged_by, "source merge actor").type !== "User"
   )
     throw new Error("Native source PR readback does not match the exact protected main landing.");
@@ -343,18 +393,10 @@ async function verifyFreshCanarySeed(get: ApiGet, setup: CanarySetup, requiredAp
   if (
     pr.number !== setup.seedPr ||
     pr.title !== setup.seedSubject ||
-    pr.state !== "closed" ||
-    pr.merged !== true ||
-    typeof pr.merged_at !== "string" ||
-    typeof pr.merge_commit_sha !== "string" ||
-    !fullSha.test(pr.merge_commit_sha) ||
+    invalidLanding(pr) ||
     head.sha !== setup.seedHeadSha ||
     base.sha !== setup.seedBaseSha ||
-    headRepo.id !== canaryRepositoryId ||
-    headRepo.full_name !== canaryRepository ||
-    base.ref !== "main" ||
-    baseRepo.id !== canaryRepositoryId ||
-    baseRepo.full_name !== canaryRepository
+    foreignPull(headRepo, baseRepo, base, canaryRepositoryId, canaryRepository)
   )
     throw new Error("The fresh canary seed is not the exact reviewed main landing.");
   await verifyReviewPolicy(get, setup.seedPr, setup.seedHeadSha, requiredApprovals);
@@ -390,8 +432,7 @@ async function verifyFreshProposalTarget(get: ApiGet, setup: CanarySetup) {
 async function verifyMergedCanaryProposal(
   get: ApiGet,
   setup: CanarySetup,
-  candidatePr: number,
-  candidateHeadSha: string,
+  { candidatePr, candidateHeadSha }: { candidatePr: number; candidateHeadSha: string },
   seedMergeSha: string,
   requiredApprovals: number,
 ) {
@@ -400,24 +441,11 @@ async function verifyMergedCanaryProposal(
   const pr = object(await get("pulls/" + candidatePr), "canary proposal pull request");
   const head = object(pr.head, "canary proposal head");
   const base = object(pr.base, "canary proposal base");
-  const headRepo = object(head.repo, "canary proposal head repository");
-  const baseRepo = object(base.repo, "canary proposal base repository");
   const mergedBy = object(pr.merged_by, "canary proposal merge actor");
   if (
     pr.number !== candidatePr ||
-    pr.state !== "closed" ||
-    pr.merged !== true ||
-    typeof pr.merged_at !== "string" ||
-    typeof pr.merge_commit_sha !== "string" ||
-    !fullSha.test(pr.merge_commit_sha) ||
-    head.ref !== setup.outputBranch ||
-    head.sha !== candidateHeadSha ||
-    headRepo.id !== canaryRepositoryId ||
-    headRepo.full_name !== canaryRepository ||
-    base.ref !== "main" ||
-    base.sha !== seedMergeSha ||
-    baseRepo.id !== canaryRepositoryId ||
-    baseRepo.full_name !== canaryRepository ||
+    invalidLanding(pr) ||
+    wrongProposalRefs(head, base, setup, candidateHeadSha, seedMergeSha) ||
     object(pr.user, "canary proposal author").id !== appBotId ||
     object(pr.user, "canary proposal author").login !== appBotLogin ||
     pr.title !== "chore(release): " + setup.outputTag ||
@@ -461,6 +489,63 @@ export async function hasExistingCanaryDispatch(
   throw new Error("Too many qualification runs to prove replay safety.");
 }
 
+function verifiedQualityRun(event: JsonObject) {
+  const run = object(event.workflow_run, "completed workflow run");
+  if (
+    run.workflow_id !== releaseQualityWorkflowId ||
+    run.name !== "Release quality" ||
+    run.event !== "push" ||
+    run.status !== "completed" ||
+    run.conclusion !== "success" ||
+    run.head_branch !== "main"
+  )
+    throw new Error("The source workflow run is not a successful protected-main quality run.");
+  const runSha = sha(run.head_sha, "quality run head");
+  const headRepository = object(run.head_repository, "quality run repository");
+  if (headRepository.id !== repositoryId || headRepository.full_name !== repository)
+    throw new Error("The source workflow run came from another repository.");
+  return runSha;
+}
+async function bridgeInputs(event: JsonObject, expectedSourcePr: number, getSource: ApiGet) {
+  const runSha = verifiedQualityRun(event);
+  const sourcePr = expectedSourcePr;
+  const associated = array(
+    await getSource("commits/" + runSha + "/pulls?per_page=100"),
+    "pull requests associated with the merge commit",
+  ).map((value) => object(value, "associated pull request"));
+  if (associated.length !== 1 || associated[0]?.number !== expectedSourcePr)
+    throw new Error("The protected-main commit does not identify the configured source PR.");
+  const pr = object(await getSource("pulls/" + sourcePr), "source pull request");
+  const head = object(pr.head, "source pull request head");
+  return {
+    phase: "draft" as const,
+    sourcePr,
+    sourceHeadSha: sha(head.sha, "source PR head"),
+    sourceMergeSha: runSha,
+    candidatePr: null,
+    candidateHeadSha: null,
+  };
+}
+function dispatchInputs(event: JsonObject, expectedSourcePr: number) {
+  let candidatePr: number | null = null;
+  let candidateHeadSha: string | null = null;
+  const inputs = object(event.inputs, "workflow dispatch inputs");
+  if (inputs.phase !== "draft" && inputs.phase !== "publish")
+    throw new Error("Invalid canary phase.");
+  const phase = inputs.phase;
+  const sourcePr = positiveInteger(inputs.source_pr, "dispatch source PR number");
+  const sourceHeadSha = sha(inputs.source_head_sha, "dispatch source PR head");
+  const sourceMergeSha = sha(inputs.source_merge_sha, "dispatch source merge");
+  if (sourcePr !== expectedSourcePr)
+    throw new Error("The dispatch source PR differs from the owner-configured PR.");
+  if (phase === "publish") {
+    candidatePr = positiveInteger(inputs.candidate_pr, "merged canary proposal PR number");
+    candidateHeadSha = sha(inputs.candidate_head_sha, "merged canary proposal head");
+  } else if (inputs.candidate_pr || inputs.candidate_head_sha) {
+    throw new Error("A draft dispatch cannot include a previously merged proposal.");
+  }
+  return { phase, sourcePr, sourceHeadSha, sourceMergeSha, candidatePr, candidateHeadSha } as const;
+}
 export async function resolveCanaryLanding(args: {
   mode: "bridge" | "dispatch";
   event: unknown;
@@ -476,57 +561,10 @@ export async function resolveCanaryLanding(args: {
   const image = validateCanaryImage(args.image);
   const setup = parseSetup(args.setupValues);
   const event = object(args.event, "GitHub event");
-  let phase: "draft" | "publish";
-  let sourcePr = expectedSourcePr;
-  let sourceHeadSha: string;
-  let sourceMergeSha: string;
-  let candidatePr: number | null = null;
-  let candidateHeadSha: string | null = null;
-
-  if (args.mode === "bridge") {
-    const run = object(event.workflow_run, "completed workflow run");
-    if (
-      run.workflow_id !== releaseQualityWorkflowId ||
-      run.name !== "Release quality" ||
-      run.event !== "push" ||
-      run.status !== "completed" ||
-      run.conclusion !== "success" ||
-      run.head_branch !== "main"
-    )
-      throw new Error("The source workflow run is not a successful protected-main quality run.");
-    const runSha = sha(run.head_sha, "quality run head");
-    const headRepository = object(run.head_repository, "quality run repository");
-    if (headRepository.id !== repositoryId || headRepository.full_name !== repository)
-      throw new Error("The source workflow run came from another repository.");
-    const associated = array(
-      await args.getSource("commits/" + runSha + "/pulls?per_page=100"),
-      "pull requests associated with the merge commit",
-    ).map((value) => object(value, "associated pull request"));
-    if (associated.length !== 1 || associated[0]?.number !== expectedSourcePr)
-      throw new Error("The protected-main commit does not identify the configured source PR.");
-    const pr = object(await args.getSource("pulls/" + sourcePr), "source pull request");
-    const head = object(pr.head, "source pull request head");
-    sourceHeadSha = sha(head.sha, "source PR head");
-    sourceMergeSha = runSha;
-    phase = "draft";
-  } else {
-    const inputs = object(event.inputs, "workflow dispatch inputs");
-    if (inputs.phase !== "draft" && inputs.phase !== "publish")
-      throw new Error("Invalid canary phase.");
-    phase = inputs.phase;
-    sourcePr = positiveInteger(inputs.source_pr, "dispatch source PR number");
-    sourceHeadSha = sha(inputs.source_head_sha, "dispatch source PR head");
-    sourceMergeSha = sha(inputs.source_merge_sha, "dispatch source merge");
-    if (sourcePr !== expectedSourcePr)
-      throw new Error("The dispatch source PR differs from the owner-configured PR.");
-    if (phase === "publish") {
-      candidatePr = positiveInteger(inputs.candidate_pr, "merged canary proposal PR number");
-      candidateHeadSha = sha(inputs.candidate_head_sha, "merged canary proposal head");
-    } else if (inputs.candidate_pr || inputs.candidate_head_sha) {
-      throw new Error("A draft dispatch cannot include a previously merged proposal.");
-    }
-  }
-
+  const { phase, sourcePr, sourceHeadSha, sourceMergeSha, candidatePr, candidateHeadSha } =
+    args.mode === "bridge"
+      ? await bridgeInputs(event, expectedSourcePr, args.getSource)
+      : dispatchInputs(event, expectedSourcePr);
   await verifySourcePull(args.getSource, sourcePr, sourceHeadSha, sourceMergeSha);
   const requiredApprovals = await canaryRequiredApprovals(args.getCanary);
   await verifyCanaryPublicationProtections(args.getCanary, setup);
@@ -536,8 +574,7 @@ export async function resolveCanaryLanding(args: {
     await verifyMergedCanaryProposal(
       args.getCanary,
       setup,
-      candidatePr!,
-      candidateHeadSha!,
+      { candidatePr: candidatePr!, candidateHeadSha: candidateHeadSha! },
       sha(seed.merge_commit_sha, "canary seed merge"),
       requiredApprovals,
     );
