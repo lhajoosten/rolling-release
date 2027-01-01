@@ -15,14 +15,21 @@ check_main "$1"
 if [[ -n $(git ls-remote "$repo" refs/heads/v2-migration) ]]; then
   git fetch --no-tags --no-write-fetch-head "$repo" refs/heads/v2-migration
 fi
-[[ $(pnpm --version) == 12.31.0 ]]
-pnpm install --ignore-scripts --frozen-lockfile --reporter=append-only
-# The native validator runs with a fresh HOME. Reuse only the disposable
-# runner's pnpm data and metadata, without passing credentials to validation.
+# Install the same native pnpm for both the online bootstrap and the isolated
+# offline validator. A setup shim can depend on the original runner HOME.
 tools=$(mktemp -d)
-printf '#!/bin/bash\nexport XDG_CACHE_HOME=%q XDG_DATA_HOME=%q\nexec %q "$@"\n' "$HOME/.cache" "$HOME/.local/share" "$(command -v pnpm)" > "$tools/pnpm"
+npm install --prefix "$tools" --ignore-scripts --no-audit --no-fund @pnpm/exe.linux-x64@12.31.0
+binary="$tools/node_modules/@pnpm/exe.linux-x64/pnpm"
+printf 'd9d7cef4b3e9292956558252e9a5c354af1fd4eca9ef5f5d2d7cfffb34f8877b  %s\n' "$binary" | sha256sum -c -
+printf '#!/bin/bash\nexport XDG_CACHE_HOME=%q XDG_DATA_HOME=%q\nexec %q "$@"\n' "$tools/cache" "$tools/data" "$binary" > "$tools/pnpm"
 chmod 700 "$tools/pnpm"
 export PATH="$tools:$PATH"
+[[ $(pnpm --version) == 12.31.0 ]]
+pnpm install --ignore-scripts --frozen-lockfile --reporter=append-only
+# Fail with the native diagnostic if this clean offline environment is incomplete.
+mkdir "$tools/check"
+cp package.json pnpm-lock.yaml pnpm-workspace.yaml "$tools/check/"
+(cd "$tools/check" && env -i PATH="$PATH" HOME="$(mktemp -d)" pnpm install --offline --ignore-scripts --ignore-pnpmfile --frozen-lockfile)
 # The job provides its own transport. Verify the native ref before recording
 # the canonical public origin for offline snapshot checks in this checkout.
 [[ $TSS_REPO == lhajoosten/rolling-release ]]
