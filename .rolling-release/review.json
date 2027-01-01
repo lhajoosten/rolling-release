@@ -1,28 +1,52 @@
 {
   "schema": 1,
-  "producer": "799dfeddf558a1906cbacbf5c4b85310920156b9",
+  "producer": "726a4d6f6e21b954c243056f8e2df888f6345c2f",
   "repository": "lhajoosten/rolling-release",
   "branch": "main",
-  "baseline": "8a37c8a53c9cb30c8f5303ed9ceace6e83c03a1b",
-  "source": "799dfeddf558a1906cbacbf5c4b85310920156b9",
-  "previousVersion": "1.1.1",
+  "baseline": "1319b2c6e9e7fc74cd2d63184635aef99546ddc7",
+  "source": "726a4d6f6e21b954c243056f8e2df888f6345c2f",
+  "previousVersion": "1.2.0",
   "changes": [
     {
-      "number": 244,
-      "title": "feat(controller): recover releases after a metadata-only history rewrite",
+      "number": 246,
+      "title": "chore(deps): Update 2 packages in commitlint",
+      "author": "up-keep-bot[bot]",
+      "requiredAction": null
+    },
+    {
+      "number": 248,
+      "title": "ci(release): qualify the Rolling Release App on one canary",
+      "author": "lhajoosten",
+      "requiredAction": null
+    },
+    {
+      "number": 249,
+      "title": "ci(release): qualify the Rolling Release App with RC6",
+      "author": "lhajoosten",
+      "requiredAction": null
+    },
+    {
+      "number": 250,
+      "title": "ci(release): qualify the V2 publication engine on one canary",
+      "author": "lhajoosten",
+      "requiredAction": null
+    },
+    {
+      "number": 251,
+      "title": "fix(ci): verify canary release evidence without admin access",
       "author": "lhajoosten",
       "requiredAction": null
     }
   ],
-  "version": "1.2.0",
+  "version": "1.2.1",
   "files": [
     {
       "path": "CHANGELOG.md",
-      "sha256": "2f0cf84128b371e3ce467a82e4215e1a793801d792f64357285129f6bcd12940"
+      "sha256": "6b8fb9de822e0016e9aa55fb4f85d0a41fa6dc02684f9e05503efd4583d2e1f1"
     },
     {
       "path": "package.json",
-      "sha256": "b7e26d16aca989bf2618063bc3c2eba12bc782659149d643e8e113e2b3eeb0ca"
+      "sha256": "2bffa12c5e75968a7d5c0abcb21f73319fee9bbb63fa21ce2fcfe801e310ee96"
     }
   ]
 }

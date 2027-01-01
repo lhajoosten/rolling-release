@@ -1,5 +1,20 @@
 # Changelog
 
+## v1.2.1
+
+### 🐛 Fixes
+
+- verify canary release evidence without admin access ([#251](https://github.com/lhajoosten/rolling-release/pull/251)) by [@lhajoosten](https://github.com/lhajoosten)
+
+### 🔧 Internal maintenance
+
+- Update 2 packages in commitlint ([#246](https://github.com/lhajoosten/rolling-release/pull/246)) by [@up-keep-bot&#91;bot&#93;](https://github.com/up-keep-bot%5Bbot%5D)
+- qualify the Rolling Release App on one canary ([#248](https://github.com/lhajoosten/rolling-release/pull/248)) by [@lhajoosten](https://github.com/lhajoosten)
+- qualify the Rolling Release App with RC6 ([#249](https://github.com/lhajoosten/rolling-release/pull/249)) by [@lhajoosten](https://github.com/lhajoosten)
+- qualify the V2 publication engine on one canary ([#250](https://github.com/lhajoosten/rolling-release/pull/250)) by [@lhajoosten](https://github.com/lhajoosten)
+
+[Full changelog v1.2.0...v1.2.1](https://github.com/lhajoosten/rolling-release/compare/v1.2.0...v1.2.1)
+
 ## v1.2.0
 
 ### ✨ Features
