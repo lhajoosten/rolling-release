@@ -6,7 +6,7 @@ For maintainers shipping from a protected branch, Rolling Release turns merged p
 
 [Quickstart](#quickstart) · [Configuration](#configuration) · [Source](#tanstack-source) · [GitHub](#github-actions) · [Azure DevOps](#azure-devops) · [Migrating from V1](#migrating-from-v1)
 
-**V2 is in preview.** Try [RC7](docs/v2-prerelease.md) in an isolated checkout. Keep existing production callers on [v1.3.3](https://source.tanstack.com/@lhajoosten/rolling-release/releases/tag/v1.3.3). The hosted workflow and release description below reflect the current main branch, which includes changes since RC7.
+**V2.0.0 is stable.** If you use V1, compare your release history and version files with a read-only V2 plan before switching your workflows.
 
 ## How a release works
 
@@ -19,10 +19,10 @@ The CLI handles planning and local proposal generation for Source, GitHub and Az
 
 ## Quickstart
 
-Use [v2.0.0-rc.7 on Source](https://source.tanstack.com/@lhajoosten/rolling-release/releases/tag/v2.0.0-rc.7) or the [GitHub release](https://github.com/lhajoosten/rolling-release/releases/tag/v2.0.0-rc.7). Docker Hub publishes `lhajoosten/rolling-release:v2.0.0-rc.7`. Pin the verified digest for reproducible runs.
+Use [v2.0.0 on Source](https://source.tanstack.com/@lhajoosten/rolling-release/releases/tag/v2.0.0) or the [GitHub release](https://github.com/lhajoosten/rolling-release/releases/tag/v2.0.0). Docker Hub publishes the Linux AMD64 image `lhajoosten/rolling-release:v2.0.0`. Pin the verified digest for reproducible runs.
 
 ```sh
-image=lhajoosten/rolling-release@sha256:1ee9a663b2b525ad4eb1293616f30137bcdda40e0a788d3ce83e9f279c9796b2
+image=lhajoosten/rolling-release@sha256:4063ab492f19c8f3f7856c137384c27f03ea0a1ed0d26efc91fce3b65e1bc10c
 docker pull "$image"
 docker run --rm --network none --read-only --cap-drop ALL "$image" --version
 ```
@@ -31,8 +31,8 @@ For the CLI, use Git, Node.js 26.13 or newer within Node 26, and pnpm 12.31.0. B
 
 ```sh
 tool=$(mktemp -d)
-git clone --branch v2.0.0-rc.7 --single-branch https://source.tanstack.com/@lhajoosten/rolling-release.git "$tool"
-test "$(git -C "$tool" rev-parse HEAD)" = "9a66ae6904ae9ca37a293e7cbded19e2d5743a99"
+git clone --branch v2.0.0 --single-branch https://source.tanstack.com/@lhajoosten/rolling-release.git "$tool"
+test "$(git -C "$tool" rev-parse HEAD)" = "07b9f78b2ac308e1276bb674a77d9ebc1be90b95"
 (cd "$tool" && pnpm install --ignore-scripts --frozen-lockfile && pnpm build)
 export RR_CLI="$tool/dist/src/cli.js"
 node "$RR_CLI" --version
@@ -96,7 +96,7 @@ The largest impact wins. Prerelease tags do not replace the stable baseline. For
 
 ## CI and identities
 
-Start with a manual, read-only preview. Run on the exact protected revision with full history and tags. Keep provider credentials out of untrusted PR jobs. The examples below assume a disposable Linux worker with Git and Node 26. The installed CLI path refers to the pinned build above. The RC7 example helper still selects RC6. The copy commands below explicitly set its revision to RC7.
+Start with a manual, read-only preview. Run on the exact protected revision with full history and tags. Keep provider credentials out of untrusted PR jobs. The examples below assume a disposable Linux worker with Git and Node 26. The installed CLI path refers to the pinned build above. The helper bundled in the v2.0.0 tag still selects RC6. The copy commands below pin it to the stable commit.
 
 ### TanStack Source
 
@@ -105,10 +105,10 @@ For a local preview, run the quickstart from your Source checkout with `TSS_READ
 ```sh
 mkdir -p .source/workflows examples/integrations
 cp "$tool/examples/integrations/source.ts" .source/workflows/rolling-release-preview.ts
-sed 's/^revision=.*/revision=9a66ae6904ae9ca37a293e7cbded19e2d5743a99/' "$tool/examples/integrations/plan.sh" > examples/integrations/plan.sh
+sed 's/^revision=.*/revision=07b9f78b2ac308e1276bb674a77d9ebc1be90b95/' "$tool/examples/integrations/plan.sh" > examples/integrations/plan.sh
 ```
 
-In **this repository**, a [protected push workflow](.source/workflows/rolling-release.ts) generates the proposal. The [separate App worker](scripts/source-app-draft.ts) checks the successful push run, regenerates the same head and digest, and opens the draft as `rolling-release[app]`. The worker runs outside CI with the installed App credential. Grant contents read/write and pull request read/create for staging. For draft updates, the tested installation also had issue read, create, comment and triage permissions. Check the worker’s exact grant list against the installation before running it. Keep App credentials out of PR jobs. The native publication job uses the protected job token and tag permission. The standalone [manual Source draft example](docs/v2/source-draft.md) instead uses `tanstack-source` and a pre-staged branch.
+In **this repository**, a [protected push workflow](.source/workflows/rolling-release.ts) generates the proposal. The [separate App worker](scripts/source-app-draft.ts) checks the successful push run, regenerates the same head and digest, and opens the draft as `rolling-release[app]`. The worker runs outside CI with the installed App credential. A successful plan alone does not start the worker. Grant contents read/write and pull request read/create for staging. For draft updates, the tested installation also had issue read, create, comment and triage permissions. Check the worker’s exact grant list against the installation before running it. Keep App credentials out of PR jobs. The native publication job uses the protected job token and tag permission. The standalone [manual Source draft example](docs/v2/source-draft.md) instead uses `tanstack-source` and a pre-staged branch.
 
 Source may classify an installed App’s PR as untrusted even after a maintainer authorizes CI. Check that every required job can obtain its pinned inputs at that trust level before enabling unattended proposals.
 
@@ -119,7 +119,7 @@ The [manual preview](examples/integrations/github-actions.yml) uses `workflow_di
 ```sh
 mkdir -p .github/workflows examples/integrations
 cp "$tool/examples/integrations/github-actions.yml" .github/workflows/rolling-release-preview.yml
-sed 's/^revision=.*/revision=9a66ae6904ae9ca37a293e7cbded19e2d5743a99/' "$tool/examples/integrations/plan.sh" > examples/integrations/plan.sh
+sed 's/^revision=.*/revision=07b9f78b2ac308e1276bb674a77d9ebc1be90b95/' "$tool/examples/integrations/plan.sh" > examples/integrations/plan.sh
 ```
 
 For a hosted proposal, install the GitHub App on the intended repository. Keep its private key in a protected secret and mint a short-lived installation token. The writer needs contents write for the proposal branch and pull requests write for the draft. Keep tag and release authority on the protected publisher. The qualification used `rolling-release-log[bot]`. Verify the actual actor, head and raw squash subject, including the PR number.
@@ -159,7 +159,7 @@ Grant the project Build Service project visibility and repository Read. A separa
 - Dependency updates appear under their original commit subjects. The draft shows a summary, grouped changes and a comparison link. The 4,000-character limit keeps whole changelog bullets in order and counts each partly or fully omitted PR once. A shortened draft links to the complete `CHANGELOG.md` on the proposal head.
 - A release publishes notes in the provider body. Only distribution files belong in downloads. Keep the review in Git and the receipt with CI or the provider.
 - Before replay, verify the original landing, tag target, release and recorded evidence. Reuse exact matches. Stop on missing authority or conflicting records. Never move an existing release tag to repair a mismatch.
-- In this repository, a protected manual `retryLanding` request must match the current release commit on `main`. Registry publication and verification are separate operations.
+- In this repository, a protected manual `retryLanding` request must identify the release commit at the tip of `main` or its immediate parent after a publisher-only repair. Registry publication and verification are separate operations.
 
 **Native evidence.** Follow the [Source migration](https://source.tanstack.com/@lhajoosten/rolling-release/pull/306), [protected proposal run](https://source.tanstack.com/@lhajoosten/rolling-release/ci/3f33a547-b2f2-d91a-5491-938dd6a86ff0) and [App draft](https://source.tanstack.com/@lhajoosten/rolling-release/pull/342). Earlier isolated qualification runs covered Source, GitHub and Azure Repos. The [GitHub canary PR](https://github.com/lhajoosten/rr-qualification-cae28736/pull/2), [release](https://github.com/lhajoosten/rr-qualification-cae28736/releases/tag/v0.2.2) and [replay](https://github.com/lhajoosten/rolling-release/actions/runs/53196067373/attempts/2) show those earlier revisions. The Source and Azure canaries are private.
 

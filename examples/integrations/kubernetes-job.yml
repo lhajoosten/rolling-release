@@ -16,8 +16,8 @@ spec:
           type: RuntimeDefault
       containers:
         - name: plan
-          # Published v2.0.0-rc.6, for offline planning only.
-          image: lhajoosten/rolling-release@sha256:8a854c1ddf5c14e2428fdcbe94d31dfa79188c2dea9834814538740731567f23
+          # Published v2.0.0, for offline planning only.
+          image: lhajoosten/rolling-release@sha256:4063ab492f19c8f3f7856c137384c27f03ea0a1ed0d26efc91fce3b65e1bc10c
           args:
             - plan
             - --root
