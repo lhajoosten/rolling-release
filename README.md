@@ -2,7 +2,7 @@
 
 Rolling Release turns merged pull requests into one reviewable proposal for the next stable version. It reads Git history, derives the version from PR titles, and updates the changelog, manifests and lockfiles together. **A maintainer approves publication by merging the release proposal.**
 
-**V2 preview:** [v2.0.0-rc.6](https://source.tanstack.com/@lhajoosten/rolling-release/releases/tag/v2.0.0-rc.6) is available for isolated evaluation. See the [RC6 quickstart and vendor examples](docs/v2-prerelease.md). V1.3.3 remains stable.
+**V2 preview:** [v2.0.0-rc.7](https://source.tanstack.com/@lhajoosten/rolling-release/releases/tag/v2.0.0-rc.7) is available for isolated evaluation. See the [RC7 quickstart and vendor examples](docs/v2-prerelease.md). V1.3.3 remains stable.
 
 ![Rolling Release prepares a release PR with a changelog and tags the merged commit.](docs/assets/rolling-release-header.webp)
 
