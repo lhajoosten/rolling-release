@@ -1,0 +1,104 @@
+name: Bridge reviewed main landing to RR v2 canary
+run-name: rr-v2-bridge-${{ github.event.workflow_run.head_sha }}
+
+on:
+  workflow_run:
+    workflows:
+      - Release quality
+    types:
+      - completed
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rr-v2-canary-bridge-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: >-
+      github.repository == 'lhajoosten/rolling-release' &&
+      github.repository_id == '1449550207' &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      github.event.workflow_run.workflow_id == 433199349 &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      vars.RR_V2_CANARY_SOURCE_PR != '' &&
+      vars.RR_V2_CANARY_IMAGE != '' &&
+      vars.RR_V2_CANARY_SEED_PR != '' &&
+      vars.RR_V2_CANARY_SEED_HEAD_SHA != '' &&
+      vars.RR_V2_CANARY_SEED_BASE_SHA != '' &&
+      vars.RR_V2_CANARY_SEED_SUBJECT != '' &&
+      vars.RR_V2_CANARY_OUTPUT_BRANCH != '' &&
+      vars.RR_V2_CANARY_OUTPUT_TAG != '' &&
+      vars.RR_V2_CANARY_DATE != '' &&
+      vars.RR_V2_CANARY_BRANCH_RULESET_REVISION != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      ready: ${{ steps.evidence.outputs.ready }}
+      source_pr: ${{ steps.evidence.outputs.source_pr }}
+      source_head_sha: ${{ steps.evidence.outputs.source_head_sha }}
+      source_merge_sha: ${{ steps.evidence.outputs.source_merge_sha }}
+      image: ${{ steps.evidence.outputs.image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+
+      - name: Verify exact native merge and replay state
+        id: evidence
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RR_V2_CANARY_SOURCE_PR: ${{ vars.RR_V2_CANARY_SOURCE_PR }}
+          RR_V2_CANARY_IMAGE: ${{ vars.RR_V2_CANARY_IMAGE }}
+          RR_V2_CANARY_SEED_PR: ${{ vars.RR_V2_CANARY_SEED_PR }}
+          RR_V2_CANARY_SEED_HEAD_SHA: ${{ vars.RR_V2_CANARY_SEED_HEAD_SHA }}
+          RR_V2_CANARY_SEED_BASE_SHA: ${{ vars.RR_V2_CANARY_SEED_BASE_SHA }}
+          RR_V2_CANARY_SEED_SUBJECT: ${{ vars.RR_V2_CANARY_SEED_SUBJECT }}
+          RR_V2_CANARY_OUTPUT_BRANCH: ${{ vars.RR_V2_CANARY_OUTPUT_BRANCH }}
+          RR_V2_CANARY_OUTPUT_TAG: ${{ vars.RR_V2_CANARY_OUTPUT_TAG }}
+          RR_V2_CANARY_DATE: ${{ vars.RR_V2_CANARY_DATE }}
+          RR_V2_CANARY_BRANCH_RULESET_REVISION: ${{ vars.RR_V2_CANARY_BRANCH_RULESET_REVISION }}
+        run: node scripts/rr-v2-canary-dispatch.ts bridge
+
+  dispatch:
+    needs: verify
+    if: needs.verify.outputs.ready == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Dispatch one guarded draft qualification
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_PR: ${{ needs.verify.outputs.source_pr }}
+          SOURCE_HEAD_SHA: ${{ needs.verify.outputs.source_head_sha }}
+          SOURCE_MERGE_SHA: ${{ needs.verify.outputs.source_merge_sha }}
+        run: |
+          set -euo pipefail
+          payload=$(jq -n \
+            --arg pr "$SOURCE_PR" \
+            --arg head "$SOURCE_HEAD_SHA" \
+            --arg merge "$SOURCE_MERGE_SHA" \
+            '{ref:"main",inputs:{phase:"draft",source_pr:$pr,source_head_sha:$head,source_merge_sha:$merge}}')
+          gh api --method POST \
+            "repos/$GITHUB_REPOSITORY/actions/workflows/qualify-rr-v2-publication.yml/dispatches" \
+            --input - <<<"$payload"
