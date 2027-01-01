@@ -59,6 +59,16 @@ node src/cli.ts image --repository lhajoosten/rolling-release --evidence ./plan-
 
 **Available in RC4.** A successful local `propose --json` includes `pullRequestBody` for draft creation. The description starts with a level-one version and date heading. Summary and What changed use level three, and grouped changes use level four. A horizontal rule separates summary from changes. The final line is the native tag comparison, for example `v1.2.3...v1.3.0`, after any truncation notice. The target tag resolves when the release is published; the first release has no comparison. The 4,000-character limit includes headings and links. Oversized notes retain complete PRs and one footer counting omitted PRs with a link to the complete `CHANGELOG.md` at the proposal commit. The full file, manifest digest and publication notes remain complete. The description is never evidence of approval.
 
+### Requirements for bot-created release PRs
+
+Read-only planning and local proposal generation need no PR write access. For hosted drafts, use a repository-scoped CI identity and require approval from a different person on the current head. Protect the target branch, dismiss stale approvals and keep publication credentials out of the draft job.
+
+- **Source** supports a [protected manual draft](docs/v2/source-draft.md) from a pre-staged commit. Grant read access and `pulls: create` only. An operator completed the reviewed test merge, tag and release.
+- **GitHub** requires a repository-scoped identity able to read contents and write pull requests. Keep independent review mandatory. If Actions cannot create PRs, use a dedicated GitHub App restricted to this repository or keep the integration read-only. Do not enable self-approval.
+- **Azure Repos** requires repository read access and **Contribute to pull requests** (`PullRequestContribute`) for the project Build Service. Limit the job token to the project and referenced repository. Require at least one reviewer, exclude the creator’s vote and reset votes on new commits. The draft job needs no push, force-push, policy bypass or administration rights.
+
+RC4 generates proposal text for all three providers. GitHub and Azure Repos still need a separately implemented draft writer. Granting permissions alone does not enable one. If a separate publisher is used, verify the approved commit and landed tree before creating a tag. Reuse an existing tag only when it already points to the exact landing. Stop on a mismatch. Readback and reversible locks do not guarantee immutability.
+
 ### Protected Source draft preview (RC4)
 
 A separate [manual Source job](docs/v2/source-draft.md) can open one bot-owned draft from reviewed, pre-staged proposal inputs. It needs pull request creation and read access. The controller runs separately from the image and does not approve, merge, tag or publish. RC4 is a prerelease for isolated evaluation, not automatic production publication.
