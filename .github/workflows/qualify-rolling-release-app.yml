@@ -43,15 +43,16 @@ jobs:
           repository=lhajoosten/rr-v2-qualification
           repository_id=1519669908
           bot_id=356902848
-          branch=release/next
+          branch=rr-probe/rc6-020
           source=08a73300537a8404aa4324f3e3eba836944620fc
-          head=661e13ddf1d15300761538afe99e007766d9eb73
-          tree=e742c267470331bb09ae41d1540fe26fd01b7d35
+          head=e8704ac909152d387905dc0829928c75581f024a
+          tree=a2eaded19430d5024d45097b97a14879cea740d6
           title='chore(release): v0.2.0'
 
-          # Generated offline from the verified RC5 proposal and public fixture.
+          # Public fixture generated offline by Rolling Release RC6.
+          # Docker image sha256:8a854c1ddf5c14e2428fdcbe94d31dfa79188c2dea9834814538740731567f23
           body=$(cat <<'NOTES'
-          # [v0.2.0] - [2026-12-31]
+          # Release: v0.2.0 - (2026-12-31)
 
           ### Summary
 
