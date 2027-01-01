@@ -1,5 +1,13 @@
 # Changelog
 
+## v2.0.0-rc.4
+
+Experimental prerelease for isolated canaries. V1.3.3 remains stable. Keep production consumers on V1.3.3.
+
+- Start the proposal with the version and date. Separate the summary, grouped changes and final tag comparison. Preserve the complete changelog and the 4,000-character PR limit.
+- Link the native Source, GitHub or Azure Repos tag comparison after any truncation notice. The target tag resolves after publication.
+- Add an optional standalone protected Source draft controller to the repository. It uses reviewed, pre-staged inputs. The image generates the proposal and does not approve, merge or publish it. Automated cross-provider writes remain unqualified.
+
 ## v2.0.0-rc.3
 
 Experimental prerelease for isolated canaries. V1.3.3 remains the stable release. Keep production consumers on V1.3.3.
