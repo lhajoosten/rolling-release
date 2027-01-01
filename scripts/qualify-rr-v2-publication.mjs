@@ -81,7 +81,17 @@ async function scope() {
     repo.id === repositoryId && !repo.private && !repo.archived && repo.default_branch === "main",
   );
   assert.equal((await api("/branches/main")).protected, true);
-  assert.equal((await api("/immutable-releases")).enabled, true);
+  // The canary App can verify the sealed baseline without reading admin settings.
+  // observeRelease independently checks immutability on the new published release.
+  const baseline = await api("/releases/tags/v0.2.0");
+  assert.ok(
+    baseline.id === 506494316 &&
+      baseline.tag_name === "v0.2.0" &&
+      baseline.immutable === true &&
+      !baseline.draft &&
+      !baseline.prerelease,
+    "Previously verified immutable baseline release changed",
+  );
   const tags = await api("/rulesets/31005163");
   assert.ok(tags.enforcement === "active" && tags.bypass_actors.length === 0);
   assert.ok(tags.conditions.ref_name.include.includes("refs/tags/v*"));
