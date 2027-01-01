@@ -2,11 +2,13 @@
 // Never put the account-wide installation credential in a repository secret.
 import { execFileSync } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { selfProposal } from "./source-self.ts";
 
+import { exactDraft, refreshDraft, type Checkpoint } from "./source-refresh.ts";
+export { exactDraft };
 const repo = "lhajoosten/rolling-release";
 const origin = "https://source.tanstack.com/@" + repo + ".git";
 const branch = "release/next";
@@ -57,7 +59,7 @@ async function installation() {
   check(
     Array.isArray(grant.actions) &&
       grant.actions.map(String).toSorted().join(",") ===
-        "contents:read,contents:write,pulls:create,pulls:read,surfaces:write",
+        "contents:read,contents:write,issues:comment,issues:read,pulls:create,pulls:read,surfaces:write",
   );
   check(grant.repos === "all" && typeof grant.token === "string" && grant.token.length > 16);
   return grant.token;
@@ -99,20 +101,6 @@ async function waitForRun(source: string) {
   }
   throw Error("Protected proposal run did not complete");
 }
-export function exactDraft(p: Row, d: Draft) {
-  return (
-    p.author === "rolling-release[app]" &&
-    p.state === "open" &&
-    p.draft === true &&
-    p.headRepo === repo &&
-    p.head === branch &&
-    p.base === "main" &&
-    p.headSha === d.head &&
-    p.baseSha === d.source &&
-    p.title === d.title &&
-    p.body === d.body
-  );
-}
 function stage(token: string, d: Draft) {
   const ref = "refs/heads/" + branch;
   const prior = read("git", "ls-remote", origin, ref);
@@ -120,6 +108,10 @@ function stage(token: string, d: Draft) {
     check(prior === d.head + "\t" + ref);
     return;
   }
+  pushRef(token, [d.head + ":" + ref]);
+  check(read("git", "ls-remote", origin, ref) === d.head + "\t" + ref);
+}
+function pushRef(token: string, args: string[]) {
   const env = {
     ...process.env,
     GIT_CONFIG_COUNT: "3",
@@ -132,7 +124,7 @@ function stage(token: string, d: Draft) {
     GIT_TERMINAL_PROMPT: "0",
   };
   try {
-    execFileSync("git", ["push", origin, d.head + ":" + ref], {
+    execFileSync("git", ["push", "--no-follow-tags", origin, ...args], {
       env,
       stdio: "ignore",
       timeout: 30000,
@@ -140,9 +132,8 @@ function stage(token: string, d: Draft) {
   } catch {
     throw Error("Source App could not stage the exact proposal");
   }
-  check(read("git", "ls-remote", origin, ref) === d.head + "\t" + ref);
 }
-async function publishDraft(d: Draft) {
+async function publishDraft(d: Draft & { tree: string; digest: string }, receipt?: string) {
   const token = await installation();
   const path = "repos/" + repo;
   const target = await request(token, path);
@@ -156,7 +147,11 @@ async function publishDraft(d: Draft) {
   check(Array.isArray(list.items) && list.next === null);
   const existing = list.items.map(row).filter((item) => item.head === branch);
   check(existing.length <= 1);
-  if (!existing.length) stage(token, d);
+  if (receipt) {
+    const old = loadReceipt(receipt);
+    check(existing.length === 1 && existing[0]?.number === old.number);
+    await refresh(token, old, { ...d, number: old.number }, receipt);
+  } else if (!existing.length) stage(token, d);
   check((await request(token, path + "/commits/main")).sha === d.source);
   const pr =
     existing[0] ??
@@ -181,11 +176,110 @@ async function runApp(source: string) {
   const { manifest, pullRequestBody } = result;
   const proof = ["RR_PROPOSAL_READY", source, manifest.head, result.digest].join(" ");
   check(log.split("\n").some((line) => line.endsWith("\t" + proof)));
-  await publishDraft({
-    source,
-    head: manifest.head,
-    title: "chore(release): v" + manifest.plan.version,
-    body: pullRequestBody.trimEnd(),
+  await publishDraft(
+    {
+      source,
+      head: manifest.head,
+      tree: manifest.tree.oid,
+      digest: result.digest,
+      title: "chore(release): v" + manifest.plan.version,
+      body: pullRequestBody.trimEnd(),
+    },
+    process.argv[3],
+  );
+}
+
+function loadReceipt(file: string): Checkpoint {
+  const saved = row(JSON.parse(readFileSync(file, "utf8")));
+  const { number, source, head, tree, digest, title, body } = saved;
+  check(typeof number === "number" && Number.isSafeInteger(number) && number > 0);
+  check(typeof digest === "string" && /^sha256:[a-f0-9]{64}$/u.test(digest));
+  check(typeof source === "string" && typeof head === "string" && typeof tree === "string");
+  check(typeof title === "string" && typeof body === "string");
+  return { number, source, head, tree, digest, title, body };
+}
+function proofMatches(p: Checkpoint, log: string | null) {
+  const proof = ["RR_PROPOSAL_READY", p.source, p.head, p.digest].join(" ");
+  check(log?.split("\n").some((line) => line.endsWith("\t" + proof)));
+  const actual = read("git", "log", "-1", "--format=%P %T %an %s", p.head);
+  return actual === [p.source, p.tree, "rolling-release[app]", p.title].join(" ");
+}
+async function issueHistory(token: string, path: string) {
+  const res = await fetch(api + path + "/revisions", {
+    headers: { authorization: "Bearer " + token },
+    redirect: "error",
+    signal: AbortSignal.timeout(15000),
   });
+  check(res.ok);
+  const items: unknown = await res.json();
+  check(Array.isArray(items));
+  return items.map(row);
+}
+async function editBody(token: string, path: string, body: string) {
+  const res = await fetch(api + path, {
+    method: "PATCH",
+    headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+    body: JSON.stringify({ body }),
+    redirect: "error",
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!res.ok) throw Error("Source App edit HTTP " + String(res.status));
+}
+async function refresh(token: string, old: Checkpoint, next: Checkpoint, receipt: string) {
+  const repoPath = "repos/" + repo;
+  const issue = repoPath + "/issues/" + String(old.number);
+  const pull = repoPath + "/pulls/" + String(old.number);
+  const ref = "refs/heads/" + branch;
+  const snapshot = async () => {
+    const [p, main] = await Promise.all([
+      request(token, pull),
+      request(token, repoPath + "/commits/main"),
+    ]);
+    check(typeof main.sha === "string");
+    return {
+      pull: p,
+      main: main.sha,
+      ref: read("git", "ls-remote", origin, ref).split("\t")[0] ?? "",
+    };
+  };
+  const unchanged = async () => {
+    const [history, current] = await Promise.all([
+      issueHistory(token, issue),
+      request(token, issue),
+    ]);
+    check(
+      history.length === 0 &&
+        current.author === "rolling-release[app]" &&
+        current.title === old.title &&
+        current.body === old.body &&
+        current.state === "open",
+    );
+  };
+  const outcome = await refreshDraft(old, next, {
+    read: snapshot,
+    verify: async (p) => proofMatches(p, confirmedRun(p.source)),
+    prepare: async () => {
+      await unchanged();
+      const file = receipt + "." + next.head;
+      const data = JSON.stringify(next);
+      try {
+        writeFileSync(file, data, { flag: "wx", mode: 0o600, flush: true });
+      } catch {
+        check(readFileSync(file, "utf8") === data);
+      }
+      return async (body) => {
+        await unchanged();
+        await editBody(token, issue, body);
+      };
+    },
+    push: async (lease, spec) => pushRef(token, [lease, spec]),
+  });
+  const history = await issueHistory(token, issue);
+  check(
+    history.length === 1 &&
+      history[0]?.body === old.body &&
+      history[0].editor === "rolling-release[app]",
+  );
+  console.log("Verified Source refresh", outcome, old.number, next.head);
 }
 if (import.meta.main) await runApp(process.argv[2] ?? "");
