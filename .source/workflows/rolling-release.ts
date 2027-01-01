@@ -10,7 +10,8 @@ export default defineWorkflow("rolling-release", {
         preview: { type: "boolean", description: "Preview only", default: false },
         retryLanding: {
           type: "string",
-          description: "Verify or resume the exact current release landing",
+          description:
+            "Retry the release at main or its direct parent after a publisher-only repair",
           default: "",
         },
         imageCheck: {
@@ -88,8 +89,12 @@ export default defineWorkflow("rolling-release", {
             throw Error("Expected protected Rolling Release main");
           if (ctx.event === "manual") {
             if (!ctx.inputs.retryLanding) return;
-            if (ctx.inputs.retryLanding !== ctx.head || ctx.inputs.preview || ctx.inputs.imageCheck)
-              throw Error("Expected exact current release landing");
+            if (
+              !/^[a-f0-9]{40}$/.test(ctx.inputs.retryLanding) ||
+              ctx.inputs.preview ||
+              ctx.inputs.imageCheck
+            )
+              throw Error("Expected exact release landing");
           } else {
             if (ctx.event !== "push" || !ctx.before) throw Error("Missing protected push");
             const diff = await ctx.sh
@@ -98,7 +103,9 @@ export default defineWorkflow("rolling-release", {
             if (diff.code !== 1) throw Error("Unreadable release range");
             await ctx.sh`test "$(git rev-parse HEAD^)" = ${ctx.before}`;
           }
-          await ctx.sh`RR_LANDING=${ctx.head} node scripts/source-publish.mjs`;
+          const landing = ctx.event === "manual" ? ctx.inputs.retryLanding : ctx.head;
+          await ctx.sh`test "$(git rev-parse HEAD)" = ${ctx.head}`;
+          await ctx.sh`RR_LANDING=${landing} node scripts/source-publish.mjs`;
           await artifact({
             name: "release-evidence",
             paths: ["release-receipt.json", ".rolling-release/review.json"],

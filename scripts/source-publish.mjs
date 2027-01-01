@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { verifyProposal, verifyRetry } from "./source-landing.mjs";
+import { writeFileSync } from "node:fs";
 
 const repo = "lhajoosten/rolling-release";
 const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).trim();
@@ -17,7 +18,9 @@ assert.ok(
     root,
   ),
 );
-assert.equal(sha, git("rev-parse", "HEAD"));
+const current = git("rev-parse", "HEAD");
+verifyRetry(sha, current, git);
+const landingFile = (path) => execFileSync("git", ["show", sha + ":" + path]);
 
 async function api(path, method = "GET", body, optional = false) {
   const response = await fetch(root + "/repos/" + repo + path, {
@@ -32,12 +35,12 @@ async function api(path, method = "GET", body, optional = false) {
   return method === "GET" ? response.json() : undefined;
 }
 
-const reviewBytes = readFileSync(".rolling-release/review.json");
+const reviewBytes = landingFile(".rolling-release/review.json");
 const review = JSON.parse(reviewBytes);
 const version = review.plan.version;
 const tag = "v" + version;
 const title = "chore(release): " + tag;
-const subject = git("log", "-1", "--format=%s");
+const subject = git("log", "-1", "--format=%s", sha);
 const number = Number(/ \(#([1-9]\d*)\)$/u.exec(subject)?.[1]);
 assert.ok(Number.isSafeInteger(number));
 assert.equal(subject, title + " (#" + String(number) + ")");
@@ -45,11 +48,11 @@ assert.match(version, /^\d+\.\d+\.\d+$/u);
 assert.equal(review.repository, repo);
 assert.equal(review.provider, "source");
 assert.equal(review.releaseBranch, "main");
-assert.equal(review.source, git("log", "-1", "--format=%P"));
+assert.equal(review.source, git("log", "-1", "--format=%P", sha));
 assert.equal(review.source, review.producer);
 assert.equal(review.publishImage, true);
 assert.match(review.plan.digest, /^sha256:[a-f0-9]{64}$/u);
-assert.equal(JSON.parse(readFileSync("package.json")).version, version);
+assert.equal(JSON.parse(landingFile("package.json")).version, version);
 assert.deepEqual(git("diff", "--name-only", review.source, sha).split("\n"), [
   ".rolling-release/review.json",
   "CHANGELOG.md",
@@ -57,13 +60,13 @@ assert.deepEqual(git("diff", "--name-only", review.source, sha).split("\n"), [
 ]);
 assert.deepEqual(
   review.files,
-  ["CHANGELOG.md", "package.json"].map((path) => ({ path, sha256: digest(readFileSync(path)) })),
+  ["CHANGELOG.md", "package.json"].map((path) => ({ path, sha256: digest(landingFile(path)) })),
 );
-const body = readFileSync("CHANGELOG.md", "utf8").split(/^## /mu)[1]?.trimEnd();
+const body = landingFile("CHANGELOG.md").toString("utf8").split(/^## /mu)[1]?.trimEnd();
 assert.ok(body?.startsWith("Release: " + tag + " - (" + review.date + ")"));
 
 async function verifyLanding() {
-  assert.equal((await api("/commits/main")).sha, sha);
+  assert.equal((await api("/commits/main")).sha, current);
   const pr = await api("/pulls/" + String(number));
   assert.equal(pr.number, number);
   assert.equal(pr.author, "rolling-release[app]");
@@ -71,15 +74,13 @@ async function verifyLanding() {
   assert.equal(pr.headRepo, repo);
   assert.equal(pr.head, "release/next");
   assert.equal(pr.base, "main");
-  assert.equal(pr.baseSha, review.source);
   assert.equal(pr.state, "merged");
   assert.equal(pr.draft, false);
   assert.equal(pr.title, title);
   assert.equal(pr.mergeCommitSha, sha);
   const proposal = await api("/commits/" + pr.headSha);
   assert.equal(proposal.sha, pr.headSha);
-  assert.equal(proposal.tree, git("rev-parse", "HEAD^{tree}"));
-  assert.deepEqual(proposal.parents, [review.source]);
+  verifyProposal(pr.baseSha, review.source, proposal.parents, proposal.tree, sha, git);
   return pr.headSha;
 }
 
