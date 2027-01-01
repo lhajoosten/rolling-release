@@ -132,7 +132,17 @@ export async function selfProposal(expected: string, mode: string, home: string)
     commitIdentity: { name: "rolling-release[app]" },
   });
   const result = await proposeRelease({ ...pinned, proposal }, output);
-  if (result.status !== "proposed") throw Error(JSON.stringify(result.blockers.map((b) => b.code)));
+  if (result.status !== "proposed") {
+    const reasons = result.blockers.map((b) => {
+      const detail = b.details?.detail ?? "";
+      return /^pnpm install --frozen-lockfile --offline --ignore-scripts --ignore-pnpmfile: exit (?:[0-9]+|ENOENT|EACCES|ETIMEDOUT)$/u.test(
+        detail,
+      )
+        ? b.code + " " + detail
+        : b.code;
+    });
+    throw Error(JSON.stringify(reasons));
+  }
   requireMatch(
     result.manifest.source === expected && result.manifest.plan.version === plan.version,
   );

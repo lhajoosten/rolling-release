@@ -25,11 +25,18 @@ printf '#!/bin/bash\nexport XDG_CACHE_HOME=%q XDG_DATA_HOME=%q\nexec %q "$@"\n' 
 chmod 700 "$tools/pnpm"
 export PATH="$tools:$PATH"
 [[ $(pnpm --version) == 12.31.0 ]]
-pnpm install --ignore-scripts --frozen-lockfile --reporter=append-only
-# Fail with the native diagnostic if this clean offline environment is incomplete.
+# The hosted runner can supply its own registry and policy settings. Seed
+# metadata with the validator's exact clean configuration and public registry.
+registry=https://registry.npmjs.org/
+args=(install --frozen-lockfile --ignore-scripts --ignore-pnpmfile)
+seed=$(mktemp -d)
 mkdir "$tools/check"
 cp package.json pnpm-lock.yaml pnpm-workspace.yaml "$tools/check/"
-(cd "$tools/check" && env -i PATH="$PATH" HOME="$(mktemp -d)" pnpm install --offline --ignore-scripts --ignore-pnpmfile --frozen-lockfile)
+env -i PATH="$PATH" HOME="$seed" NODE_EXTRA_CA_CERTS="${NODE_EXTRA_CA_CERTS:-}" SSL_CERT_FILE="${SSL_CERT_FILE:-/etc/ssl/certs/ca-certificates.crt}" pnpm "${args[@]}" --registry="$registry"
+printf 'Registry metadata entries: '
+find "$tools/cache/pnpm/v12" -name '*.jsonl' -type f | wc -l
+sha256sum pnpm-lock.yaml pnpm-workspace.yaml
+(cd "$tools/check" && env -i PATH="$PATH" HOME="$(mktemp -d)" pnpm "${args[@]}" --offline)
 # The job provides its own transport. Verify the native ref before recording
 # the canonical public origin for offline snapshot checks in this checkout.
 [[ $TSS_REPO == lhajoosten/rolling-release ]]
