@@ -1,5 +1,102 @@
 # Changelog
 
+## Release: v2.0.0 - (2027-01-01)
+
+### Summary
+
+This release includes 20 features, 23 fixes, 16 documentation updates, and 13 maintenance updates. It includes breaking changes.
+
+### What changed
+
+#### Features
+
+- feat(release): plan deterministic releases from verified Git evidence ([#306](https://source.tanstack.com/@lhajoosten/rolling-release/pull/306), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- feat(release): plan python version files for release proposals ([#306](https://source.tanstack.com/@lhajoosten/rolling-release/pull/306), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- feat(operations): report release status and qualify installed packages ([#306](https://source.tanstack.com/@lhajoosten/rolling-release/pull/306), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- feat(planner): freeze optional normalization of verified commit subjects ([#306](https://source.tanstack.com/@lhajoosten/rolling-release/pull/306), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- feat(release): block planning for older claimed bases covering released history ([#306](https://source.tanstack.com/@lhajoosten/rolling-release/pull/306), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- feat(release): plan node version files for release proposals ([#306](https://source.tanstack.com/@lhajoosten/rolling-release/pull/306), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- feat(extensions): prepare reviewed backfills and candidate receipts ([#306](https://source.tanstack.com/@lhajoosten/rolling-release/pull/306), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- feat(github): add provider parity and write guards ([#306](https://source.tanstack.com/@lhajoosten/rolling-release/pull/306), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- feat(proposal): open a protected Source preview with linked release notes ([#306](https://source.tanstack.com/@lhajoosten/rolling-release/pull/306), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- feat(image): reconcile independent artifact publication ([#306](https://source.tanstack.com/@lhajoosten/rolling-release/pull/306), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- feat(release): enforce the shared version scope across ecosystems ([#306](https://source.tanstack.com/@lhajoosten/rolling-release/pull/306), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- feat(release): establish the read-only V2 M0 baseline ([#306](https://source.tanstack.com/@lhajoosten/rolling-release/pull/306), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- feat(release): plan cargo versions for release proposals ([#306](https://source.tanstack.com/@lhajoosten/rolling-release/pull/306), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- feat(release): verify merge-to-tag publication ([#306](https://source.tanstack.com/@lhajoosten/rolling-release/pull/306), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- feat(proposal): freeze optional release draft highlights (&#35;323) ([#306](https://source.tanstack.com/@lhajoosten/rolling-release/pull/306), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- feat(proposal): generate exact transactional proposal trees ([#306](https://source.tanstack.com/@lhajoosten/rolling-release/pull/306), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- feat(forge): add typed Source evidence collection ([#306](https://source.tanstack.com/@lhajoosten/rolling-release/pull/306), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- feat(proposal): reconcile immutable release proposals ([#306](https://source.tanstack.com/@lhajoosten/rolling-release/pull/306), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- feat(migration): verify historical adoption and rehearse consumer migration ([#306](https://source.tanstack.com/@lhajoosten/rolling-release/pull/306), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+
+#### Bugfixes
+
+- fix(proposal): remove the extra changelog divider (&#35;332) ([#306](https://source.tanstack.com/@lhajoosten/rolling-release/pull/306), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- fix(source): guard self-release planning and validate the historical scope rule ([#306](https://source.tanstack.com/@lhajoosten/rolling-release/pull/306), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- fix(release): verify claimed PR base ancestry ([#306](https://source.tanstack.com/@lhajoosten/rolling-release/pull/306), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- fix(release): synchronize main and target major two (&#35;336) ([#306](https://source.tanstack.com/@lhajoosten/rolling-release/pull/306), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- fix(release): bind hosted writes to verified authority and exact receipts (&#35;311) ([#306](https://source.tanstack.com/@lhajoosten/rolling-release/pull/306), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- fix(release): verify captured history graph ([#306](https://source.tanstack.com/@lhajoosten/rolling-release/pull/306), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- fix(release): harden M0 doctor evidence and validation ([#306](https://source.tanstack.com/@lhajoosten/rolling-release/pull/306), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- fix(release): satisfy the trusted M0 lint gate ([#306](https://source.tanstack.com/@lhajoosten/rolling-release/pull/306), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- fix(release): corroborate deterministic plan evidence ([#306](https://source.tanstack.com/@lhajoosten/rolling-release/pull/306), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- fix(forge): enforce Source evidence and read contracts ([#306](https://source.tanstack.com/@lhajoosten/rolling-release/pull/306), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- fix(source): retain migration originals in single-branch CI checkouts ([#306](https://source.tanstack.com/@lhajoosten/rolling-release/pull/306), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- fix(proposal): preserve changelog layout and qualify the GitHub App (&#35;327) ([#306](https://source.tanstack.com/@lhajoosten/rolling-release/pull/306), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- fix(release): make M0 doctor evidence trustworthy ([#306](https://source.tanstack.com/@lhajoosten/rolling-release/pull/306), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- fix(release): verify Git reads, published tags and original commit graphs ([#306](https://source.tanstack.com/@lhajoosten/rolling-release/pull/306), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- fix(proposal): include complete changelog entries in bounded draft descriptions (&#35;312) ([#306](https://source.tanstack.com/@lhajoosten/rolling-release/pull/306), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- fix(proposal): verify workspace ownership and publish trees atomically ([#306](https://source.tanstack.com/@lhajoosten/rolling-release/pull/306), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- fix(providers): verify native release plans and package offline validators ([#306](https://source.tanstack.com/@lhajoosten/rolling-release/pull/306), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- fix(source): use protected transport and verify synchronized release landings ([#338](https://source.tanstack.com/@lhajoosten/rolling-release/pull/338), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- fix(source): restore native pull access for protected jobs ([#339](https://source.tanstack.com/@lhajoosten/rolling-release/pull/339), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- fix(source): pin the native pnpm runtime for offline validation ([#340](https://source.tanstack.com/@lhajoosten/rolling-release/pull/340), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- fix(source): seed pnpm metadata under the offline validator configuration ([#341](https://source.tanstack.com/@lhajoosten/rolling-release/pull/341), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- fix(proposal): fit complete changelog bullets within the release description ([#343](https://source.tanstack.com/@lhajoosten/rolling-release/pull/343), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- fix(source): refresh the verified release draft with a leased branch update ([#344](https://source.tanstack.com/@lhajoosten/rolling-release/pull/344), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+
+#### Documentation
+
+- docs: document Rolling Release v1.3.3 ([#280](https://source.tanstack.com/@lhajoosten/rolling-release/pull/280), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- docs(preview): pin verified Rolling Release RC4 examples (&#35;318) ([#306](https://source.tanstack.com/@lhajoosten/rolling-release/pull/306), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- docs(release): resolve the V2 preview conflict with main (&#35;328) ([#306](https://source.tanstack.com/@lhajoosten/rolling-release/pull/306), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- docs: repair README table alignment regressed by &#35;280 ([#306](https://source.tanstack.com/@lhajoosten/rolling-release/pull/306), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- docs(preview): reconcile the stable and RC4 setup instructions ([#306](https://source.tanstack.com/@lhajoosten/rolling-release/pull/306), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- docs(release): align V2 preview with RC6 (&#35;331) ([#306](https://source.tanstack.com/@lhajoosten/rolling-release/pull/306), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- docs(proposal): document hosted draft permissions and independent review (&#35;320) ([#306](https://source.tanstack.com/@lhajoosten/rolling-release/pull/306), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- docs(preview): pin the published RC3 image and release examples (&#35;314) ([#306](https://source.tanstack.com/@lhajoosten/rolling-release/pull/306), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- docs(release): pin Rolling Release RC5 preview examples (&#35;326) ([#306](https://source.tanstack.com/@lhajoosten/rolling-release/pull/306), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- docs: document RC3 alongside stable instructions ([#315](https://source.tanstack.com/@lhajoosten/rolling-release/pull/315), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- docs: document the optional RC3 preview alongside stable v1.3.3 ([#315](https://source.tanstack.com/@lhajoosten/rolling-release/pull/315), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- docs: pin Rolling Release RC4 in public preview guide ([#319](https://source.tanstack.com/@lhajoosten/rolling-release/pull/319), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- docs: document Rolling Release RC5 preview ([#325](https://source.tanstack.com/@lhajoosten/rolling-release/pull/325), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- docs: document Rolling Release RC6 preview ([#330](https://source.tanstack.com/@lhajoosten/rolling-release/pull/330), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- docs: align the public preview guide with RC7 ([#334](https://source.tanstack.com/@lhajoosten/rolling-release/pull/334), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- docs(readme): guide maintainers through the V2 release workflow ([#345](https://source.tanstack.com/@lhajoosten/rolling-release/pull/345), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+
+#### Maintenance
+
+- chore(release): prepare v2.0.0-rc.5 ([#306](https://source.tanstack.com/@lhajoosten/rolling-release/pull/306), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- refactor(release): share the verified original history traversal ([#306](https://source.tanstack.com/@lhajoosten/rolling-release/pull/306), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- chore(release): prepare v2.0.0-rc.3 for proposal canaries ([#306](https://source.tanstack.com/@lhajoosten/rolling-release/pull/306), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- refactor(proposal): remove VersionFilesError handling from cargo, node, and python ecosystems ([#306](https://source.tanstack.com/@lhajoosten/rolling-release/pull/306), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- chore(release): prepare v2.0.0-rc.2 for provider canaries ([#306](https://source.tanstack.com/@lhajoosten/rolling-release/pull/306), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- chore(release): prepare v2.0.0-rc.6 (&#35;329) ([#306](https://source.tanstack.com/@lhajoosten/rolling-release/pull/306), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- chore(release): prepare v2.0.0-rc.7 (&#35;333) ([#306](https://source.tanstack.com/@lhajoosten/rolling-release/pull/306), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- chore(deps): update upkeep.yaml for oxc dep grouping ([#306](https://source.tanstack.com/@lhajoosten/rolling-release/pull/306), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- chore(ai): update agents.md ([#306](https://source.tanstack.com/@lhajoosten/rolling-release/pull/306), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- chore(deps): update packages ([#306](https://source.tanstack.com/@lhajoosten/rolling-release/pull/306), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- chore(release): prepare v2.0.0-rc.4 for proposal canaries ([#306](https://source.tanstack.com/@lhajoosten/rolling-release/pull/306), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- chore(release): prepare v2.0.0-rc.1 for isolated canaries ([#306](https://source.tanstack.com/@lhajoosten/rolling-release/pull/306), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- chore(commits): require scoped conventional subjects on the v2 branch ([#306](https://source.tanstack.com/@lhajoosten/rolling-release/pull/306), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+
+**Breaking changes**:
+
+- feat(release)!: generate verified Source App proposals from protected V2 plans ([#306](https://source.tanstack.com/@lhajoosten/rolling-release/pull/306), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+
+**Full changelog**: [v1.3.3...v2.0.0](https://source.tanstack.com/@lhajoosten/rolling-release/compare/v1.3.3...v2.0.0)
+
 ## v2.0.0-rc.7
 
 - Verify the GitHub App identity, original squash message and landing before publishing. Reconstruct a sealed release from its original baseline and require the existing native records for replay.
