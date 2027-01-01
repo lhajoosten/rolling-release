@@ -1,3 +1,4 @@
+import { createProposalPort } from "./dist/src/adapters/proposal.js";
 import { selectReleaseFiles } from "./dist/src/domain/release/files.js";
 import assert from "node:assert/strict";
 import {
@@ -16,14 +17,13 @@ import {
   releaseConfigDigest,
 } from "./dist/src/domain/proposal/lifecycle.js";
 
-const repository = "lhajoosten/rr-v2-qualification";
-const repositoryId = 1519669908;
+const repository = "lhajoosten/rr-qualification-cae28736";
+const repositoryId = 1520954259;
 const botId = 356902848;
 const botLogin = "rolling-release-log[bot]";
 const botEmail = "356902848+rolling-release-log[bot]@users.noreply.github.com";
 const ownerId = 168067651;
-const baselineSha = "4540d13b21c62b3a8c4033b47b46f930460181f2";
-const firstTag = "f3e73c614adf1c7ac87fdca5eab7f81f7f3bf7cc";
+const baselineSha = "534622008544625199dc0dca359fa76c0eeec017";
 const seedPr = Number(process.env.RR_CANARY_SEED_PR);
 const seedHead = process.env.RR_CANARY_SEED_HEAD_SHA ?? "";
 const seedBase = process.env.RR_CANARY_SEED_BASE_SHA ?? "";
@@ -41,7 +41,7 @@ const token = process.env.RR_CANARY_TOKEN;
 const phase = process.argv[2];
 assert.ok(token && ["draft", "publish"].includes(phase), "Missing scoped workflow authority");
 assert.ok(
-  Number.isSafeInteger(seedPr) && seedPr > 7,
+  Number.isSafeInteger(seedPr) && seedPr === 1,
   "A fresh reviewed canary seed PR is required",
 );
 assert.match(seedHead, /^[a-f0-9]{40}$/u);
@@ -115,10 +115,10 @@ async function scope() {
   assert.equal((await api("/branches/main")).protected, true);
   // The canary App can verify the sealed baseline without reading admin settings.
   // observeRelease independently checks immutability on the new published release.
-  const baseline = await api("/releases/tags/v0.2.0");
+  const baseline = await api("/releases/tags/v0.2.1");
   assert.ok(
-    baseline.id === 506494316 &&
-      baseline.tag_name === "v0.2.0" &&
+    baseline.id === 506862901 &&
+      baseline.tag_name === "v0.2.1" &&
       baseline.immutable === true &&
       !baseline.draft &&
       !baseline.prerelease,
@@ -131,8 +131,8 @@ async function verifyProtection() {
   // These exact ruleset revisions were checked with an empty bypass list. GitHub
   // omits that list for the scoped App, but still exposes the revision timestamp.
   const policies = [
-    [31005163, "tag", "2026-12-31T23:11:10.921Z", "refs/tags/v*"],
-    [31006423, "branch", branchRulesetRevision, "refs/heads/" + branch],
+    [31054778, "tag", "2027-01-01T21:15:11.245+01:00", "refs/tags/v*"],
+    [31054779, "branch", branchRulesetRevision, "refs/heads/" + branch],
   ];
   for (const [id, target, revision, include] of policies) {
     const rule = await api("/rulesets/" + id);
@@ -151,16 +151,16 @@ async function verifyProtection() {
       ["update", "deletion"].every((type) => rule.rules.some((item) => item.type === type)),
     );
   }
-  const mainRule = await api("/rulesets/31002935");
+  const mainRule = await api("/rulesets/31054777");
   const mainConditions = mainRule.conditions.ref_name;
   const mainRules = mainRule.rules;
   const pullRequestRule = mainRules.find((item) => item.type === "pull_request");
   assert.ok(
-    mainRule.id === 31002935 &&
+    mainRule.id === 31054777 &&
       mainRule.source === repository &&
       mainRule.target === "branch" &&
       mainRule.enforcement === "active" &&
-      Date.parse(mainRule.updated_at) === Date.parse("2026-12-31T23:15:22.488+01:00") &&
+      Date.parse(mainRule.updated_at) === Date.parse("2027-01-01T21:15:10.418+01:00") &&
       mainConditions.include.includes("refs/heads/main") &&
       mainConditions.exclude.length === 0 &&
       (mainRule.bypass_actors === undefined || mainRule.bypass_actors.length === 0) &&
@@ -205,8 +205,7 @@ async function evidence() {
   );
   assert.equal(original.tree.sha, landed.tree.sha);
   assert.equal(original.message.trimEnd(), seedSubject);
-  const [a, b] = await Promise.all([ref("tags/v0.1.0"), ref("tags/v0.2.0")]);
-  assert.equal(a.object.sha, firstTag);
+  const b = await ref("tags/v0.2.1");
   assert.equal(b.object.sha, baselineSha);
   git(["checkout", "-q", "-B", "main", source]);
   const file = "/work/evidence.json";
@@ -221,8 +220,7 @@ async function evidence() {
       source,
       producer: source,
       publishedReleases: [
-        { tag: "v0.1.0", targetOid: firstTag, draft: false, prerelease: false },
-        { tag: "v0.2.0", targetOid: baselineSha, draft: false, prerelease: false },
+        { tag: "v0.2.1", targetOid: baselineSha, draft: false, prerelease: false },
       ],
       pullRequests: [
         {
@@ -253,10 +251,14 @@ async function evidence() {
 }
 
 async function proposal(source, file) {
-  const ports = createProposalPorts(root, repository, file, {
-    ...process.env,
-    ROLLING_RELEASE_PROVIDER: "github",
-  });
+  const environment = { ...process.env, ROLLING_RELEASE_PROVIDER: "github" };
+  const ports = {
+    ...createProposalPorts(root, repository, file, environment),
+    proposal: createProposalPort(root, {
+      environment,
+      commitIdentity: { name: botLogin, email: botEmail },
+    }),
+  };
   const prepared = await prepareProposal(ports);
   if (!prepared.ok) throw new Error(JSON.stringify(prepared.result));
   const result = await generatePrepared(ports, prepared, "/work/proposal");

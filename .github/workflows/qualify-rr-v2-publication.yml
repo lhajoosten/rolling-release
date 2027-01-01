@@ -64,20 +64,33 @@ jobs:
           node-version-file: .node-version
           package-manager-cache: false
 
+      - name: Await the exact canary merge before validating publication
+        if: inputs.phase == 'publish'
+        env:
+          HEAD_SHA: ${{ inputs.candidate_head_sha }}
+        run: |
+          for attempt in {1..20}; do
+            pr=$(curl -fsS https://api.github.com/repos/lhajoosten/rr-qualification-cae28736/pulls/2)
+            test "$(jq -r .head.sha <<< "$pr")" = "$HEAD_SHA"
+            if jq -e .merged <<< "$pr"; then exit 0; fi
+            sleep 8
+          done
+          exit 1
+
       - name: Verify the merged source PR and approved image
         id: guard
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          RR_V2_CANARY_SOURCE_PR: ${{ vars.RR_V2_CANARY_SOURCE_PR }}
-          RR_V2_CANARY_IMAGE: ${{ vars.RR_V2_CANARY_IMAGE }}
-          RR_V2_CANARY_SEED_PR: ${{ vars.RR_V2_CANARY_SEED_PR }}
-          RR_V2_CANARY_SEED_HEAD_SHA: ${{ vars.RR_V2_CANARY_SEED_HEAD_SHA }}
-          RR_V2_CANARY_SEED_BASE_SHA: ${{ vars.RR_V2_CANARY_SEED_BASE_SHA }}
-          RR_V2_CANARY_SEED_SUBJECT: ${{ vars.RR_V2_CANARY_SEED_SUBJECT }}
-          RR_V2_CANARY_OUTPUT_BRANCH: ${{ vars.RR_V2_CANARY_OUTPUT_BRANCH }}
-          RR_V2_CANARY_OUTPUT_TAG: ${{ vars.RR_V2_CANARY_OUTPUT_TAG }}
-          RR_V2_CANARY_DATE: ${{ vars.RR_V2_CANARY_DATE }}
-          RR_V2_CANARY_BRANCH_RULESET_REVISION: ${{ vars.RR_V2_CANARY_BRANCH_RULESET_REVISION }}
+          RR_V2_CANARY_SOURCE_PR: "255"
+          RR_V2_CANARY_IMAGE: "docker.io/lhajoosten/rolling-release@sha256:2cb3aa8f7f7fad0f90080a780750e81f15d6f9120e0cb260d999a2db7873a96d"
+          RR_V2_CANARY_SEED_PR: "1"
+          RR_V2_CANARY_SEED_HEAD_SHA: "b5b2b2f9220752f56cd81c7d37ac5fc5815b2801"
+          RR_V2_CANARY_SEED_BASE_SHA: "534622008544625199dc0dca359fa76c0eeec017"
+          RR_V2_CANARY_SEED_SUBJECT: "fix(fixture): update sample total"
+          RR_V2_CANARY_OUTPUT_BRANCH: "rr-probe/v0.2.2-native"
+          RR_V2_CANARY_OUTPUT_TAG: "v0.2.2"
+          RR_V2_CANARY_DATE: "2027-01-01"
+          RR_V2_CANARY_BRANCH_RULESET_REVISION: "2027-01-01T21:15:12.282+01:00"
         run: node scripts/rr-v2-canary-dispatch.ts dispatch
 
       - name: Fetch the fresh public fixture and immutable approved Docker Hub image
@@ -89,7 +102,7 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/rr-native"
           git -c core.hooksPath=/dev/null clone --quiet --no-checkout \
-            https://github.com/lhajoosten/rr-v2-qualification.git "$RUNNER_TEMP/rr-native/canary"
+            https://github.com/lhajoosten/rr-qualification-cae28736.git "$RUNNER_TEMP/rr-native/canary"
           git -C "$RUNNER_TEMP/rr-native/canary" fetch --quiet origin "refs/pull/$RR_CANARY_SEED_PR/head"
           node --check scripts/qualify-rr-v2-publication.mjs
           docker pull --platform linux/amd64 "$RR_V2_CANARY_IMAGE"
@@ -101,7 +114,7 @@ jobs:
           app-id: "5768204"
           private-key: ${{ secrets.ROLLING_RELEASE_PRIVATE_KEY }}
           owner: lhajoosten
-          repositories: rr-v2-qualification
+          repositories: rr-qualification-cae28736
           permission-contents: write
           permission-pull-requests: ${{ inputs.phase == 'draft' && 'write' || 'read' }}
 

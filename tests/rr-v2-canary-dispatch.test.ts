@@ -39,10 +39,10 @@ void test("rejects changed provider suffix, missing or false App trailer, and ex
 
 const repository = "lhajoosten/rolling-release";
 const repositoryId = 1449550207;
-const canaryRepository = "lhajoosten/rr-v2-qualification";
-const canaryRepositoryId = 1519669908;
+const canaryRepository = "lhajoosten/rr-qualification-cae28736";
+const canaryRepositoryId = 1520954259;
 const sourcePr = 301;
-const seedPr = 8;
+const seedPr = 1;
 const candidatePr = 9;
 const headSha = "a".repeat(40);
 const mergeSha = "b".repeat(40);
@@ -55,11 +55,11 @@ const outputTag = "v0.2.2";
 const outputBranch = "rr-probe/v0.2.2-native";
 const branchRulesetRevision = "2027-01-01T16:00:00.000Z";
 const mainRuleset = {
-  id: 31002935,
+  id: 31054777,
   source: canaryRepository,
   target: "branch",
   enforcement: "active",
-  updated_at: "2026-12-31T23:15:22.488+01:00",
+  updated_at: "2027-01-01T21:15:10.418+01:00",
   bypass_actors: [],
   conditions: { ref_name: { include: ["refs/heads/main"], exclude: [] } },
   rules: [
@@ -76,7 +76,7 @@ const mainRuleset = {
   ],
 };
 const branchRuleset = {
-  id: 31006423,
+  id: 31054779,
   source: canaryRepository,
   target: "branch",
   enforcement: "active",
@@ -86,11 +86,11 @@ const branchRuleset = {
   rules: [{ type: "update" }, { type: "deletion" }],
 };
 const tagRuleset = {
-  id: 31005163,
+  id: 31054778,
   source: canaryRepository,
   target: "tag",
   enforcement: "active",
-  updated_at: "2026-12-31T23:11:10.921Z",
+  updated_at: "2027-01-01T21:15:11.245+01:00",
   bypass_actors: [],
   conditions: { ref_name: { include: ["refs/tags/v*"], exclude: [] } },
   rules: [{ type: "update" }, { type: "deletion" }],
@@ -221,9 +221,14 @@ function fakeSourceApi(overrides: Record<string, unknown> = {}): ApiGet {
     const values: Record<string, unknown> = {
       ["commits/" + mergeSha + "/pulls?per_page=100"]: [{ number: sourcePr }],
       ["pulls/" + sourcePr]: sourcePull(),
-      ["branches/main/protection/required_pull_request_reviews"]: {
-        required_approving_review_count: 0,
-      },
+      ["rules/branches/main"]: [
+        {
+          type: "pull_request",
+          ruleset_id: 29364551,
+          ruleset_source: "lhajoosten/rolling-release",
+          parameters: { required_approving_review_count: 0 },
+        },
+      ],
       ["pulls/" + sourcePr + "/reviews?per_page=100"]: [],
       ...overrides,
     };
@@ -243,9 +248,9 @@ function fakeCanaryApi(overrides: Record<string, unknown> = {}): ApiGet {
     const values: Record<string, unknown> = {
       ["pulls/" + seedPr]: seedPull(),
       ["pulls/" + seedPr + "/reviews?per_page=100"]: [],
-      ["rulesets/31002935"]: mainRuleset,
-      ["rulesets/31006423"]: branchRuleset,
-      ["rulesets/31005163"]: tagRuleset,
+      ["rulesets/31054777"]: mainRuleset,
+      ["rulesets/31054779"]: branchRuleset,
+      ["rulesets/31054778"]: tagRuleset,
       ["pulls/" + candidatePr + "/reviews?per_page=100"]: [],
       ["git/matching-refs/heads/" + outputBranch]: [],
       ["git/matching-refs/tags/" + outputTag]: [],
@@ -353,7 +358,7 @@ void test("rejects a wrong source, ambiguous merge, unmerged PR, fork or missing
     },
     {
       canary: fakeCanaryApi({
-        ["rulesets/31002935"]: {
+        ["rulesets/31054777"]: {
           ...mainRuleset,
           rules: mainRuleset.rules.map((rule) =>
             rule.type === "pull_request"
@@ -435,7 +440,7 @@ void test("refuses to proceed if the native canary main review rule changes", as
     resolveCanaryLanding(
       commonArgs({
         getCanary: fakeCanaryApi({
-          ["rulesets/31002935"]: {
+          ["rulesets/31054777"]: {
             ...mainRuleset,
             rules: mainRuleset.rules.map((rule) =>
               rule.type === "pull_request"
@@ -457,7 +462,7 @@ void test("requires exact active canary output branch and tag protections before
     resolveCanaryLanding(
       commonArgs({
         getCanary: fakeCanaryApi({
-          ["rulesets/31006423"]: {
+          ["rulesets/31054779"]: {
             ...branchRuleset,
             conditions: {
               ref_name: { include: ["refs/heads/rr-probe/not-the-output"], exclude: [] },
@@ -471,7 +476,7 @@ void test("requires exact active canary output branch and tag protections before
     resolveCanaryLanding(
       commonArgs({
         getCanary: fakeCanaryApi({
-          ["rulesets/31005163"]: { ...tagRuleset, enforcement: "disabled" },
+          ["rulesets/31054778"]: { ...tagRuleset, enforcement: "disabled" },
         }),
       }),
     ),
