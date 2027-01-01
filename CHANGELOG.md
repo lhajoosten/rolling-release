@@ -1,5 +1,25 @@
 # Changelog
 
+## v1.2.1
+
+### 🐛 Fixes
+
+- verify canary release evidence without admin access ([#251](https://github.com/lhajoosten/rolling-release/pull/251)) by [@lhajoosten](https://github.com/lhajoosten)
+- pin verified canary ruleset revisions ([#253](https://github.com/lhajoosten/rolling-release/pull/253)) by [@lhajoosten](https://github.com/lhajoosten)
+- qualify RR v2 canary publication ([#254](https://github.com/lhajoosten/rolling-release/pull/254)) by [@lhajoosten](https://github.com/lhajoosten)
+- qualify the clean GitHub release fixture ([#255](https://github.com/lhajoosten/rolling-release/pull/255)) by [@lhajoosten](https://github.com/lhajoosten)
+- corroborate the native GitHub squash subject ([#256](https://github.com/lhajoosten/rolling-release/pull/256)) by [@lhajoosten](https://github.com/lhajoosten)
+- replay the frozen GitHub release from its original baseline ([#257](https://github.com/lhajoosten/rolling-release/pull/257)) by [@lhajoosten](https://github.com/lhajoosten)
+
+### 🔧 Internal maintenance
+
+- Update 2 packages in commitlint ([#246](https://github.com/lhajoosten/rolling-release/pull/246)) by [@up-keep-bot&#91;bot&#93;](https://github.com/up-keep-bot%5Bbot%5D)
+- qualify the Rolling Release App on one canary ([#248](https://github.com/lhajoosten/rolling-release/pull/248)) by [@lhajoosten](https://github.com/lhajoosten)
+- qualify the Rolling Release App with RC6 ([#249](https://github.com/lhajoosten/rolling-release/pull/249)) by [@lhajoosten](https://github.com/lhajoosten)
+- qualify the V2 publication engine on one canary ([#250](https://github.com/lhajoosten/rolling-release/pull/250)) by [@lhajoosten](https://github.com/lhajoosten)
+
+[Full changelog v1.2.0...v1.2.1](https://github.com/lhajoosten/rolling-release/compare/v1.2.0...v1.2.1)
+
 ## v1.2.0
 
 ### ✨ Features
