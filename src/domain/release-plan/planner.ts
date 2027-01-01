@@ -207,30 +207,43 @@ export function selectRequiredActions(
     .toSorted((left, right) => left.pullRequest - right.pullRequest);
 }
 
-export function renderReleaseNotes(input: {
+interface NotesInput {
   readonly repository: string;
   readonly version: string;
   readonly date: string;
   readonly changes: readonly ReleasePlanChange[];
   readonly requiredActions: readonly { readonly pullRequest: number; readonly action: string }[];
   readonly provider?: ReleasePlanProvider;
-}): string {
+}
+
+export function renderReleaseNotes(input: NotesInput): string {
+  return renderNotes(input, "changelog");
+}
+
+export function renderPullRequestNotes(input: NotesInput): string {
+  return renderNotes(input, "proposal");
+}
+
+function noteHeadings(input: NotesInput, layout: "changelog" | "proposal") {
+  const title = `[v${input.version}] - [${input.date}]`;
+  const text = summary(input.changes);
+  return layout === "proposal"
+    ? ["# " + title, "### Summary", text, "---", "### What changed:"]
+    : [title, "---", "## Summary", text, "## What changed"];
+}
+
+function renderNotes(input: NotesInput, layout: "changelog" | "proposal"): string {
   const provider = input.provider ?? "source";
   const breaking = input.changes.filter((change) => change.breaking);
   const ordinary = input.changes.filter((change) => !change.breaking);
-  const content: string[] = [
-    `[v${input.version}] - [${input.date}]`,
-    "---",
-    "## Summary",
-    summary(input.changes),
-    "## What changed",
-  ];
+  const content = noteHeadings(input, layout);
+  const level = layout === "proposal" ? "###" : "##";
 
   for (const [section, heading] of sections) {
     const entries = ordinary.filter((change) => change.section === section);
     if (entries.length === 0) continue;
     content.push(
-      `### ${heading}\n\n${entries.map((change) => entry(input.repository, change, provider)).join("\n")}`,
+      `${level}# ${heading}\n\n${entries.map((change) => entry(input.repository, change, provider)).join("\n")}`,
     );
   }
   if (breaking.length > 0)
@@ -241,7 +254,7 @@ export function renderReleaseNotes(input: {
     );
   if (input.requiredActions.length > 0)
     content.push(
-      `## Required actions\n\n${input.requiredActions
+      `${level} Required actions\n\n${input.requiredActions
         .map(
           ({ pullRequest, action }) =>
             `- ${escapeLiteral(action)} ([#${String(pullRequest)}](${pullRequestUrl(

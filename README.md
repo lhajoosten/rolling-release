@@ -59,6 +59,12 @@ node src/cli.ts image --repository lhajoosten/rolling-release --evidence ./plan-
 
 **Available in RC3.** A successful local `propose --json` includes `pullRequestBody` for draft creation. It shows the version range, for example `v1.2.3...v1.3.0`, followed by the generated changelog for this release. A first release shows only its target version. The 4,000-character limit includes headings and links. When the notes exceed it, the preview keeps complete PRs together across sections, counts omitted PRs once each and adds one footer linking to the full `CHANGELOG.md` at the proposal commit. The file, manifest digest and publication notes remain complete. The description is never evidence of approval.
 
+**Next revision.** The PR starts with a level-one version and date heading. Summary and What changed use level three, with level-four change categories. A horizontal rule separates the summary from the changes. The last line is a native tag comparison link such as `v1.2.3...v1.3.0`, including after any truncation notice. The target tag resolves once the release exists. A first release has no comparison link. The link counts toward the same 4,000-character limit.
+
+### Protected Source draft (unreleased)
+
+A separate [manual Source job](docs/v2/source-draft.md) can open one bot-owned draft from a reviewed, pre-staged proposal. It needs only pull request creation and read access. The job cannot approve, merge, tag or publish. RC3 supplies the proposal JSON. The controller runs separately from the image.
+
 ## Configure a read-only V2 preview
 
 Use the V2 checkout with Node 26.15.1, pnpm 12.31.0 and Git. The examples below use the V2 CLI. Use a trusted full checkout of the actual repository with tags, original commits and matching origin. Live planning requires a local branch named `main`. Fetch missing originals from the trusted forge before planning. A shallow clone, detached branch, inconsistent history or missing capability should block the job.

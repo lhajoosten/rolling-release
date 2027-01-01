@@ -142,14 +142,21 @@ void test("M4 public CLI replay creates one controlled draft and reuses the iden
     assert.equal(controlled.creates.length, 1);
     const request = controlled.creates[0];
     assert.ok(request);
-    assert.equal(
-      request.pullRequestBody,
-      "## v" +
-        String(request.record.baseline.version) +
-        "...v" +
-        request.record.version +
-        "\n\n" +
-        request.record.body,
+    assert.ok(
+      request.pullRequestBody.startsWith(
+        "# " + request.record.body.split("\n")[0] + "\n\n### Summary\n\n",
+      ),
+    );
+    assert.ok(request.pullRequestBody.includes("\n\n---\n\n### What changed:\n\n#### "));
+    const range = "v" + String(request.record.baseline.version) + "...v" + request.record.version;
+    assert.ok(
+      request.pullRequestBody.endsWith(
+        "\n\n---\n\n[" +
+          range +
+          "](https://source.tanstack.com/@acme/widget/compare/" +
+          range +
+          ")",
+      ),
     );
     assert.equal(controlled.current()?.head, firstProposal.head);
   } finally {

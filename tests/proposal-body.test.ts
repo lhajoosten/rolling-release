@@ -11,7 +11,12 @@ const baseline = {
   version: "1.2.3",
   commitSha: "b".repeat(40),
 } as const;
-const range = "## v1.2.3...v1.3.0\n\n";
+const comparisons = {
+  source: "https://source.tanstack.com/@org/repo/compare/v1.2.3...v1.3.0",
+  github: "https://github.com/org/repo/compare/v1.2.3...v1.3.0",
+  ado: "https://dev.azure.com/org/project/_git/repo/branchCompare?baseVersion=GTv1.2.3&targetVersion=GTv1.3.0&_a=files",
+};
+const range = (provider: ReleasePlanProvider) => "[v1.2.3...v1.3.0](" + comparisons[provider] + ")";
 function change(
   pullRequest: number,
   text: string,
@@ -54,16 +59,26 @@ function fixture(
   return { body: renderProposalBody(plan, pulls, head), plan, pulls };
 }
 
-void test("a complete release range includes generated notes verbatim, no fictitious initial tag", () => {
+void test("show the release heading once, then summary, changes and a final comparison", () => {
   const { plan, pulls, body } = fixture([change(1, "héllo 🧪")]);
-  assert.equal(body, range + plan.notes);
+  const expected = [
+    "# [v1.3.0] - [2026-12-31]",
+    "### Summary",
+    "Approved changes: feat(api): héllo 🧪.",
+    "---",
+    "### What changed:",
+    "#### Features",
+    "- feat(api): héllo 🧪 ([#1](https://source.tanstack.com/@org/repo/pull/1), by [@pat](https://source.tanstack.com/@pat))",
+  ].join("\n\n");
+  assert.equal(body, expected + "\n\n---\n\n" + range("source"));
+  assert.ok(plan.notes.startsWith("[v1.3.0] - [2026-12-31]\n\n---\n\n## Summary"));
   assert.equal(
     renderProposalBody(
       { ...plan, baseline: { ...baseline, kind: "start-sha", version: null } },
       pulls,
       head,
     ),
-    "## v1.3.0\n\n" + plan.notes,
+    expected,
   );
 });
 
@@ -76,7 +91,7 @@ void test("exactly 4000 UTF-16 units fit, one more unit omits even a single over
       ? sized(need / 2)
       : fixture([change(1, "🎯" + "x".repeat((need - 1) / 2), { author: "patt" })], "ado");
   assert.equal(exact.body.length, 4000);
-  assert.equal(exact.body, range + exact.plan.notes);
+  assert.ok(exact.body.endsWith("\n\n---\n\n" + range("ado")) && exact.body.includes("🎯"));
   const over = fixture(
     exact.plan.changes.map((c) => ({ ...c, author: c.author + "x" })),
     "ado",
@@ -84,6 +99,7 @@ void test("exactly 4000 UTF-16 units fit, one more unit omits even a single over
   assert.ok(over.body.length <= 4000);
   assert.ok(over.body.includes("... en nog 1 PR-merge "));
   assert.ok(!over.body.includes("🎯"));
+  assert.ok(over.body.startsWith("# [v1.3.0] - [2026-12-31]\n\n... en nog"));
 });
 
 void test("repeated PRs across headings and actions stay indivisible; omitted count is unique", () => {
@@ -95,9 +111,9 @@ void test("repeated PRs across headings and actions stay indivisible; omitted co
   ];
   const { body } = fixture([...first, ...more], "github", true);
   assert.ok(
-    body.includes("### Features") &&
+    body.includes("#### Features") &&
       body.includes("**Breaking changes**") &&
-      body.includes("check API"),
+      body.includes("### Required actions\n\n- check API"),
   );
   assert.equal(body.match(/\[#1\]/gu)?.length, 3);
   assert.doesNotMatch(body, /omitted|later|migrate now|### Maintenance|\[#2\]/u);
@@ -106,7 +122,8 @@ void test("repeated PRs across headings and actions stay indivisible; omitted co
     body.endsWith(
       "... en nog 2 PR-merges die wegens truncatie niet konden worden weergegeven, zie [CHANGELOG.md](https://github.com/org/repo/blob/" +
         head +
-        "/CHANGELOG.md).",
+        "/CHANGELOG.md).\n\n---\n\n" +
+        range("github"),
     ),
   );
   assert.ok(body.isWellFormed());
@@ -117,7 +134,7 @@ void test("reserve footer space before admitting the last otherwise fitting entr
   const rows = [change(1, "keep"), change(2, "x".repeat(1 + Math.floor((4000 - fixed) / 2)))];
   const full = fixture(rows);
   assert.ok(full.body.length >= 3999);
-  assert.equal(full.body, range + full.plan.notes);
+  assert.ok(full.body.endsWith(range("source")) && !full.body.includes("truncatie"));
   const { body } = fixture([...rows, change(3, "y".repeat(1000))]);
   assert.ok(body.includes("keep") && body.includes("nog 2 PR-merges"));
   assert.ok(body.length <= 4000 && !body.includes("xxx"));
@@ -130,7 +147,7 @@ void test("truncated links bind native changelog URLs to the proposal commit, in
     ["ado", "https://dev.azure.com/org/project/_git/repo?path=%2FCHANGELOG.md&version=GC" + head],
   ] as const) {
     const { plan, pulls, body } = fixture([change(8, "🧪".repeat(2100))], provider);
-    assert.ok(body.startsWith(range) && body.endsWith("(" + url + ")."));
+    assert.ok(body.endsWith("(" + url + ").\n\n---\n\n" + range(provider)));
     assert.ok(
       renderProposalBody(plan, pulls, "d".repeat(64)).includes(url.replace(head, "d".repeat(64))),
     );
@@ -147,4 +164,12 @@ void test("never publish a fabricated omission count or an oversized footer", ()
     () => renderProposalBody({ ...plan, repository: "a/".repeat(2300) }, pulls, head),
     /bounded changelog/u,
   );
+});
+
+void test("all native compare links are last, even with full release text", () => {
+  for (const provider of ["source", "github", "ado"] as const) {
+    const { body } = fixture([change(1, "complete")], provider);
+    assert.ok(body.endsWith("\n\n---\n\n" + range(provider)));
+    assert.equal(body.split("](" + comparisons[provider] + ")").length, 2);
+  }
 });
