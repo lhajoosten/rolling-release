@@ -1,6 +1,6 @@
 # Read-only release planning after RC1
 
-Use a full, clean clone with all tags and a checked-out local `main` at the expected protected revision. Keep the reviewed tool and its dependencies outside the consumer checkout. These commands apply to v2.0.0-rc.5. The published RC1 image predates these changes.
+Use a full, clean clone with all tags and a checked-out local `main` at the expected protected revision. Keep the reviewed tool and its dependencies outside the consumer checkout. These commands apply to v2.0.0-rc.6. The published RC1 image predates these changes.
 
 ## Azure Repos
 

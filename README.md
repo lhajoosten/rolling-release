@@ -2,7 +2,7 @@
 
 Rolling Release builds a version plan and changelog from verified Git history and merged pull requests. Use the stable release for existing automation and the V2 preview for isolated evaluation.
 
-**V2 preview:** [v2.0.0-rc.5](https://source.tanstack.com/@lhajoosten/rolling-release/releases/tag/v2.0.0-rc.5) is available for isolated evaluation. See the [RC5 quickstart and vendor examples](docs/v2-prerelease.md). V1.3.3 remains stable.
+**V2 preview:** [v2.0.0-rc.6](https://source.tanstack.com/@lhajoosten/rolling-release/releases/tag/v2.0.0-rc.6) is available for isolated evaluation. See the [RC6 quickstart and vendor examples](docs/v2-prerelease.md). V1.3.3 remains stable.
 
 ![Rolling Release prepares a release PR with a changelog and tags the merged commit.](docs/assets/rolling-release-header.webp)
 
@@ -11,12 +11,12 @@ Rolling Release builds a version plan and changelog from verified Git history an
 | Version                                                                                         | Use                                                | Docker Hub tag                           |
 | ----------------------------------------------------------------------------------------------- | -------------------------------------------------- | ---------------------------------------- |
 | [v1.3.3](https://source.tanstack.com/@lhajoosten/rolling-release/releases/tag/v1.3.3)           | Stable release and current production CLI          | `lhajoosten/rolling-release:v1.3.3`      |
-| [v2.0.0-rc.5](https://source.tanstack.com/@lhajoosten/rolling-release/releases/tag/v2.0.0-rc.5) | Prerelease for read-only plans and local proposals | `lhajoosten/rolling-release:v2.0.0-rc.5` |
+| [v2.0.0-rc.6](https://source.tanstack.com/@lhajoosten/rolling-release/releases/tag/v2.0.0-rc.6) | Prerelease for read-only plans and local proposals | `lhajoosten/rolling-release:v2.0.0-rc.6` |
 
-For a reproducible V2 preview, use the image built at [the RC5 commit](https://source.tanstack.com/@lhajoosten/rolling-release/commit/2220eb2efa77f6980f55b6ce49073f6417151f73).
+For a reproducible V2 preview, use the image built at [the RC6 commit](https://source.tanstack.com/@lhajoosten/rolling-release/commit/7e46cca15f5bfe06e0b52e982c4e2f65de028e77).
 
 ```sh
-image=lhajoosten/rolling-release@sha256:fdf7bf50638a9cdef577b9f51bf446cd17b322164870ff508899d25c7729c4a9
+image=lhajoosten/rolling-release@sha256:8a854c1ddf5c14e2428fdcbe94d31dfa79188c2dea9834814538740731567f23
 docker pull "$image"
 docker run --rm --network none --read-only "$image" --version
 ```
@@ -31,11 +31,11 @@ docker run --rm --network none --read-only --cap-drop ALL \
   --evidence /input/evidence.json --status-json
 ```
 
-**Qualification.** The published RC5 image reproduced the verified proposal files and manifest for captured Source, GitHub and Azure Repos histories. A protected Source job and an Azure Build Service created bot-owned drafts; replay retained the same draft. The canary test merges and tags were completed with operator approval. The GitHub App opened [canary draft #4](https://github.com/lhajoosten/rr-v2-qualification/pull/4) and reused it on replay; independent approval and the test merge/tag remain pending. These exercises do not qualify unattended publishing, registry writes or rollback across all providers. Source tag protection allows changes by authorized administrators and jobs; Azure ref locks are reversible. Keep production release writes disabled.
+**Qualification.** The published RC6 image reproduced the verified proposal files and manifest for captured Source, GitHub and Azure Repos histories. A protected Source job and an Azure Build Service created bot-owned drafts; replay retained the same draft. The canary test merges and tags were completed with operator approval. The GitHub App opened [canary draft #4](https://github.com/lhajoosten/rr-v2-qualification/pull/4) and reused it on replay; independent approval and the test merge/tag remain pending. These exercises do not qualify unattended publishing, registry writes or rollback across all providers. Source tag protection allows changes by authorized administrators and jobs; Azure ref locks are reversible. Keep production release writes disabled.
 
 The example uses Source. For a deleted squash head, also mount the [reviewed original-commit capture](docs/v2/vendor-planning.md#preserve-source-originals-before-a-squash) and set `ROLLING_RELEASE_SOURCE_CAPTURES` to its container path and verified digest. For GitHub, add `-e ROLLING_RELEASE_PROVIDER=github` before the image. Azure Repos requires `-e ROLLING_RELEASE_PROVIDER=ado` even for offline parsing of `--repository organization/project/repository`. Live Azure reads also require the project and repository IDs listed below.
 
-**Stable V1.3.3 only.** The provider table describes the stable workflows. For RC5, use the protected preview and read-only examples below.
+**Stable V1.3.3 only.** The provider table describes the stable workflows. For RC6, use the protected preview and read-only examples below.
 
 ## Choose a provider
 
@@ -68,7 +68,7 @@ node src/cli.ts image --repository lhajoosten/rolling-release --evidence ./plan-
 
 `migrate --dry-run` verifies legacy proposal state, exact historical mappings, an explicit baseline and historical changelog identities without writing. The `--consumers` mode evaluates captured pin/lock evidence only and reports `live: "not-performed"`. See [M8 historical adoption and migration](docs/v2/m8-historical-adoption.md) for evidence schemas, states and operational limits.
 
-**Available in RC5.** A successful local `propose --json` includes `pullRequestBody` for draft creation. The description starts with a level-one version and date heading. Summary and What changed use level three, and grouped changes use level four. A horizontal rule separates summary from changes. The final line is the native tag comparison, for example `v1.2.3...v1.3.0`, after any truncation notice. The target tag resolves when the release is published; the first release has no comparison. The 4,000-character limit includes headings and links. Oversized notes retain complete PRs and one footer counting omitted PRs with a link to the complete `CHANGELOG.md` at the proposal commit. The full file, manifest digest and publication notes remain complete. The description is never evidence of approval.
+**Available in RC6.** A successful local `propose --json` includes `pullRequestBody` for draft creation. The description starts with a level-one version and date heading. Summary and What changed use level three, and grouped changes use level four. A horizontal rule separates summary from changes. The final line is the native tag comparison, for example `v1.2.3...v1.3.0`, after any truncation notice. The target tag resolves when the release is published; the first release has no comparison. The 4,000-character limit includes headings and links. Oversized notes retain complete PRs and one footer counting omitted PRs with a link to the complete `CHANGELOG.md` at the proposal commit. The full file, manifest digest and publication notes remain complete. The description is never evidence of approval. The changelog preserves its title and prior releases, inserts the new version beneath the title using `Release: vX.Y.Z - (YYYY-MM-DD)`, and ends the entry with **Full changelog** and a native comparison link. Optional AI-assisted highlights appear only in the draft description.
 
 ### Requirements for bot-created release PRs
 
@@ -78,11 +78,11 @@ Read-only planning and local proposal generation need no PR write access. For ho
 - **GitHub** requires a repository-scoped identity able to read contents and write pull requests. Keep independent review mandatory. If Actions cannot create PRs, use a dedicated GitHub App restricted to this repository or keep the integration read-only. Do not enable self-approval.
 - **Azure Repos** requires repository read access and **Contribute to pull requests** (`PullRequestContribute`) for the project Build Service. Limit the job token to the project and referenced repository. Require at least one reviewer, exclude the creator’s vote and reset votes on new commits. The draft job needs no push, force-push, policy bypass or administration rights.
 
-RC5 generates proposal text for all three providers. Separate trusted Source, GitHub App and Azure draft writers were exercised on isolated canaries. Granting permissions alone does not enable production delivery. If a separate publisher is used, verify the approved commit and landed tree before creating a tag. Reuse an existing tag only when it already points to the exact landing. Stop on a mismatch. Readback and reversible locks do not guarantee immutability.
+RC6 generates proposal text for all three providers. Separate trusted Source, GitHub App and Azure draft writers were exercised on isolated canaries. Granting permissions alone does not enable production delivery. If a separate publisher is used, verify the approved commit and landed tree before creating a tag. Reuse an existing tag only when it already points to the exact landing. Stop on a mismatch. Readback and reversible locks do not guarantee immutability.
 
-### Protected Source draft preview (RC5)
+### Protected Source draft preview (RC6)
 
-A separate [manual Source job](docs/v2/source-draft.md) can open one bot-owned draft from reviewed, pre-staged proposal inputs. It needs pull request creation and read access. The controller runs separately from the image and does not approve, merge, tag or publish. RC5 is a prerelease for isolated evaluation, not automatic production publication.
+A separate [manual Source job](docs/v2/source-draft.md) can open one bot-owned draft from reviewed, pre-staged proposal inputs. It needs pull request creation and read access. The controller runs separately from the image and does not approve, merge, tag or publish. RC6 is a prerelease for isolated evaluation, not automatic production publication.
 
 ## Configure a read-only V2 preview
 
@@ -108,20 +108,20 @@ Use `--status-json` as the final argument for the redacted status. Exit 0 can me
 
 ### Workflow files
 
-For the first three examples, copy [plan.sh](examples/integrations/plan.sh) to `examples/integrations/plan.sh` in the workflow repository. Run on a dedicated Linux runner with Bash, Git, Node and npm. The helper verifies the checkout SHA and fetches the public RC5 commit into scratch space. It installs only production dependencies from the frozen lock with scripts disabled and runs the TypeScript CLI. Verify the pinned revision before rollout. Allow outbound HTTPS to Source, npm and the selected forge API. The runner setup also needs access to its Node distribution. No example proposes, tags, pushes or publishes.
+For the first three examples, copy [plan.sh](examples/integrations/plan.sh) to `examples/integrations/plan.sh` in the workflow repository. Run on a dedicated Linux runner with Bash, Git, Node and npm. The helper verifies the checkout SHA and fetches the public RC6 commit into scratch space. It installs only production dependencies from the frozen lock with scripts disabled and runs the TypeScript CLI. Verify the pinned revision before rollout. Allow outbound HTTPS to Source, npm and the selected forge API. The runner setup also needs access to its Node distribution. No example proposes, tags, pushes or publishes.
 
 | File and destination                                                                                          | Required inputs and minimum access                                                                                                                                                                                                 | Qualification                                                                                                                                                                                             |
 | ------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [Source](examples/integrations/source.ts) to `.source/workflows/rolling-release-preview.ts`                   | Manual on protected main. Source supplies the checkout, repository and head. Allow checkout and tag reads. Public API reads use no secret.                                                                                         | Validate with `src ci plan --json`. The example grants no push or PR creation permission.                                                                                                                 |
 | [GitHub Actions](examples/integrations/github-actions.yml) to `.github/workflows/rolling-release-preview.yml` | Run manually on main. Allow only contents and pull requests read access. The built-in job token is mapped only to the plan step.                                                                                                   | Native GitHub read path. No write jobs or personal access token required.                                                                                                                                 |
 | [Azure Pipelines](examples/integrations/azure-pipelines.yml) as a manually selected pipeline file             | The agent needs read access to its workflow checkout and a public Source repository selected by `sourceRepository`. No Azure service connection or system token passed to the script.                                              | Azure runs the preview. The example clones public Source main. For native Azure Repos reads, use the [Azure Repos example](docs/v2/vendor-planning.md#azure-repos).                                       |
-| [Kubernetes Job](examples/integrations/kubernetes-job.yml) as a local manifest                                | Uses the RC5 digest above. Mount a prepared read-only PVC at `/input` containing the full `repo/` including .git and reviewed `evidence.json`. Match the repository argument. UID 1000 must own the checkout and have read access. | Offline replay. The workload needs no service account token, registry push rights or forge network access. Configure a pull-only image secret externally if required. No cluster was used for validation. |
+| [Kubernetes Job](examples/integrations/kubernetes-job.yml) as a local manifest                                | Uses the RC6 digest above. Mount a prepared read-only PVC at `/input` containing the full `repo/` including .git and reviewed `evidence.json`. Match the repository argument. UID 1000 must own the checkout and have read access. | Offline replay. The workload needs no service account token, registry push rights or forge network access. Configure a pull-only image secret externally if required. No cluster was used for validation. |
 
-The workflow helper requires `RR_EXPECTED_SHA` from the trusted checkout and the matching provider repository variable. These workflows set them automatically. Use a protected workflow definition and trusted code only. Never pass secrets to fork or untrusted PR jobs. These read-only workflow examples have not been independently requalified after the RC5 pin update. Production provider writes remain unqualified.
+The workflow helper requires `RR_EXPECTED_SHA` from the trusted checkout and the matching provider repository variable. These workflows set them automatically. Use a protected workflow definition and trusted code only. Never pass secrets to fork or untrusted PR jobs. These read-only workflow examples have not been independently requalified after the RC6 pin update. Production provider writes remain unqualified.
 
 ### Environment and minimum permissions
 
-See [native planning and reviewed Source captures](docs/v2/vendor-planning.md) for the RC5 commands, permissions, limits and container checks. The Azure Pipelines workflow example uses a Source checkout. The Azure Repos adapter has its own read-only example in the guide.
+See [native planning and reviewed Source captures](docs/v2/vendor-planning.md) for the RC6 commands, permissions, limits and container checks. The Azure Pipelines workflow example uses a Source checkout. The Azure Repos adapter has its own read-only example in the guide.
 
 | Azure Repos and Source input                                              | Purpose                                                                                                      |
 | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
