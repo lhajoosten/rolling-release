@@ -3,12 +3,12 @@ import { fileURLToPath } from "node:url";
 
 const repository = "lhajoosten/rolling-release";
 const repositoryId = 1449550207;
-const canaryRepository = "lhajoosten/rr-v2-qualification";
-const canaryRepositoryId = 1519669908;
-const canaryMainRulesetId = 31002935;
-const canaryMainRulesetRevision = "2026-12-31T23:15:22.488+01:00";
-const canaryTagRulesetId = 31005163;
-const canaryTagRulesetRevision = "2026-12-31T23:11:10.921Z";
+const canaryRepository = "lhajoosten/rr-qualification-cae28736";
+const canaryRepositoryId = 1520954259;
+const canaryMainRulesetId = 31054777;
+const canaryMainRulesetRevision = "2027-01-01T21:15:10.418+01:00";
+const canaryTagRulesetId = 31054778;
+const canaryTagRulesetRevision = "2027-01-01T21:15:11.245+01:00";
 const releaseQualityWorkflowId = 433199349;
 const appBotId = 356902848;
 const appBotLogin = "rolling-release-log[bot]";
@@ -91,7 +91,7 @@ function parseSetup(values: JsonObject): CanarySetup {
     "canary branch ruleset revision",
   );
   if (
-    seedPr <= 7 ||
+    seedPr !== 1 ||
     !/^(feat|fix|perf|docs|refactor|test|chore)\([a-z0-9-]+\): .+$/u.test(seedSubject) ||
     !outputBranchPattern.test(outputBranch) ||
     outputBranch !== "rr-probe/" + outputTag + "-native" ||
@@ -289,7 +289,7 @@ async function canaryRequiredApprovals(get: ApiGet): Promise<number> {
 async function verifyCanaryPublicationProtections(get: ApiGet, setup: CanarySetup) {
   const expected = [
     {
-      id: 31006423,
+      id: 31054779,
       target: "branch",
       revision: setup.branchRulesetRevision,
       include: "refs/heads/" + setup.outputBranch,
@@ -351,10 +351,16 @@ function foreignPull(
   );
 }
 async function requiredSourceApprovals(get: ApiGet) {
-  const sourceProtection = object(
-    await get("branches/main/protection/required_pull_request_reviews"),
-    "source main required review policy",
-  );
+  const rules = array(await get("rules/branches/main"), "source rules")
+    .map((value) => object(value, "source rule"))
+    .filter((rule) => rule.type === "pull_request");
+  if (
+    rules.length !== 1 ||
+    rules[0]?.ruleset_id !== 29364551 ||
+    rules[0].ruleset_source !== repository
+  )
+    throw new Error("Unexpected source review rules.");
+  const sourceProtection = object(rules[0].parameters, "source main required review policy");
   const sourceRequiredApprovals = sourceProtection.required_approving_review_count;
   if (
     typeof sourceRequiredApprovals !== "number" ||
