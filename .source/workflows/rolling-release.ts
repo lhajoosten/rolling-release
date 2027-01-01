@@ -24,6 +24,9 @@ export default defineWorkflow("rolling-release", {
   cancelOlderRuns: false,
 })
   .job("plan", {
+    // Source gates its native pull list on the protected job pull permission.
+    // The planner only makes GET requests. The installed App owns draft creation.
+    permissions: { pulls: "create" },
     size: "small",
     timeoutMinutes: 10,
     checkout: { depth: 0 },
@@ -68,7 +71,7 @@ export default defineWorkflow("rolling-release", {
     size: "small",
     timeoutMinutes: 5,
     checkout: { depth: 0 },
-    permissions: { push: ["tags"] },
+    permissions: { push: ["tags"], pulls: "create" },
     dependencyCache: false,
     taskCache: false,
     egress: ["source.tanstack.com"],
