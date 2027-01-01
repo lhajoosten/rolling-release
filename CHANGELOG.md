@@ -1,5 +1,12 @@
 # Changelog
 
+## v2.0.0-rc.5
+
+Experimental prerelease for isolated canaries. V1.3.3 remains stable.
+
+- Drafts summarize changes by category and call out breaking changes. Full changelog entries, review requirements, and comparison links are preserved.
+- An authorized host can select up to three highlights from verified changes. The proposal records the selection for repeatable output without another model request. The default uses no model. [#323](https://source.tanstack.com/@lhajoosten/rolling-release/pull/323)
+
 ## v2.0.0-rc.4
 
 Experimental prerelease for isolated canaries. V1.3.3 remains stable. Keep production consumers on V1.3.3.
