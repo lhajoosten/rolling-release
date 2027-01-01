@@ -33,6 +33,15 @@ docker run --rm --network none --read-only --cap-drop ALL \
 
 The example uses Source. For a deleted squash head, also mount the [reviewed original-commit capture](docs/v2/vendor-planning.md#preserve-source-originals-before-a-squash) and set `ROLLING_RELEASE_SOURCE_CAPTURES` to its container path and verified digest. For GitHub, add `-e ROLLING_RELEASE_PROVIDER=github` before the image. Azure Repos requires `-e ROLLING_RELEASE_PROVIDER=ado` even for offline parsing of `--repository organization/project/repository`. Live Azure reads also require the project and repository IDs listed below.
 
+**Stable V1.3.3 only.** The provider table describes the stable workflows. For RC4, use the protected preview and read-only examples below.
+
+## Choose a provider
+
+| Provider        | Proposal and authentication                                                                                                      | Publication                                                              |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| GitHub Actions  | The release GitHub App maintains the release PR. Configure the app credentials in Actions.                                       | GitHub tag and release, with optional image publication to GHCR.         |
+| TanStack Source | In this repository, a protected CI job creates a draft with the native job identity. The branch and PR are checked before reuse. | Source tag and release, with separately verified Docker Hub publication. |
+
 ## Current commands
 
 The V2 CLI exposes read-only inspection and explicitly gated write commands:
