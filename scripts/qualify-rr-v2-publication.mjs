@@ -1,3 +1,4 @@
+import { selectReleaseFiles } from "./dist/src/domain/release/files.js";
 import assert from "node:assert/strict";
 import {
   currentHeadReviewDecision,
@@ -5,7 +6,7 @@ import {
 } from "./rr-v2-canary-dispatch.ts";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createProposalPorts } from "./dist/src/cli/compose.js";
 import { generatePrepared, prepareProposal } from "./dist/src/application/propose-release.js";
 import { publishRelease } from "./dist/src/application/publish-release.js";
@@ -485,10 +486,20 @@ async function publish(record, text) {
       reviews.approvers.length >= requiredApprovals
     );
   }
-  const assets = Object.fromEntries([
-    ["CHANGELOG.md", readFileSync("/work/proposal/CHANGELOG.md")],
-    ["review.json", readFileSync("/work/proposal/.rolling-release/review.json")],
+  const reviewBytes = readFileSync("/work/proposal/.rolling-release/review.json");
+  const changelog = readFileSync("/work/proposal/CHANGELOG.md");
+  for (const [path, bytes] of [
+    [".rolling-release/review.json", reviewBytes],
+    ["CHANGELOG.md", changelog],
+  ]) {
+    assert.equal(hash(bytes), "sha256:" + record.files.find((f) => f.path === path).outputSha256);
+    assert.deepEqual(git(["show", sha + ":" + path], { encoding: "buffer" }), bytes);
+  }
+  const { downloads, evidence: evidenceFiles } = selectReleaseFiles([
+    { name: "CHANGELOG.md", purpose: "notes", content: changelog },
+    { name: "review.json", purpose: "evidence", content: reviewBytes },
   ]);
+  assert.equal(downloads.size, 0);
   const expectedNotes = record.body;
   async function releaseRecord() {
     const releases = await api("/releases?per_page=100");
@@ -502,16 +513,6 @@ async function publish(record, text) {
         "Existing release differs from the frozen RR notes",
       );
     return value;
-  }
-  function assetMatches(release) {
-    assert.ok(release.assets.length === Object.keys(assets).length);
-    for (const [name, bytes] of Object.entries(assets)) {
-      const match = release.assets.filter((asset) => asset.name === name);
-      assert.ok(
-        match.length === 1 && match[0].digest === hash(bytes),
-        "Release asset digest mismatch",
-      );
-    }
   }
   async function observeTag() {
     const found = await ref("tags/" + tag);
@@ -533,7 +534,7 @@ async function publish(record, text) {
     if (!release || release.draft) return { state: "absent" };
     assert.ok(release.immutable === true && (await api("/releases/latest")).tag_name !== tag);
     assert.equal((await observeTag()).value?.commitSha, sha);
-    assetMatches(release);
+    assert.equal(release.assets.length, downloads.size);
     return {
       state: "present",
       value: {
@@ -583,24 +584,8 @@ async function publish(record, text) {
         });
       }
       assert.ok(release.draft && Number.isSafeInteger(release.id));
-      for (const [name, bytes] of Object.entries(assets)) {
-        const current = release.assets.find((asset) => asset.name === name);
-        const uploaded =
-          current ??
-          (await request(
-            "https://uploads.github.com/repos/" +
-              repository +
-              "/releases/" +
-              release.id +
-              "/assets?name=" +
-              encodeURIComponent(name),
-            "POST",
-            bytes,
-            "application/octet-stream",
-          ));
-        assert.equal(uploaded.digest, hash(bytes));
-      }
-      assert.ok(await authority(), "Protected landing changed during evidence upload");
+      assert.equal(release.assets.length, downloads.size);
+      assert.ok(await authority(), "Protected landing changed before publication");
       await api("/releases/" + release.id, "PATCH", { draft: false, make_latest: "false" });
       return { status: "created", value: (await observeRelease()).value };
     },
@@ -612,17 +597,34 @@ async function publish(record, text) {
     authority,
   );
   if (result.status !== "published") throw new Error(JSON.stringify(result));
+  const receipt = Buffer.from(
+    JSON.stringify({
+      repository,
+      tag,
+      target: sha,
+      pr: pr.number,
+      head: record.head,
+      tree: record.tree,
+      planDigest: record.planDigest,
+      proposal: record.id,
+      releaseId: result.release.id,
+      reviewSha256: hash(reviewBytes),
+      changelogSha256: hash(changelog),
+    }) + "\n",
+  );
+  const output = "/work/rr-evidence";
+  mkdirSync(output);
+  writeFileSync(output + "/review.json", evidenceFiles.get("review.json"), { flag: "wx" });
+  writeFileSync(output + "/release-receipt.json", receipt, { flag: "wx" });
   console.log(
     "RR publication",
     result.action,
-    "tag",
-    result.tag.tag,
-    "target",
-    result.tag.commitSha,
+    tag,
+    sha,
     "release",
     result.release.id,
-    "assets",
-    Object.keys(assets).join(","),
+    "receipt",
+    hash(receipt),
   );
 }
 

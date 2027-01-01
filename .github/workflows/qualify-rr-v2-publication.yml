@@ -138,3 +138,13 @@ jobs:
             --entrypoint node \
             "$RR_CANARY_IMAGE" \
             /app/qualify-rr-v2-publication.mjs "$RR_PHASE"
+
+      - name: Retain verified release evidence in Actions
+        if: inputs.phase == 'publish'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rr-evidence-${{ steps.guard.outputs.output_tag }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/rr-native/rr-evidence/review.json
+            ${{ runner.temp }}/rr-native/rr-evidence/release-receipt.json
+          if-no-files-found: error
