@@ -72,7 +72,7 @@ void test("show the release heading once, then summary, changes and a final comp
     "- feat(api): héllo 🧪 ([#1](https://source.tanstack.com/@org/repo/pull/1), by [@pat](https://source.tanstack.com/@pat))",
   ].join("\n\n");
   assert.equal(body, expected + "\n\n---\n\n" + range("source"));
-  assert.ok(plan.notes.startsWith("## Release: v1.3.0 - (2026-12-31)\n\n---\n\n### Summary"));
+  assert.ok(plan.notes.startsWith("## Release: v1.3.0 - (2026-12-31)\n\n### Summary"));
   assert.equal(
     renderProposalBody(
       { ...plan, baseline: { ...baseline, kind: "start-sha", version: null } },

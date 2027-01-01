@@ -264,13 +264,7 @@ function noteHeadings(input: NotesInput, layout: "changelog" | "proposal") {
         "---",
         "### What changed:",
       ]
-    : [
-        "## " + title,
-        "---",
-        "### Summary",
-        defaultReleaseSummary(input.changes),
-        "### What changed",
-      ];
+    : ["## " + title, "### Summary", defaultReleaseSummary(input.changes), "### What changed"];
 }
 
 function renderNotes(input: NotesInput, layout: "changelog" | "proposal"): string {
