@@ -86,6 +86,8 @@ void test("show the release heading once, then summary, changes and a final comp
 void test("exactly 4000 UTF-16 units fit, one more unit omits even a single oversized merge", () => {
   const sized = (n: number) => fixture([change(1, "🎯" + "x".repeat(n))], "ado");
   const need = 4000 - sized(0).body.length;
+  assert.equal(sized(need - 1).body.length, 3999);
+  assert.doesNotMatch(sized(need - 1).body, /en nog/u);
   const exact = sized(need);
   assert.equal(exact.body.length, 4000);
   assert.ok(exact.body.endsWith("\n\n---\n\n" + range("ado")) && exact.body.includes("🎯"));
@@ -96,10 +98,11 @@ void test("exactly 4000 UTF-16 units fit, one more unit omits even a single over
   assert.ok(over.body.length <= 4000);
   assert.ok(over.body.includes("... en nog 1 PR-merge "));
   assert.ok(!over.body.includes("🎯"));
-  assert.ok(over.body.startsWith("# Release: v1.3.0 - (2026-12-31)\n\n... en nog"));
+  assert.ok(over.body.includes("### Summary\n\nThis release includes 1 feature."));
+  assert.doesNotMatch(over.body, /What changed|#### Features/u);
 });
 
-void test("repeated PRs across headings and actions stay indivisible; omitted count is unique", () => {
+void test("complete bullets from a partially visible PR keep its action and count once", () => {
   const first = [change(1, "ship 🧪 [safe]"), change(1, "break", { breaking: true })];
   const more = [
     change(2, "omitted"),
@@ -113,11 +116,12 @@ void test("repeated PRs across headings and actions stay indivisible; omitted co
       body.includes("### Required actions\n\n- check API"),
   );
   assert.equal(body.match(/\[#1\]/gu)?.length, 3);
-  assert.doesNotMatch(body, /omitted|later|migrate now|### Maintenance|\[#2\]/u);
+  assert.match(body, /omitted[\s\S]+later[\s\S]+Breaking changes[\s\S]+migrate now/u);
+  assert.doesNotMatch(body, /zzz|### Maintenance/u);
   assert.equal(body.split("... en nog ").length, 2);
   assert.ok(
     body.endsWith(
-      "... en nog 2 PR-merges die wegens truncatie niet konden worden weergegeven, zie [CHANGELOG.md](https://github.com/org/repo/blob/" +
+      "... en nog 1 PR-merge die niet volledig wordt getoond, zie [CHANGELOG.md](https://github.com/org/repo/blob/" +
         head +
         "/CHANGELOG.md).\n\n---\n\n" +
         range("github"),
@@ -133,7 +137,7 @@ void test("reserve footer space before admitting the last otherwise fitting entr
   assert.ok(full.body.length >= 3999);
   assert.ok(full.body.endsWith(range("source")) && !full.body.includes("truncatie"));
   const { body } = fixture([...rows, change(3, "y".repeat(1000))]);
-  assert.ok(body.includes("keep") && body.includes("nog 2 PR-merges"));
+  assert.ok(body.includes("keep") && body.includes("yyy") && body.includes("nog 1 PR-merge "));
   assert.ok(body.length <= 4000 && !body.includes("xxx"));
 });
 
@@ -180,8 +184,12 @@ void test("frozen highlights stay concise under truncation and never detach requ
   const summary = "Highlights include “keep” and “later”.";
   const body = renderProposalBody(plan, pulls, head, summary);
   assert.ok(body.length <= 4000);
-  assert.ok(body.includes(summary) && body.includes("... en nog 2 PR-merges"));
-  assert.ok(body.includes("- check API") && !body.includes("migrate now"));
+  assert.ok(body.includes(summary) && body.includes("... en nog 1 PR-merge "));
+  assert.ok(
+    body.includes("feat(api): later") &&
+      body.includes("- check API") &&
+      !body.includes("migrate now"),
+  );
   assert.ok(body.endsWith(range("ado")));
   assert.equal(renderProposalBody(plan, pulls, head, summary), body);
 });
@@ -211,4 +219,54 @@ void test("insert before a real release heading while keeping the title, preambl
   );
   assert.equal(insertChangelogSection("# Changelog", section), "# Changelog\n\n" + section);
   assert.equal(insertChangelogSection(null, section), "# Changelog\n\n" + section);
+});
+
+void test("the three providers fit individual lines from one large PR in canonical order", () => {
+  for (const provider of ["source", "github", "ado"] as const) {
+    const features = Array.from({ length: 60 }, (_, i) =>
+      change(306, "entry " + String(i) + " 🎯"),
+    );
+    const rows = [
+      change(280, "older docs", { section: "documentation" }),
+      ...features,
+      change(307, "z".repeat(4100)),
+      change(307, "x".repeat(4200)),
+    ];
+    const { body, plan } = fixture(rows, provider);
+    assert.ok(body.length <= 4000 && body.isWellFormed());
+    assert.ok(body.includes("entry 0 🎯") && body.includes("entry 12 🎯"));
+    assert.doesNotMatch(body, /entry 59|zzz|xxx/u);
+    assert.match(body, /nog 3 PR-merges die niet volledig worden getoond/u);
+    assert.ok(body.endsWith(range(provider)));
+    for (const line of body.split("\n").filter((l) => l.startsWith("- ")))
+      assert.ok(plan.notes.split("\n").includes(line));
+    assert.ok(plan.notes.includes("entry 59 🎯"));
+  }
+});
+
+void test("all providers keep a complete 3999 or 4000 unit body and bound 4001", () => {
+  for (const provider of ["source", "github", "ado"] as const) {
+    const sized = (n: number) => fixture([change(306, "🎯" + "x".repeat(n))], provider).body;
+    const offset = sized(0).length;
+    for (const n of [3999, 4000]) {
+      const body = sized(n - offset);
+      assert.equal(body.length, n);
+      assert.ok(body.includes("🎯") && !body.includes("... en nog"));
+    }
+    const body = sized(4001 - offset);
+    assert.ok(body.length <= 4000 && body.endsWith(range(provider)));
+    assert.ok(!body.includes("🎯") && body.includes("1 PR-merge die niet volledig wordt getoond"));
+  }
+});
+
+void test("one large PR contributes as many complete bullets as fit and counts once", () => {
+  const rows = Array.from({ length: 80 }, (_, i) =>
+    change(306, "row " + String(i).padStart(2, "0")),
+  );
+  const { body } = fixture(rows);
+  const visible = body.split("\n").filter((line) => line.startsWith("- "));
+  assert.ok(visible.length > 1 && visible.length < rows.length);
+  assert.ok(body.length + visible[0]!.length + 1 > 4000);
+  assert.match(body, /nog 1 PR-merge die niet volledig wordt getoond/u);
+  assert.ok(body.endsWith(range("source")));
 });

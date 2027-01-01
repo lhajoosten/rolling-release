@@ -267,24 +267,25 @@ function noteHeadings(input: NotesInput, layout: "changelog" | "proposal") {
     : ["## " + title, "### Summary", defaultReleaseSummary(input.changes), "### What changed"];
 }
 
+export function changeGroups(changes: readonly ReleasePlanChange[]) {
+  const ordinary = changes.filter((c) => !c.breaking);
+  const groups = sections.map(([section, heading]) => ({
+    heading: "#### " + heading,
+    entries: ordinary.filter((c) => c.section === section),
+  }));
+  groups.push({ heading: "**Breaking changes**:", entries: changes.filter((c) => c.breaking) });
+  return groups.filter((group) => group.entries.length > 0);
+}
+
 function renderNotes(input: NotesInput, layout: "changelog" | "proposal"): string {
   const provider = input.provider ?? "source";
-  const breaking = input.changes.filter((change) => change.breaking);
-  const ordinary = input.changes.filter((change) => !change.breaking);
   const content = noteHeadings(input, layout);
-
-  for (const [section, heading] of sections) {
-    const entries = ordinary.filter((change) => change.section === section);
-    if (entries.length === 0) continue;
+  if (layout === "proposal" && !input.changes.length) content.splice(3);
+  for (const { heading, entries } of changeGroups(input.changes))
     content.push(
-      `#### ${heading}\n\n${entries.map((change) => entry(input.repository, change, provider)).join("\n")}`,
-    );
-  }
-  if (breaking.length > 0)
-    content.push(
-      `**Breaking changes**:\n\n${breaking
-        .map((change) => entry(input.repository, change, provider))
-        .join("\n")}`,
+      heading +
+        "\n\n" +
+        entries.map((change) => entry(input.repository, change, provider)).join("\n"),
     );
   if (input.requiredActions.length > 0)
     content.push(

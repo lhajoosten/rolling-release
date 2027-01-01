@@ -1,10 +1,11 @@
-import { releaseComparison, releaseHeading, repositoryUrl } from "../release-plan/changelog.ts";
+import { releaseComparison, repositoryUrl } from "../release-plan/changelog.ts";
 import type {
   NativePullRequestEvidence,
   PlannedReleasePlan,
   ReleasePlanChange,
 } from "../release-plan/model.ts";
 import {
+  changeGroups,
   defaultReleaseSummary,
   renderPullRequestNotes,
   selectRequiredActions,
@@ -33,13 +34,14 @@ function withVersion(plan: BodyPlan, text: string): string {
 function footer(count: number, link: string): string {
   const omitted =
     count === 1
-      ? "1 PR-merge die wegens truncatie niet kon worden weergegeven"
-      : String(count) + " PR-merges die wegens truncatie niet konden worden weergegeven";
+      ? "1 PR-merge die niet volledig wordt getoond"
+      : String(count) + " PR-merges die niet volledig worden getoond";
   return `... en nog ${omitted}, zie [CHANGELOG.md](${link}).`;
 }
 
 // The description is a view of the generated notes, never a publication input.
-// Re-render a prefix of complete PRs so headings and required actions agree.
+// Admit whole bullets in changelog order. Account for actions and both links
+// before accepting a row, including when only part of one PR fits.
 export function renderProposalBody(
   plan: BodyPlan,
   pulls: readonly Pick<NativePullRequestEvidence, "number" | "requiredAction">[],
@@ -58,18 +60,25 @@ export function renderProposalBody(
   if (full.length <= limit) return full;
 
   const link = changelogUrl(plan, head);
-  const groups = Map.groupBy(plan.changes, (change) => change.pullRequest);
-  let best = withVersion(plan, `# ${releaseHeading(plan)}\n\n` + footer(groups.size, link));
-  if (best.length > limit) throw new Error("Cannot represent a bounded changelog description.");
+  const remaining = new Map<number, number>();
+  for (const change of plan.changes)
+    remaining.set(change.pullRequest, (remaining.get(change.pullRequest) ?? 0) + 1);
   const included: ReleasePlanChange[] = [];
-  let remaining = groups.size;
-  for (const group of groups.values()) {
-    remaining--;
-    if (!remaining) break;
-    for (const change of group) included.push(change);
-    const notes = render(included);
-    const candidate = withVersion(plan, notes + "\n" + footer(remaining, link));
-    if (candidate.length > limit) break;
+  const bounded = (count: number) =>
+    withVersion(plan, render(included) + "\n" + footer(count, link));
+  let best = bounded(remaining.size);
+  if (best.length > limit) throw new Error("Cannot represent a bounded changelog description.");
+  for (const change of changeGroups(plan.changes).flatMap((group) => group.entries)) {
+    const number = change.pullRequest;
+    const left = remaining.get(number)! - 1;
+    included.push(change);
+    const candidate = bounded(remaining.size - Number(left === 0));
+    if (candidate.length > limit) {
+      included.pop();
+      continue;
+    }
+    if (left === 0) remaining.delete(number);
+    else remaining.set(number, left);
     best = candidate;
   }
   return best;
