@@ -173,3 +173,27 @@ void test("Source draft replay requires the actual installed App and exact prote
       false,
     );
 });
+
+void test("Source retrieves a retained original by exact commit ID without moving the checkout", async () => {
+  const { fetchOriginal } = await import("../scripts/source-self.ts");
+  const dir = mkdtempSync(join(tmpdir(), "rr-original-"));
+  const git = (...args: string[]) => {
+    const result = spawnSync("git", args, { cwd: dir, encoding: "utf8" });
+    assert.equal(result.status, 0);
+    return result.stdout.trim();
+  };
+  try {
+    git("init", "-q");
+    git("remote", "add", "protected-source", process.cwd());
+    const oid = git("ls-remote", "protected-source", "HEAD").split("\t")[0]!;
+    const ref = git("symbolic-ref", "HEAD");
+    assert.equal(fetchOriginal(oid, "protected-source", dir), true);
+    assert.equal(git("cat-file", "-t", oid), "commit");
+    assert.equal(git("symbolic-ref", "HEAD"), ref);
+    assert.equal(git("for-each-ref"), "");
+    assert.equal(fetchOriginal("0".repeat(40), "protected-source", dir), false);
+    assert.throws(() => fetchOriginal("refs/heads/main", "protected-source", dir));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

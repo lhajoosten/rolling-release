@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 
 import { join } from "node:path";
 import { createLivePlanPorts } from "../src/cli/compose.ts";
@@ -71,8 +71,38 @@ function protectedReader(repository: string): typeof fetch {
   };
 }
 
+// Native rebases can preserve the author but change the committer, which
+// the REST representation omits. Fetch only the exact evidenced Git object.
+export function fetchOriginal(
+  sha: string,
+  remote: "origin" | "protected-source",
+  cwd = process.cwd(),
+) {
+  requireMatch(/^[0-9a-f]{40}$/u.test(sha));
+  const run = (args: string[]) =>
+    spawnSync("git", ["--no-replace-objects", ...args], {
+      cwd,
+      stdio: "ignore",
+      timeout: 30000,
+      env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+    }).status === 0;
+  return (
+    run(["fetch", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", remote, sha]) &&
+    run(["cat-file", "-e", sha + "^{commit}"])
+  );
+}
+
 async function restore(repository: string, sha: string, reader: typeof fetch) {
   requireMatch(/^[0-9a-f]{40}$/u.test(sha));
+  if (
+    fetchOriginal(
+      sha,
+      process.env.TSS_FORGE_URL && repository === "lhajoosten/rolling-release"
+        ? "protected-source"
+        : "origin",
+    )
+  )
+    return;
   const url = "https://source.tanstack.com/api/v1/repos/" + repository + "/commits/" + sha;
   const response = await reader(url, { redirect: "error", signal: AbortSignal.timeout(10000) });
   requireMatch(response.ok);
