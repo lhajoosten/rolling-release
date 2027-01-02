@@ -1,5 +1,20 @@
 # Changelog
 
+## Release: v2.1.1 - (2027-01-02)
+
+### Summary
+
+This release includes 2 fixes.
+
+### What changed
+
+#### Bugfixes
+
+- fix(release): verify platform config separately from registry digest ([#353](https://source.tanstack.com/@lhajoosten/rolling-release/pull/353), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- fix(release): fetch retained Source commits by verified object ID ([#354](https://source.tanstack.com/@lhajoosten/rolling-release/pull/354), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+
+**Full changelog**: [v2.1.0...v2.1.1](https://source.tanstack.com/@lhajoosten/rolling-release/compare/v2.1.0...v2.1.1)
+
 ## Release: v2.1.0 - (2027-01-02)
 
 ### Summary

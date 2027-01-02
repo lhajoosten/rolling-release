@@ -5,19 +5,19 @@
   "repository": "lhajoosten/rolling-release",
   "provider": "source",
   "releaseBranch": "main",
-  "producer": "8a0e3fca441d6022b6c9d83104ea15672e1e8364",
-  "source": "8a0e3fca441d6022b6c9d83104ea15672e1e8364",
+  "producer": "de06c789cc048159eb0a9f2bab59ed2a476987db",
+  "source": "de06c789cc048159eb0a9f2bab59ed2a476987db",
   "date": "2027-01-02",
   "objectFormat": "sha1",
   "publishImage": true,
   "plan": {
-    "digest": "sha256:e54118c4d6fe972760053548762ceb4db24e5e9480c24d3133ea66ceb3060d7b",
-    "version": "2.1.0",
+    "digest": "sha256:360d1770ed6c2197d1c1aaf0f74eb2fa5fdb73635e48b05c01edfad0842b7b71",
+    "version": "2.1.1",
     "baseline": {
       "kind": "stable-tag",
-      "reference": "v2.0.1",
-      "commitSha": "a1b90a489b3e2e05c54e609269fa5a69ebaa3dc6",
-      "version": "2.0.1"
+      "reference": "v2.1.0",
+      "commitSha": "62a4a425b4f5bed8de6a4c96972419f3e0deab05",
+      "version": "2.1.0"
     }
   },
   "scope": {
@@ -83,8 +83,8 @@
     },
     {
       "path": ".rolling-release/review.json",
-      "oid": "e1c634d81d6aa2d52bcab1d58d314b5196924387",
-      "sha256": "cd32660db046f593eb14b6f949b79bdddf00907e5a86c054360cfed1b1a24f1f"
+      "oid": "d95a1ba1c7b3bae68173a908fbe7c1f84d3e9e77",
+      "sha256": "e6bf92162b8a4348e83d38792911c3525ab43b47b7dca50f564ae9cc3ed06f23"
     },
     {
       "path": ".source/CODEOWNERS",
@@ -123,8 +123,8 @@
     },
     {
       "path": "CHANGELOG.md",
-      "oid": "dc1ea003d1b7dc096662331a5bb933a9eca34521",
-      "sha256": "9a6d166d73189b75600ef897e068bd27baa383d443adeea2d04355ffac3e073e"
+      "oid": "5bab76e92940e193f68d2d445e492ec095a8d8d1",
+      "sha256": "25f33c8fed31c781b7b8e5fb3e5320caaca414b40bf142469a57e642341e9675"
     },
     {
       "path": "CONTRIBUTING.md",
@@ -433,8 +433,8 @@
     },
     {
       "path": "package.json",
-      "oid": "bfcb682944457f5ad2f6e7d1ae28ed1a17aecd2c",
-      "sha256": "d02b41f0d562ca9dc9d8fcef7a78fe5a3017e1048ece8f8f2e7a513bb0c6e39d"
+      "oid": "7449ecce5b95dc49856ae01fb7a96d0a964a97eb",
+      "sha256": "cc11e7965b905731a3a64eeb9d19ba3f8ec1d35bbf4c920de427850b72270bac"
     },
     {
       "path": "pnpm-lock.yaml",
@@ -493,8 +493,8 @@
     },
     {
       "path": "scripts/source-delivery.ts",
-      "oid": "25c55cbbf34ed6bceb1b88b32e9634abbf84bcd8",
-      "sha256": "31f5c6ea8379164c761e3cc680da9a756292d24dc78acde6804f7af69c850977"
+      "oid": "60a53a8c00796ca89d5cd56e5bb2f5e8a3f798fb",
+      "sha256": "9ac23df1ecfb1086a5d03b6bdf6585b10c51ed9a0c6f1b7f22e142d726da077e"
     },
     {
       "path": "scripts/source-draft.ts",
@@ -523,8 +523,8 @@
     },
     {
       "path": "scripts/source-self.ts",
-      "oid": "27fb345329eff2ed590363981f1ff7d39e7c0340",
-      "sha256": "9cf97477335556ed0ba908f62ee454e9fb0dd90fe606c938d6eff4a316a8b2c6"
+      "oid": "e017a348e50288768c7d00a6090cfd3e3ab4478c",
+      "sha256": "256f5706b94440e1814b8e9f63ad882f999392ecf05a3e58c53ae18fd55ef41e"
     },
     {
       "path": "scripts/source-target.mjs",
@@ -1548,8 +1548,8 @@
     },
     {
       "path": "tests/source-delivery.test.ts",
-      "oid": "51359fd484373b4a272386b1dedf853db194a859",
-      "sha256": "4aa3b3a3b02b8b94a5376590f86f8ed1ab364bbb987e47e0ffb0f39ffc65712e"
+      "oid": "de3622f8b0b58bf28e0272e8a73b70917f04100e",
+      "sha256": "e10179da77bc4158f935ed9fbd08a89a1a55d990442af406bbb1ebdccaedabb9"
     },
     {
       "path": "tests/source-draft.test.ts",
@@ -1603,8 +1603,8 @@
     },
     {
       "path": "tests/source-transition.test.ts",
-      "oid": "5eb68c313ab2a2a1a982b35af766e67b55fb01b9",
-      "sha256": "6fcfdaa5e917e320e4e6d36e0f36d28a2b45ae44d86c481e91d1960d97b5ca7f"
+      "oid": "9f924edf7d6829a8a7810c805d03683fb767cca4",
+      "sha256": "b34e7d0707a1068c1bd405363b008f6930241713df10c48b914430c843a6f7f5"
     },
     {
       "path": "tests/title-correction.test.ts",
@@ -1650,11 +1650,11 @@
   "files": [
     {
       "path": "CHANGELOG.md",
-      "sha256": "25f33c8fed31c781b7b8e5fb3e5320caaca414b40bf142469a57e642341e9675"
+      "sha256": "b080771353ff10067e2999b995ddde530ba3fbb4960b8ffe24e7b90615aa05fb"
     },
     {
       "path": "package.json",
-      "sha256": "cc11e7965b905731a3a64eeb9d19ba3f8ec1d35bbf4c920de427850b72270bac"
+      "sha256": "b35cc0a91d6e0d2832edb183615afd5d2511158a26d5367e18ee562a91c2cda8"
     }
   ],
   "validation": [

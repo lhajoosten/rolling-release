@@ -1,6 +1,6 @@
 {
   "name": "release-log",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "private": true,
   "description": "Deterministic PR-based releases with a read-only V2 doctor baseline",
   "license": "MIT",
