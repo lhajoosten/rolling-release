@@ -233,42 +233,96 @@ function checkImage(image: string, release: Release) {
   );
 }
 
-function publishImage(release: Release, path: string) {
-  const { tag, targetOid: sha } = release;
-  let remote = registry(tag);
-  if (!remote) {
-    const local = "rr-local:" + sha;
-    run(
-      "docker",
-      "buildx",
-      "build",
-      "--platform",
-      "linux/amd64",
-      "--load",
-      "--build-arg",
-      "TOOL_VERSION=" + tag.slice(1),
-      "--build-arg",
-      "SOURCE_REVISION=" + sha,
-      "--build-arg",
-      "SOURCE_URL=" + source,
-      "--file",
-      join(path, "container/Dockerfile"),
-      "-t",
-      local,
-      path,
-    );
-    const id = run("docker", "image", "inspect", local, "--format", "{{.Id}}");
-    checkImage(id, release);
-    assert.equal(registry(tag), null);
-    run("docker", "tag", id, repo + ":" + tag);
-    run("docker", "push", repo + ":" + tag);
-    remote = registry(tag);
-    assert.equal(remote, id);
+// Docker's .Id can be a config, a platform manifest or an index depending
+// on the image store. Hash the actual linux/amd64 config bytes in both cases.
+export function platformConfig(image: string) {
+  const dir = mkdtempSync(join(tmpdir(), "rr-config-"));
+  try {
+    const file = join(dir, "image.tar");
+    run("docker", "image", "save", "--platform", "linux/amd64", "--output", file, image);
+    const entries = JSON.parse(run("tar", "xOf", file, "manifest.json"));
+    assert.equal(entries.length, 1);
+    const name = entries[0].Config;
+    assert.match(name, /^(?:blobs\/sha256\/[a-f0-9]{64}|[a-f0-9]{64}\.json)$/u);
+    const config = command("tar", ["xOf", file, name]);
+    assert.equal(config.status, 0);
+    const data = JSON.parse(config.stdout);
+    assert.equal(data.os, "linux");
+    assert.equal(data.architecture, "amd64");
+    return "sha256:" + digest(config.stdout);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
-  const image = repo + "@" + remote;
-  run("docker", "pull", image);
-  checkImage(image, release);
-  return remote;
+}
+
+type ImageTransport = {
+  read: () => string | null;
+  build: () => string;
+  push: () => string;
+  pull: (manifest: string) => string;
+};
+export function transferImage(io: ImageTransport) {
+  const existing = io.read();
+  if (existing) {
+    io.pull(existing);
+    return existing;
+  }
+  const tested = io.build();
+  assert.equal(io.read(), null);
+  const pushed = io.push().match(/digest: (sha256:[a-f0-9]{64}) size: [0-9]+$/u)?.[1];
+  assert.ok(pushed);
+  assert.equal(io.read(), pushed);
+  assert.equal(io.pull(pushed), tested);
+  return pushed;
+}
+
+function buildImage(release: Release, path: string) {
+  const { tag, targetOid: sha } = release;
+  const local = "rr-local:" + sha;
+  run(
+    "docker",
+    "buildx",
+    "build",
+    "--platform",
+    "linux/amd64",
+    "--load",
+    "--build-arg",
+    "TOOL_VERSION=" + tag.slice(1),
+    "--build-arg",
+    "SOURCE_REVISION=" + sha,
+    "--build-arg",
+    "SOURCE_URL=" + source,
+    "--file",
+    join(path, "container/Dockerfile"),
+    "-t",
+    local,
+    path,
+  );
+  const id = run("docker", "image", "inspect", local, "--format", "{{.Id}}");
+  checkImage(id, release);
+  return id;
+}
+
+function publishImage(release: Release, path: string) {
+  const { tag } = release;
+  let id: string;
+  return transferImage({
+    read: () => registry(tag),
+    build: () => {
+      id = buildImage(release, path);
+      return platformConfig(id);
+    },
+    push: () => {
+      run("docker", "tag", id, repo + ":" + tag);
+      return run("docker", "push", repo + ":" + tag);
+    },
+    pull: (manifest) => {
+      const image = repo + "@" + manifest;
+      run("docker", "pull", "--platform", "linux/amd64", image);
+      checkImage(image, release);
+      return platformConfig(image);
+    },
+  });
 }
 
 function deliver(tag: string, dir: string) {
