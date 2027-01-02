@@ -1,5 +1,19 @@
 # Changelog
 
+## Release: v2.1.0 - (2027-01-02)
+
+### Summary
+
+This release includes 1 feature.
+
+### What changed
+
+#### Features
+
+- feat(release): automate Docker Hub and GitHub publication ([#351](https://source.tanstack.com/@lhajoosten/rolling-release/pull/351), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+
+**Full changelog**: [v2.0.1...v2.1.0](https://source.tanstack.com/@lhajoosten/rolling-release/compare/v2.0.1...v2.1.0)
+
 ## Release: v2.0.1 - (2027-01-02)
 
 ### Summary

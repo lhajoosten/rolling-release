@@ -5,19 +5,19 @@
   "repository": "lhajoosten/rolling-release",
   "provider": "source",
   "releaseBranch": "main",
-  "producer": "59eba85338bcfca62efe6ef456e83fde339ba92d",
-  "source": "59eba85338bcfca62efe6ef456e83fde339ba92d",
+  "producer": "8a0e3fca441d6022b6c9d83104ea15672e1e8364",
+  "source": "8a0e3fca441d6022b6c9d83104ea15672e1e8364",
   "date": "2027-01-02",
   "objectFormat": "sha1",
   "publishImage": true,
   "plan": {
-    "digest": "sha256:1f61de2bc35f50febb20ecd664d185777d63d212c034c5332108e9fbe4f3a850",
-    "version": "2.0.1",
+    "digest": "sha256:e54118c4d6fe972760053548762ceb4db24e5e9480c24d3133ea66ceb3060d7b",
+    "version": "2.1.0",
     "baseline": {
       "kind": "stable-tag",
-      "reference": "v2.0.0",
-      "commitSha": "07b9f78b2ac308e1276bb674a77d9ebc1be90b95",
-      "version": "2.0.0"
+      "reference": "v2.0.1",
+      "commitSha": "a1b90a489b3e2e05c54e609269fa5a69ebaa3dc6",
+      "version": "2.0.1"
     }
   },
   "scope": {
@@ -83,8 +83,8 @@
     },
     {
       "path": ".rolling-release/review.json",
-      "oid": "c165840b407854bb14e9e347c419d1c97f05e015",
-      "sha256": "0110a7b85e482eceffaead2d69766ce01173e4f011cada0fd87e4eb802a1f0fe"
+      "oid": "e1c634d81d6aa2d52bcab1d58d314b5196924387",
+      "sha256": "cd32660db046f593eb14b6f949b79bdddf00907e5a86c054360cfed1b1a24f1f"
     },
     {
       "path": ".source/CODEOWNERS",
@@ -123,8 +123,8 @@
     },
     {
       "path": "CHANGELOG.md",
-      "oid": "21eca14cd254b9dd8d04905d0b7ac3a73ac6d49e",
-      "sha256": "42d0ecf24615c64b2186538d820a716e34e510e94b776aa1609c486c6e9682f2"
+      "oid": "dc1ea003d1b7dc096662331a5bb933a9eca34521",
+      "sha256": "9a6d166d73189b75600ef897e068bd27baa383d443adeea2d04355ffac3e073e"
     },
     {
       "path": "CONTRIBUTING.md",
@@ -138,8 +138,8 @@
     },
     {
       "path": "README.md",
-      "oid": "5734ad6822924e1e83be1c022421bc93b6d53908",
-      "sha256": "2749deb2ae8507d58917e9b2bbe8bec95c5308e7e182ef5a1d25bce6d43b8fe6"
+      "oid": "2aba18e6d457be2f736cefabe7b69c7d30213900",
+      "sha256": "8e9d44dbac405cca7b627f0cd07704a8d7254edd6391802d284cfe627202d435"
     },
     {
       "path": "commitlint.base.config.mjs",
@@ -283,8 +283,8 @@
     },
     {
       "path": "docs/source-self-consumer.md",
-      "oid": "3cb27e726e175d63e672860a50851a5ecb7e0a9a",
-      "sha256": "f4c1ab58c7fb8251ec79a843f0c8c63ba0f5e81aee6f60c303e28b88e8c61604"
+      "oid": "c2173f0753ba4711938bb3d7cd4a1190fff86423",
+      "sha256": "89c5fc6ca4de06036f7c35dfb041ba2c328d58ff66dae681eb1c42eb6825e7e7"
     },
     {
       "path": "docs/spec/186-release-cycle.md",
@@ -403,13 +403,13 @@
     },
     {
       "path": "examples/integrations/kubernetes-job.yml",
-      "oid": "029d701a8610744726819c4f4822d52b8bc5689b",
-      "sha256": "3b361dbd1ec2a2005e0fee3ecdacf4dc05499440089c91c8b584bb0a5860434a"
+      "oid": "e78d3abb3d165dbc8b29b1b4e6e37b6fe4766d2d",
+      "sha256": "a06dedc20367a3402d7761586d740dd974d6a5ef5d57af02c6985e1b54f541f9"
     },
     {
       "path": "examples/integrations/plan.sh",
-      "oid": "5001ae433212b3e641254f5866ddeb2468e12f6b",
-      "sha256": "9912f6a46725e5e3e087ce1619cee2478b05c3ddf4c00774e390028047d0b10d"
+      "oid": "93ca25a8947e691393812204578654b3ce6a64fc",
+      "sha256": "10e8d7ef6f4f41ad0a3cefb93e3eeefe1d231778c4b3d73d0336b211bc51bf4a"
     },
     {
       "path": "examples/integrations/source-draft.ts",
@@ -433,8 +433,8 @@
     },
     {
       "path": "package.json",
-      "oid": "d53c31f3119199cf1ff537e64744226d208be66d",
-      "sha256": "77d774437c547e379db74e5e31e28462c83673f94c199817eb9f9b9688ec5007"
+      "oid": "bfcb682944457f5ad2f6e7d1ae28ed1a17aecd2c",
+      "sha256": "d02b41f0d562ca9dc9d8fcef7a78fe5a3017e1048ece8f8f2e7a513bb0c6e39d"
     },
     {
       "path": "pnpm-lock.yaml",
@@ -483,13 +483,18 @@
     },
     {
       "path": "scripts/source-app-draft.ts",
-      "oid": "fe1917181407f7605d10cb950a7832c9488449e0",
-      "sha256": "84294a5ec883d8b8f8426ca90cfff712cbffe7b68673f61e7f94965043af73c2"
+      "oid": "eda8670f712e36ce55887e3775e5bd2a885d1cb2",
+      "sha256": "99ce7ee6e788838891206874dd0e7108daad3edf451df21ef7897a71caf0799b"
     },
     {
       "path": "scripts/source-cargo.ts",
       "oid": "ca417ee9c10c5356b42fd7090b4b78b643edf739",
       "sha256": "28567e2d52d2f553e8c9e7a6cbf384111d30628c293541fec40b4b6e0df0f325"
+    },
+    {
+      "path": "scripts/source-delivery.ts",
+      "oid": "25c55cbbf34ed6bceb1b88b32e9634abbf84bcd8",
+      "sha256": "31f5c6ea8379164c761e3cc680da9a756292d24dc78acde6804f7af69c850977"
     },
     {
       "path": "scripts/source-draft.ts",
@@ -1542,6 +1547,11 @@
       "sha256": "edb7fa84007320a4a0605791c7246e2019fef26bf89c0dcbc13de591c09b391c"
     },
     {
+      "path": "tests/source-delivery.test.ts",
+      "oid": "51359fd484373b4a272386b1dedf853db194a859",
+      "sha256": "4aa3b3a3b02b8b94a5376590f86f8ed1ab364bbb987e47e0ffb0f39ffc65712e"
+    },
+    {
       "path": "tests/source-draft.test.ts",
       "oid": "d60edb7f0a487c1c04ed1314d5a329b83ba8898b",
       "sha256": "c8a0f7d503c4bf9f4380b38e2dbe64c718a8ebf13652e3e54928fc6d9e831162"
@@ -1640,11 +1650,11 @@
   "files": [
     {
       "path": "CHANGELOG.md",
-      "sha256": "9a6d166d73189b75600ef897e068bd27baa383d443adeea2d04355ffac3e073e"
+      "sha256": "25f33c8fed31c781b7b8e5fb3e5320caaca414b40bf142469a57e642341e9675"
     },
     {
       "path": "package.json",
-      "sha256": "d02b41f0d562ca9dc9d8fcef7a78fe5a3017e1048ece8f8f2e7a513bb0c6e39d"
+      "sha256": "cc11e7965b905731a3a64eeb9d19ba3f8ec1d35bbf4c920de427850b72270bac"
     }
   ],
   "validation": [
