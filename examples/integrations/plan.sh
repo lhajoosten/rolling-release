@@ -15,7 +15,7 @@ trap 'rm -rf -- "$scratch"' EXIT
 # The installer receives no forge or registry credentials or caller npm configuration.
 env -i PATH="$PATH" HOME="$scratch" GIT_TERMINAL_PROMPT=0 bash -eu <<'INSTALL'
 cd "$HOME"
-revision=07b9f78b2ac308e1276bb674a77d9ebc1be90b95
+revision=a1b90a489b3e2e05c54e609269fa5a69ebaa3dc6
 git init -q provider
 git -C provider fetch -q --depth=1 https://source.tanstack.com/@lhajoosten/rolling-release.git "$revision"
 git -C provider checkout -q --detach FETCH_HEAD

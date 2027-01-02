@@ -47,7 +47,7 @@ Set the [native tag rule](https://source.tanstack.com/docs/ci/tag-rules) to `v*`
 
 The publisher regenerates the release record and all generated files against the sole parent of the landing. It pushes the tag at that landing and verifies the published notes against the reviewed Markdown. A conflicting tag or release stops the job. Check the **publish** job receipt, the tag target and the Source release before treating a version as published.
 
-This repository explicitly selects `ROLLING_RELEASE_SOURCE_OUTPUT=native` for Source tags and releases. It grants the publisher only tag push permission and supplies no registry secret. The image job takes its landing from the successful tag job. See [Docker Hub](#docker-hub).
+The Source publisher does not receive registry or GitHub credentials. The trusted delivery controller consumes the protected job’s evidence. See [Docker Hub](#docker-hub).
 
 ## Recover the latest merged release
 
@@ -59,15 +59,17 @@ Recovery accepts only the latest release landing on the checked-out current main
 
 ## Docker Hub
 
-One Source workflow owns the release. On a reviewed release merge, the protected publisher verifies the landing, tag and notes before the image job builds that commit. The builder smoke-tests the Linux amd64 CLI offline and saves an untagged archive for three days. It has no registry write credential.
+For Rolling Release itself, use one trusted Linux host with Node 26, Git, GNU tar, curl, flock, Docker Buildx and authenticated Source, GitHub and Docker Hub clients. In the trusted main checkout, set `tag` to the exact approved stable version. Start the App worker with `RR_DELIVER_TAG="$tag" node scripts/source-app-draft.ts "$(git rev-parse HEAD)"`. It rejects a different proposed version, opens the draft and waits for protected publication under an exclusive lock. Keep the host online through review and merge.
 
-From a current Rolling Release checkout with Node 26, pnpm 12, Git, GNU tar and Docker signed in, run the following command within those three days.
+To resume an interrupted handoff for that version, run the controller directly.
 
 ```sh
-pnpm images --publish --all
+flock -n "$HOME/.rr-delivery.lock" node scripts/source-delivery.ts "$tag" --follow
 ```
 
-Use `pnpm images --check --all` for a dry run. Rolling Release checks the protected run and the archive checksum before loading it. It verifies existing Docker Hub versions without replacing them. For missing versions it checks the CLI offline, publishes only the exact version, and pulls by digest. Keep a single writer. A failed or expired export can be regenerated with the protected `retryLanding` operation above after confirming the landing. The Source runner cannot perform the Docker Hub write with its current registry authorization.
+The controller waits for the Source release and successful protected main push, then checks the publication log, receipt, App PR, review record, release notes and exact Git tag. It builds the Linux AMD64 image from the landing, checks the CLI offline and publishes only the version tag. It pulls by digest and checks the OCI labels and version before mirroring the tag and notes to GitHub. GitHub main is untouched.
+
+The controller exits after verification. Keep a single registry writer and protect stable version tags against replacement. For interrupted delivery, inspect the failure and restart with the same version. Omit `--follow` for a single attempt. Existing matching publications are verified again. Conflicts or missing evidence stop delivery. Recover while the release is latest and the protected run evidence is retained (up to 90 days).
 
 ### Shared Source workflow
 

@@ -3,7 +3,8 @@
 import { execFileSync } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { selfProposal } from "./source-self.ts";
 
@@ -48,6 +49,8 @@ async function installation() {
     .filter((line) => line.startsWith("rolling-release\t"));
   const id = app[0]?.split("\t").at(-1);
   check(app.length === 1 && id && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u.test(id));
+  const self = repo === "lhajoosten/rolling-release";
+  if (self) check(id === "27ba623e-1f3a-43ad-881f-fed6f072e31b");
   const secret = read(
     "secret-tool",
     "lookup",
@@ -61,7 +64,9 @@ async function installation() {
   check(
     Array.isArray(grant.actions) &&
       grant.actions.map(String).toSorted().join(",") ===
-        "contents:read,contents:write,issues:comment,issues:read,pulls:create,pulls:read,surfaces:write",
+        (self
+          ? "contents:read,contents:write,issues:comment,issues:create,issues:read,issues:triage,pulls:create,pulls:read,surfaces:write"
+          : "contents:read,contents:write,issues:comment,issues:read,pulls:create,pulls:read,surfaces:write"),
   );
   check(grant.repos === "all" && typeof grant.token === "string" && grant.token.length > 16);
   return grant.token;
@@ -175,6 +180,9 @@ async function runApp(source: string) {
   check(result);
   const { manifest, pullRequestBody } = result;
   verifyRunLog(log, proposalProof(selected, source, manifest.head, result.digest));
+  const delivery = process.env.RR_DELIVER_TAG;
+  if (delivery)
+    check(repo === "lhajoosten/rolling-release" && delivery === "v" + manifest.plan.version);
   await publishDraft(
     {
       source,
@@ -186,6 +194,14 @@ async function runApp(source: string) {
     },
     process.argv[3],
   );
+  if (delivery) {
+    const script = fileURLToPath(new URL("./source-delivery.ts", import.meta.url));
+    execFileSync(
+      "flock",
+      ["-n", join(homedir(), ".rr-delivery.lock"), process.execPath, script, delivery, "--follow"],
+      { stdio: "inherit" },
+    );
+  }
 }
 
 function loadReceipt(file: string): Checkpoint {
