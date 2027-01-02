@@ -1,3 +1,5 @@
+import { sourceTarget } from "./source-target.mjs";
+type Target = ReturnType<typeof sourceTarget>;
 type Draft = { source: string; head: string; title: string; body: string };
 type Row = Record<string, unknown>;
 export type Checkpoint = Draft & { number: number; tree: string; digest: string };
@@ -12,7 +14,7 @@ type Guard = {
 function requireExact(ok: boolean): asserts ok {
   if (!ok) throw Error("Source draft changed or conditional refresh unavailable");
 }
-function matches(s: Snapshot, n: number, d: Draft) {
+function matches(s: Snapshot, n: number, d: Draft, target: Target) {
   return (
     s.main === d.source &&
     s.ref === d.head &&
@@ -20,11 +22,16 @@ function matches(s: Snapshot, n: number, d: Draft) {
     s.pull.autoMerge === null &&
     s.pull.mergeQueue === null &&
     s.pull.locked === false &&
-    exactDraft(s.pull, d)
+    exactDraft(s.pull, d, target)
   );
 }
 const ref = "refs/heads/release/next";
-export async function refreshDraft(old: Checkpoint, next: Checkpoint, port: Guard) {
+export async function refreshDraft(
+  old: Checkpoint,
+  next: Checkpoint,
+  port: Guard,
+  target = sourceTarget(),
+) {
   requireExact(
     old.number === next.number && old.title === next.title && old.source !== next.source,
   );
@@ -33,7 +40,7 @@ export async function refreshDraft(old: Checkpoint, next: Checkpoint, port: Guar
     requireExact(await port.verify(entry));
   }
   const before = await port.read();
-  const exact = (s: Snapshot, d: Draft) => matches(s, old.number, d);
+  const exact = (s: Snapshot, d: Draft) => matches(s, old.number, d, target);
   if (exact(before, next)) return "existing";
   const prior = { ...old, source: next.source };
   const staged = { ...prior, head: next.head };
@@ -58,12 +65,12 @@ export async function refreshDraft(old: Checkpoint, next: Checkpoint, port: Guar
   return "refreshed";
 }
 
-export function exactDraft(p: Row, d: Draft) {
+export function exactDraft(p: Row, d: Draft, target: Target) {
   return (
     p.author === "rolling-release[app]" &&
     p.state === "open" &&
     p.draft === true &&
-    p.headRepo === "lhajoosten/rolling-release" &&
+    p.headRepo === target.repo &&
     p.head === "release/next" &&
     p.base === "main" &&
     p.headSha === d.head &&

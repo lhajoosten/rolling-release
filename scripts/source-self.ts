@@ -8,7 +8,8 @@ import { planRelease } from "../src/application/plan-release.ts";
 import { proposeRelease } from "../src/application/propose-release.ts";
 import type { ProposalManifest } from "../src/domain/proposal/model.ts";
 
-const repository = "lhajoosten/rolling-release";
+import { sourceTarget, releaseFiles, proposalProof } from "./source-target.mjs";
+type Target = ReturnType<typeof sourceTarget>;
 function git(args: string[], input?: string) {
   return execFileSync("git", args, { encoding: "utf8", input }).trim();
 }
@@ -44,7 +45,7 @@ export function originalObject(sha: string, raw: unknown) {
 
 const publicApi = "https://source.tanstack.com/api/v1";
 const jobApi = "http://api.tanstack-source.internal/api/v1";
-function protectedReader(): typeof fetch {
+function protectedReader(repository: string): typeof fetch {
   const root = process.env.TSS_FORGE_URL?.replace(/\/$/u, "");
   if (!root) return fetch;
   requireMatch(process.env.TSS_REPO === repository && (root === jobApi || root === publicApi));
@@ -70,7 +71,7 @@ function protectedReader(): typeof fetch {
   };
 }
 
-async function restore(sha: string, reader: typeof fetch) {
+async function restore(repository: string, sha: string, reader: typeof fetch) {
   requireMatch(/^[0-9a-f]{40}$/u.test(sha));
   const url = "https://source.tanstack.com/api/v1/repos/" + repository + "/commits/" + sha;
   const response = await reader(url, { redirect: "error", signal: AbortSignal.timeout(10000) });
@@ -79,16 +80,30 @@ async function restore(sha: string, reader: typeof fetch) {
   requireMatch(git(["hash-object", "-w", "-t", "commit", "--stdin"], bytes) === sha);
 }
 
-function stage(manifest: ProposalManifest, output: string, title: string) {
+function stage(target: Target, manifest: ProposalManifest, output: string, title: string) {
   const paths = manifest.files.map((f) => f.path).toSorted();
-  requireMatch(paths.join(",") === ".rolling-release/review.json,CHANGELOG.md,package.json");
-  git(["read-tree", manifest.source]);
+  requireMatch(
+    manifest.repository === target.repo &&
+      manifest.provider === "source" &&
+      manifest.releaseBranch === "main" &&
+      manifest.publishImage,
+  );
+  const allowed = releaseFiles(target, manifest.scope, manifest.validation);
+  requireMatch(
+    JSON.stringify(paths) === JSON.stringify([".rolling-release/review.json", ...allowed]),
+  );
+  const index = (args: string[]) =>
+    execFileSync("git", args, {
+      encoding: "utf8",
+      env: { ...process.env, GIT_INDEX_FILE: join(output, "..", "proposal.index") },
+    }).trim();
+  index(["read-tree", manifest.source]);
   for (const f of manifest.files) {
     const oid = git(["hash-object", "-w", "--", join(output, f.path)]);
     requireMatch(oid === f.outputOid && f.mode === "regular");
-    git(["update-index", "--add", "--cacheinfo", "100644", oid, f.path]);
+    index(["update-index", "--add", "--cacheinfo", "100644", oid, f.path]);
   }
-  requireMatch(git(["write-tree"]) === manifest.tree.oid);
+  requireMatch(index(["write-tree"]) === manifest.tree.oid);
   const date = manifest.date + "T00:00:00Z";
   const name = "rolling-release[app]";
   const env = {
@@ -108,20 +123,24 @@ function stage(manifest: ProposalManifest, output: string, title: string) {
   requireMatch(head === manifest.head);
 }
 
-async function collect(expected: string) {
-  const reader = protectedReader();
+async function collect(expected: string, repository: string) {
+  const reader = protectedReader(repository);
   const ports = createLivePlanPorts(process.cwd(), repository, {}, { fetch: reader });
   const evidence = parseReleasePlanEvidence(await ports.readEvidence());
   requireMatch(evidence.source === expected && evidence.repository === repository);
   for (const pull of evidence.pullRequests)
     for (const commit of pull.originalCommits)
-      if (!(await ports.git.readCommit(commit.sha))) await restore(commit.sha, reader);
+      if (!(await ports.git.readCommit(commit.sha))) await restore(repository, commit.sha, reader);
   return { ...ports, readEvidence: () => Promise.resolve(evidence) };
 }
 
-export async function selfProposal(expected: string, mode: string, home: string) {
+export async function selfProposal(expected: string, mode: string, home: string, name?: string) {
+  const target = sourceTarget(name);
+  requireMatch(
+    git(["remote", "get-url", "origin"]) === "https://source.tanstack.com/@" + target.repo + ".git",
+  );
   requireMatch(mode === "push" || mode === "preview");
-  const pinned = await collect(expected);
+  const pinned = await collect(expected, target.repo);
   const plan = await planRelease(pinned);
   console.log(plan.status, plan.version);
   if (plan.status === "no-release" || plan.status === "pending") return undefined;
@@ -146,10 +165,15 @@ export async function selfProposal(expected: string, mode: string, home: string)
   requireMatch(
     result.manifest.source === expected && result.manifest.plan.version === plan.version,
   );
-  stage(result.manifest, output, plan.title);
-  console.log("RR_PROPOSAL_READY", expected, result.manifest.head, result.digest);
+  stage(target, result.manifest, output, plan.title);
+  console.log(proposalProof(target, expected, result.manifest.head, result.digest));
   return result;
 }
 
 if (import.meta.main)
-  await selfProposal(process.argv[2] ?? "", process.argv[3] ?? "", process.env.HOME ?? "");
+  await selfProposal(
+    process.argv[2] ?? "",
+    process.argv[3] ?? "",
+    process.env.HOME ?? "",
+    process.argv[4],
+  );

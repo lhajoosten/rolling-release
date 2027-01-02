@@ -4,7 +4,9 @@ import { createHash } from "node:crypto";
 import { verifyProposal, verifyRetry } from "./source-landing.mjs";
 import { writeFileSync } from "node:fs";
 
-const repo = "lhajoosten/rolling-release";
+import { sourceTarget, releaseFiles } from "./source-target.mjs";
+const target = sourceTarget(process.argv[2]);
+const repo = target.repo;
 const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).trim();
 const digest = (data) => createHash("sha256").update(data).digest("hex");
 const root = process.env.TSS_FORGE_URL?.replace(/\/$/u, "");
@@ -19,6 +21,7 @@ assert.ok(
   ),
 );
 const current = git("rev-parse", "HEAD");
+if (target.ecosystem === "cargo") assert.equal(sha, current);
 verifyRetry(sha, current, git);
 const landingFile = (path) => execFileSync("git", ["show", sha + ":" + path]);
 
@@ -52,25 +55,46 @@ assert.equal(review.source, git("log", "-1", "--format=%P", sha));
 assert.equal(review.source, review.producer);
 assert.equal(review.publishImage, true);
 assert.match(review.plan.digest, /^sha256:[a-f0-9]{64}$/u);
-assert.equal(JSON.parse(landingFile("package.json")).version, version);
-assert.deepEqual(git("diff", "--name-only", review.source, sha).split("\n"), [
+const files = releaseFiles(target, review.scope, review.validation);
+assert.deepEqual(git("diff", "--no-renames", "--name-only", review.source, sha).split("\n"), [
   ".rolling-release/review.json",
-  "CHANGELOG.md",
-  "package.json",
+  ...files,
 ]);
 assert.deepEqual(
   review.files,
-  ["CHANGELOG.md", "package.json"].map((path) => ({ path, sha256: digest(landingFile(path)) })),
+  files.map((path) => ({ path, sha256: digest(landingFile(path)) })),
 );
+if (target.ecosystem === "node") {
+  assert.equal(JSON.parse(landingFile("package.json")).version, version);
+} else {
+  const { verifyCargoLanding } = await import("./source-cargo.ts");
+  const baseline = review.plan.baseline;
+  assert.equal(baseline.kind, "stable-tag");
+  assert.equal(baseline.reference, "v" + baseline.version);
+  assert.match(baseline.version, /^\d+\.\d+\.\d+$/u);
+  assert.equal(
+    git("rev-parse", "refs/tags/" + baseline.reference + "^{commit}"),
+    baseline.commitSha,
+  );
+  assert.equal(git("merge-base", baseline.commitSha, review.source), baseline.commitSha);
+  verifyCargoLanding(
+    git("ls-tree", "-r", "--name-only", review.source).split("\n"),
+    (path) => execFileSync("git", ["show", review.source + ":" + path], { encoding: "utf8" }),
+    (path) => landingFile(path).toString("utf8"),
+    baseline.version,
+    version,
+  );
+}
 const body = landingFile("CHANGELOG.md").toString("utf8").split(/^## /mu)[1]?.trimEnd();
 assert.ok(body?.startsWith("Release: " + tag + " - (" + review.date + ")"));
 
 async function verifyLanding() {
+  if (target.ecosystem === "cargo") assert.equal((await api("")).id, target.id);
   assert.equal((await api("/commits/main")).sha, current);
   const pr = await api("/pulls/" + String(number));
   assert.equal(pr.number, number);
   assert.equal(pr.author, "rolling-release[app]");
-  assert.equal(pr.mergedBy, "lhajoosten");
+  assert.equal(pr.mergedBy, target.merger);
   assert.equal(pr.headRepo, repo);
   assert.equal(pr.head, "release/next");
   assert.equal(pr.base, "main");
@@ -78,8 +102,13 @@ async function verifyLanding() {
   assert.equal(pr.draft, false);
   assert.equal(pr.title, title);
   assert.equal(pr.mergeCommitSha, sha);
+  assert.match(pr.headSha, /^[a-f0-9]{40}$/u);
   const proposal = await api("/commits/" + pr.headSha);
   assert.equal(proposal.sha, pr.headSha);
+  if (target.ecosystem === "cargo") {
+    assert.equal(proposal.author.name, "rolling-release[app]");
+    assert.equal(proposal.title, title);
+  }
   verifyProposal(pr.baseSha, review.source, proposal.parents, proposal.tree, sha, git);
   return pr.headSha;
 }

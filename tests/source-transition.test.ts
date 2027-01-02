@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { sourceTarget } from "../scripts/source-target.mjs";
 import { selfPlan } from "../scripts/self-plan.ts";
 
 const subject = "docs: repair README table alignment regressed by #280";
@@ -159,7 +160,7 @@ void test("Source draft replay requires the actual installed App and exact prote
     title: d.title,
     body: d.body,
   };
-  assert.equal(exactDraft(pr, d), true);
+  assert.equal(exactDraft(pr, d, sourceTarget("lhajoosten/rolling-release")), true);
   for (const diff of [
     { author: "tanstack-source" },
     { draft: false },
@@ -167,5 +168,8 @@ void test("Source draft replay requires the actual installed App and exact prote
     { headSha: d.source },
     { body: "changed" },
   ])
-    assert.equal(exactDraft({ ...pr, ...diff }, d), false);
+    assert.equal(
+      exactDraft({ ...pr, ...diff }, d, sourceTarget("lhajoosten/rolling-release")),
+      false,
+    );
 });

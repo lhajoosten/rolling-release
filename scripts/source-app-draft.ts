@@ -8,8 +8,10 @@ import { join } from "node:path";
 import { selfProposal } from "./source-self.ts";
 
 import { exactDraft, refreshDraft, type Checkpoint } from "./source-refresh.ts";
+import { sourceTarget, proposalProof, verifyRunLog } from "./source-target.mjs";
 export { exactDraft };
-const repo = "lhajoosten/rolling-release";
+const selected = sourceTarget(import.meta.main ? process.argv[4] : undefined);
+const repo = selected.repo;
 const origin = "https://source.tanstack.com/@" + repo + ".git";
 const branch = "release/next";
 const api = "https://source.tanstack.com/api/v1/";
@@ -138,9 +140,7 @@ async function publishDraft(d: Draft & { tree: string; digest: string }, receipt
   const path = "repos/" + repo;
   const target = await request(token, path);
   check(
-    target.id === "d980dbb9-ab0a-4bab-a390-280d782b5072" &&
-      target.defaultBranch === "main" &&
-      target.visibility === "public",
+    target.id === selected.id && target.defaultBranch === "main" && target.visibility === "public",
   );
   check((await request(token, path + "/commits/main")).sha === d.source);
   const list = await request(token, path + "/pulls?state=open");
@@ -163,7 +163,7 @@ async function publishDraft(d: Draft & { tree: string; digest: string }, receipt
       body: d.body,
     }));
   check(typeof pr.number === "number" && Number.isSafeInteger(pr.number));
-  check(exactDraft(await request(token, path + "/pulls/" + String(pr.number)), d));
+  check(exactDraft(await request(token, path + "/pulls/" + String(pr.number)), d, selected));
   console.log("Verified Source App draft", pr.number, d.head);
 }
 async function runApp(source: string) {
@@ -171,11 +171,10 @@ async function runApp(source: string) {
   check(read("git", "remote", "get-url", "origin") === origin);
   const log = await waitForRun(source);
   if (!log.includes("RR_PROPOSAL_READY")) throw Error("Protected job supplied no proposal");
-  const result = await selfProposal(source, "push", mkdtempSync(join(tmpdir(), "rr-self-")));
+  const result = await selfProposal(source, "push", mkdtempSync(join(tmpdir(), "rr-self-")), repo);
   check(result);
   const { manifest, pullRequestBody } = result;
-  const proof = ["RR_PROPOSAL_READY", source, manifest.head, result.digest].join(" ");
-  check(log.split("\n").some((line) => line.endsWith("\t" + proof)));
+  verifyRunLog(log, proposalProof(selected, source, manifest.head, result.digest));
   await publishDraft(
     {
       source,
@@ -199,8 +198,8 @@ function loadReceipt(file: string): Checkpoint {
   return { number, source, head, tree, digest, title, body };
 }
 function proofMatches(p: Checkpoint, log: string | null) {
-  const proof = ["RR_PROPOSAL_READY", p.source, p.head, p.digest].join(" ");
-  check(log?.split("\n").some((line) => line.endsWith("\t" + proof)));
+  check(log);
+  verifyRunLog(log, proposalProof(selected, p.source, p.head, p.digest));
   const actual = read("git", "log", "-1", "--format=%P %T %an %s", p.head);
   return actual === [p.source, p.tree, "rolling-release[app]", p.title].join(" ");
 }
@@ -255,25 +254,30 @@ async function refresh(token: string, old: Checkpoint, next: Checkpoint, receipt
         current.state === "open",
     );
   };
-  const outcome = await refreshDraft(old, next, {
-    read: snapshot,
-    verify: async (p) => proofMatches(p, confirmedRun(p.source)),
-    prepare: async () => {
-      await unchanged();
-      const file = receipt + "." + next.head;
-      const data = JSON.stringify(next);
-      try {
-        writeFileSync(file, data, { flag: "wx", mode: 0o600, flush: true });
-      } catch {
-        check(readFileSync(file, "utf8") === data);
-      }
-      return async (body) => {
+  const outcome = await refreshDraft(
+    old,
+    next,
+    {
+      read: snapshot,
+      verify: async (p) => proofMatches(p, confirmedRun(p.source)),
+      prepare: async () => {
         await unchanged();
-        await editBody(token, issue, body);
-      };
+        const file = receipt + "." + next.head;
+        const data = JSON.stringify(next);
+        try {
+          writeFileSync(file, data, { flag: "wx", mode: 0o600, flush: true });
+        } catch {
+          check(readFileSync(file, "utf8") === data);
+        }
+        return async (body) => {
+          await unchanged();
+          await editBody(token, issue, body);
+        };
+      },
+      push: async (lease, spec) => pushRef(token, [lease, spec]),
     },
-    push: async (lease, spec) => pushRef(token, [lease, spec]),
-  });
+    selected,
+  );
   const history = await issueHistory(token, issue);
   check(
     history.length === 1 &&
