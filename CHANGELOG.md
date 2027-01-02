@@ -1,5 +1,26 @@
 # Changelog
 
+## Release: v2.0.1 - (2027-01-02)
+
+### Summary
+
+This release includes 4 fixes and 1 documentation update.
+
+### What changed
+
+#### Bugfixes
+
+- fix(source): verify refreshed release ancestry and bound publication retries ([#346](https://source.tanstack.com/@lhajoosten/rolling-release/pull/346), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- fix(cargo): seed offline proposal validation from a pinned registry snapshot ([#348](https://source.tanstack.com/@lhajoosten/rolling-release/pull/348), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- fix(source): require the repository when verifying a draft ([#349](https://source.tanstack.com/@lhajoosten/rolling-release/pull/349), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+- fix(source): bind protected release proposals and publication to the consumer ([#349](https://source.tanstack.com/@lhajoosten/rolling-release/pull/349), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+
+#### Documentation
+
+- docs(release): pin the stable V2 CLI and container ([#347](https://source.tanstack.com/@lhajoosten/rolling-release/pull/347), by [@lhajoosten](https://source.tanstack.com/@lhajoosten))
+
+**Full changelog**: [v2.0.0...v2.0.1](https://source.tanstack.com/@lhajoosten/rolling-release/compare/v2.0.0...v2.0.1)
+
 ## Release: v2.0.0 - (2027-01-01)
 
 ### Summary
