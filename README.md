@@ -70,6 +70,27 @@ docker run --rm --network none --read-only --cap-drop ALL \
   plan --root /input/repo --repository "$repo" --evidence /input/evidence.json --status-json
 ```
 
+### Offline Cargo proposals on main
+
+This option requires a build containing the Cargo cache fix. The v2.0.0 tag predates it. Without an explicit seed, each validation starts with an empty Cargo home.
+
+In a trusted preparation job, run `cargo fetch --locked` with a fresh Cargo home against the reviewed lockfile. Use the same Cargo version for validation. For the crates.io sparse layout below, record the digest once in protected configuration alongside the lockfile revision.
+
+```sh
+(
+  cd "$CARGO_HOME/registry" || exit 1
+  set -eo pipefail
+  export LC_ALL=C
+  registry=index.crates.io-1949cf8c6b5b557f
+  find "cache/$registry" "index/$registry/.cache" -type f -print0 |
+    sort -z | xargs -0 sha256sum | sha256sum
+)
+```
+
+Mount the approved snapshot read-only outside the checkout. Set `ROLLING_RELEASE_CARGO_REGISTRY` to its absolute registry directory and `ROLLING_RELEASE_CARGO_SHA256` to the approved 64-character hex digest in both proposal generation and replay. Never derive the expected digest from the restored cache at validation time.
+
+The validator copies only sparse index records and crate archives into a disposable home, checks the digest before invoking Cargo and keeps `cargo metadata --locked --offline`. Project Cargo configuration and links in the selected cache trees are rejected. Custom registries and Git dependencies are outside this seed format.
+
 ## Configuration
 
 Commit `.rolling-release/config.json` alongside the code it governs. For example, this config requests the move from 1.x to 2.0.0 and records the intent to publish an image.

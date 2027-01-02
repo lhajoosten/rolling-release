@@ -6,6 +6,8 @@ import { join } from "node:path";
 import type { ProposalEcosystemValidation } from "../domain/proposal/model.ts";
 import type { VersionScope } from "../domain/proposal/scope.ts";
 
+import { seedCargoRegistry } from "./cargo-registry.ts";
+
 export interface NativeValidationInput {
   readonly root: string;
   readonly files: readonly string[];
@@ -215,7 +217,9 @@ export async function validateNativeEcosystems(
   const specs = [...nodeSpecs(input), ...pythonSpecs(input), ...cargoSpecs(input)];
   const home = await mkdtemp(join(tmpdir(), "rolling-release-validator-"));
   try {
-    const environment = childEnvironment(input.environment ?? process.env, home);
+    const parent = input.environment ?? process.env;
+    const environment = childEnvironment(parent, home);
+    if (input.scope.cargo !== null) await seedCargoRegistry(parent, home, input.files);
     const validations: ProposalEcosystemValidation[] = [];
     for (const item of specs) {
       input.signal?.throwIfAborted();
